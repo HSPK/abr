@@ -32,10 +32,13 @@ export function ProjectInsights(props: PlanningProps & {
       <PlanSection title="Milestones">
         <div class="inventory-list milestone-list">
           <For each={order.ids()}>{id => {
-            const item = () => order.items().get(id)!;
+            const item = createMemo(() => order.items().get(id)!, undefined, {
+              equals: (a, b) => a?.title === b?.title && a?.targetDate === b?.targetDate,
+            });
+            const row = order.row(id);
             const stats = createMilestoneSummary(props, id);
             const active = () => isActive(id);
-            return <div class="plan-milestone milestone-filter" {...order.row(id)}>
+            return <div class="plan-milestone milestone-filter" {...row}>
               <Button class="inventory-row" aria-label={`Filter by ${item().title}`} aria-pressed={active()}
                 onClick={event => {
                   if (order.suppress(event)) return;

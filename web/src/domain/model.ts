@@ -41,14 +41,15 @@ export function sessionStatus(session: Session) {
 }
 
 export function sessionIndicator(session: SessionIndicatorInput) {
-  if (session.statusTone === "restarting") return { state: "restarting", label: session.status };
-  if (session.statusTone === "warn") return { state: "attention", label: session.status };
-  if (session.statusTone === "unread") return { state: "unread", label: session.status };
+  const tone = session.statusTone;
+  if (tone === "restarting") return { state: "restarting", label: session.status };
+  if (tone === "warn") return { state: "attention", label: session.status };
+  if (tone === "unread") return { state: "unread", label: session.status };
   if (session.draftState) return { state: "draft", label: "Draft" };
-  if (session.statusTone === "active") return { state: "working", label: session.status };
-  if (session.statusTone === "waiting") return { state: "waiting", label: session.status };
-  if (session.statusTone === "idle") return { state: "idle", label: session.status };
-  if (session.statusTone === "offline") return { state: "offline", label: session.status };
+  if (tone === "active") return { state: "working", label: session.status };
+  if (tone === "waiting") return { state: "waiting", label: session.status };
+  if (tone === "idle") return { state: "idle", label: session.status };
+  if (tone === "offline") return { state: "offline", label: session.status };
   return { state: "unknown", label: session.status };
 }
 
@@ -153,7 +154,7 @@ export class SessionInventory<T extends Session = Session> {
   sessionMachineCount: number;
   machineById: Map<string, MachineGroup>;
   machines: string[];
-  searchText: Map<Session, string>;
+  private searchText = new Map<Session, string>();
   constructor(sessions: readonly T[] = [], registry: readonly Machine[] = []) {
     const sorted = filterSessions(sessions.filter(visibleDuringRestart));
     const primary = sorted.some(session => session.adapter !== "extension")
@@ -166,14 +167,19 @@ export class SessionInventory<T extends Session = Session> {
     this.sessionMachineCount = this.machineGroups.filter((machine) => machine.sessions > 0).length;
     this.machineById = new Map(this.machineGroups.map((machine) => [machine.id, machine]));
     this.machines = [...this.machineById.keys()].sort();
-    this.searchText = new Map(sorted.map((session) => [session,
-      sessionSearchText(session, this.machineById.get(session.machineId)?.hostname)]));
   }
 
   view(showSecondary = false) { return showSecondary ? this.all : this.primary; }
 
   filter(options?: SessionFilters, showSecondary = false) {
-    return this.view(showSecondary).sessions.filter(sessionFilter(options, (session) => this.searchText.get(session)!));
+    return this.view(showSecondary).sessions.filter(sessionFilter(options, session => {
+      let text = this.searchText.get(session);
+      if (text === undefined) {
+        text = sessionSearchText(session, this.machineById.get(session.machineId)?.hostname);
+        this.searchText.set(session, text);
+      }
+      return text;
+    }));
   }
 }
 
@@ -366,7 +372,7 @@ const agentKey = (event: BridgeEvent, merge = false) => JSON.stringify([
 
 export class AgentDirectory {
   private reads = new WeakMap<BridgeEvent, {
-    key: string; merge: boolean; sequence: number; version: number;
+    key: string; merge: boolean; sequence: number; version: number; fields: AgentRecord["fields"];
     name?: string; activeToolCallId?: string;
   }>();
   limit: number;
@@ -398,8 +404,13 @@ export class AgentDirectory {
       previous = record;
       // Sequence guards only advance. A display name or repeated tool name can hide
       // changes to the underlying name or call ID from the visible version.
-      if (read?.merge === merge && read.sequence === sequence && read.version === record.version &&
-          (lifecycle || read.name === record.name && read.activeToolCallId === record.activeToolCallId)) continue;
+      if (read?.merge === merge && read.sequence === sequence && read.fields === record.fields) {
+        // An immutable lifecycle row already applied to this record cannot fill new
+        // gaps after a newer lifecycle. Eviction creates a fresh set of field clocks.
+        if (lifecycle && sequence < record.stateSequence) continue;
+        if (read.version === record.version &&
+            (lifecycle || read.name === record.name && read.activeToolCallId === record.activeToolCallId)) continue;
+      }
       const before = record.signature;
       for (const [field, source] of agentMetadataFields) {
         if (field === "toolCallId" && !lifecycle) continue;
@@ -462,7 +473,8 @@ export class AgentDirectory {
       record.label = record.displayName || record.name || (record.id ? `Subagent ${record.id.slice(0, 8)}` : "Subagent");
       record.signature = JSON.stringify([record.label, record.description, record.state, record.parentId, record.toolCallId, record.model, record.agentType, record.executionMode, record.contextTier, record.reasoningEffort, record.multiTurn, record.resumable, record.startedAt, record.endedAt, record.durationMs, record.error, record.currentActivity]);
       if (record.signature !== before) { record.version = ++this.version; changed = true; }
-      this.reads.set(event, { key: record.key, merge, sequence, version: record.version, name: record.name, activeToolCallId: record.activeToolCallId });
+      this.reads.set(event, { key: record.key, merge, sequence, version: record.version, fields: record.fields,
+        name: record.name, activeToolCallId: record.activeToolCallId });
       while (this.records.size > this.limit) { this.records.delete(this.records.keys().next().value!); changed = true; }
     }
     if (changed) {

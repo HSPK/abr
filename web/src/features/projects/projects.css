@@ -29,7 +29,7 @@
 }
 .project-page .project-header { justify-content: flex-start; gap: var(--panel-identity-gap); font-size: var(--text-list); }
 .project-page > .project-header { height: auto; }
-.project-header :is(.project-header-title, #project-issue-dialog-title) {
+.project-header .project-header-title, #project-issue-dialog-title {
   min-width: 0;
   margin: 0;
   font-size: var(--text-list);
@@ -41,7 +41,7 @@
 }
 :is(.project-header, .conversation-identity) .icon-forward { width: 13px; height: 13px; flex: none; color: var(--muted); }
 .project-crumb-host { max-width: 44%; }
-.project-crumb-host:has(.project-crumb), .conversation-identity .project-crumb {
+.project-crumb-host:has(.project-crumb), .session-project-trail > .project-crumb {
   margin-inline-start: calc(-1 * var(--sidebar-toggle-gap));
 }
 .project-crumb-host, .project-crumb {
@@ -62,11 +62,12 @@
   font: var(--panel-title-weight) var(--text-list)/var(--panel-title-line) var(--ui-font);
 }
 .project-crumb::before { transition: background-color var(--motion-hover); }
-.conversation-identity .project-crumb {
+.session-project-trail { display: contents; }
+.session-project-trail > .project-crumb {
   flex: none;
   max-width: 40%;
 }
-[data-single-panel="true"] .conversation-identity .project-crumb {
+[data-single-panel="true"] .session-project-trail > .project-crumb {
   max-width: 36%;
 }
 .project-crumb > span:last-child {
@@ -188,8 +189,6 @@
 .project-links, .project-documents { display: contents; }
 .project-resources .project-inline { max-width: 100%; white-space: nowrap; }
 .plan-section { margin-top: 24px; }
-.plan-section-body[inert]:not([data-folding]) { display: none; }
-.plan-section-body[data-folding] { overflow: clip; }
 .project-section-title { min-height: var(--panel-header-action-size); gap: 5px; }
 .project-section-title h2 { color: var(--muted); font-size: var(--text-ui); font-weight: var(--weight-medium); }
 .plan-actions, .plan-toggle { display: flex; align-items: center; gap: 4px; }
@@ -202,16 +201,9 @@
   letter-spacing: inherit;
   font: inherit;
 }
-.plan-toggle .ui-icon { color: var(--muted); width: 14px; height: 14px; }
-.plan-toggle[aria-expanded="false"] .ui-icon { transform: rotate(-90deg); }
 .plan-actions { flex: 1; --action-icon-size: var(--chrome-icon-size); }
 .inventory-row.plan-add { color: var(--muted); }
 .plan-add .ui-icon { width: 16px; height: 16px; }
-@media (hover: hover) and (pointer: fine) {
-  .plan-toggle { position: relative; }
-  .plan-toggle .ui-icon { position: absolute; right: calc(100% + 4px); }
-  :where(.project-overview) .project-section-title:not(:hover, :focus-within) .plan-toggle[aria-expanded="true"] .ui-icon { opacity: 0; }
-}
 /* The editor scrolls independently; the dialog also hosts the property popovers. */
 .plan-dialog.modal { width: min(600px, calc(100vw - 24px)); overflow: visible; }
 .plan-dialog .modal-heading { border: 0; padding: 8px 10px 4px 20px; }

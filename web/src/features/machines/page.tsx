@@ -5,7 +5,7 @@ import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import { stabilizeMenuPointer } from "../../shared/menu-pointer.ts";
 import { Button, EmptyState, Icon, Modal } from "../../components/index.ts";
 import { InventoryToolbar, inventoryScrollEdges } from "../../components/inventory.tsx";
-import { SelectControl } from "../../components/select-control.tsx";
+import { FilterMenu } from "../../components/filter-menu.tsx";
 import { view, setView, openDialog, closeDialog } from "../../app/state.ts";
 import { commandId } from "../../shared/command-id.ts";
 import type { WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
@@ -20,21 +20,38 @@ import { machineError, machineTabLabel, type MachineActions, type MachineSetting
 type Info = Extract<WorkspaceReply, { operation: "info" }>;
 const defaults: MachineSettings = { directory: "", fontSize: 14, showHidden: true };
 const tabLimitMessage = "Close an existing tab before opening another.";
+const machineStates = [{ value: "all", label: "All states" }, { value: "online", label: "Online" }, { value: "offline", label: "Offline" }];
 export function MachineBrowser(props: { actions: () => ApplicationActions }) {
+  const dismiss = () => setView("machine", "filtersOpen", false);
+  function changeStatus(status: string) {
+    props.actions().setMachineStatus(status);
+    dismiss();
+    document.getElementById("machine-filter-toggle")?.focus({ preventScroll: true });
+  }
+  createEffect(() => {
+    if (!view.signedIn || !view.sidebarExpanded || !view.sidebarGroups.machines) dismiss();
+  });
   function select(id: string) {
     setView("selectedMachine", id);
     props.actions().openWorkspace("machines");
   }
   return <div id="machine-panel" class="machine-browser">
     <InventoryToolbar searchId="machine-search" label="Search machines by name or ID" icon={<Icon name="search" />}>
-      <Button class="button icon-button" aria-label="Filter machines" aria-expanded={view.machine.filtersOpen} data-active={view.machine.status !== "all"}
+      <Button id="machine-filter-toggle" class="button icon-button" aria-label="Filter machines" aria-expanded={view.machine.filtersOpen}
+        aria-haspopup="dialog" aria-controls="machine-options" data-active={view.machine.status !== "all"}
         onClick={() => setView("machine", "filtersOpen", open => !open)}><Icon name="filter-lines" /></Button>
     </InventoryToolbar>
-    <div class="machine-filters" hidden={!view.machine.filtersOpen}>
-      <SelectControl id="machine-status-filter" label="Machine status" value={view.machine.status}
-        onChange={status => props.actions().setMachineStatus(status)} disabled={!view.signedIn}
-        options={[{ value: "all", label: "All states" }, { value: "online", label: "Online" }, { value: "offline", label: "Offline" }]} />
-    </div>
+    <FilterMenu id="machine-options" triggerId="machine-filter-toggle" label="Machine filters"
+      open={view.machine.filtersOpen} dismiss={dismiss} filtered={view.machine.status !== "all"} reset={() => changeStatus("all")}
+      fields={[{ id: "machine-status-filter", name: "Status", label: "Machine status", icon: "filter-status",
+        value: view.machine.status, options: machineStates, change: changeStatus, keywords: machineStates.map(item => item.label) }]} />
+    <Show when={view.machine.status !== "all"}>
+      <div class="active-filters" role="group" aria-label="Active machine filters">
+        <Button class="button chip chip-hit-area active-filter-chip" aria-label="Clear machine status filter" onClick={() => changeStatus("all")}>
+          <span>{machineStates.find(item => item.value === view.machine.status)?.label}</span><Icon name="close" />
+        </Button>
+      </div>
+    </Show>
     <div id="machine-tree-scroll" class="registry-scroll machine-tree-scroll" ref={inventoryScrollEdges}>
       <MachineList selected={view.page === "machines" ? view.selectedMachine : null} select={select} />
       <EmptyState hidden={view.machine.matches > 0} loading={Boolean(view.refreshing)}
@@ -263,12 +280,12 @@ export function MachinesPage(props: { actions: MachineActions }) {
       </footer>}</Show>
     </section>
     <Modal id="close-terminal-dialog" title="Close terminal?" class="confirmation-dialog" initialFocus="keep-terminal">
-      <p>Closing this terminal ends its shell and any running process. It does not close Copilot sessions.</p>
+      <p>Stops terminal processes, not Copilot sessions.</p>
       <div class="dialog-target">{closing()?.label}</div>
       <Show when={closingError()}><p class="notice danger" role="alert">{closingError()}</p></Show>
       <div class="dialog-actions">
-        <Button id="keep-terminal" class="button" disabled={closingBusy()} onClick={() => closeDialog("close-terminal-dialog")}>Keep open</Button>
-        <Button class="button destructive" disabled={closingBusy()} onClick={() => { if (view.dialogs["close-terminal-dialog"]) void stopTerminal(); }}>{closingBusy() ? "Closing…" : "Close terminal"}</Button>
+        <Button id="keep-terminal" class="button chip chip-quiet" disabled={closingBusy()} onClick={() => closeDialog("close-terminal-dialog")}>Keep open</Button>
+        <Button class="button chip destructive" disabled={closingBusy()} onClick={() => { if (view.dialogs["close-terminal-dialog"]) void stopTerminal(); }}>{closingBusy() ? "Closing…" : "Close terminal"}</Button>
       </div>
     </Modal>
   </section>;

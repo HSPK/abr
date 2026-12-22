@@ -2,6 +2,17 @@ import { resultSchema, type Command, type CommandResult } from "../../../src/pro
 import { isRecord } from "../shared/guards.ts";
 import { RequestFailure, failureMessage, type Request, type RequestOptions } from "../shared/request.ts";
 
+const LARGE_COMMAND_BYTES = 32768;
+
+function isLargeCommand(command: Command) {
+  if (command.kind === "prompt" && command.attachments?.length) return true;
+  const json = JSON.stringify(command);
+  // Each UTF-16 code unit contributes 1–3 UTF-8 bytes, so only encode ambiguous sizes.
+  if (json.length * 3 <= LARGE_COMMAND_BYTES) return false;
+  if (json.length > LARGE_COMMAND_BYTES) return true;
+  return new TextEncoder().encode(json).byteLength > LARGE_COMMAND_BYTES;
+}
+
 function validResult(value: unknown, command: Command): value is CommandResult {
   const result = resultSchema.safeParse(value);
   return result.success && result.data.commandId === command.id &&
@@ -10,8 +21,7 @@ function validResult(value: unknown, command: Command): value is CommandResult {
 
 export async function postCommand(request: Request, command: Command) {
   try {
-    const large = (command.kind === "prompt" && command.attachments?.length) ||
-      new TextEncoder().encode(JSON.stringify(command)).byteLength > 32768;
+    const large = isLargeCommand(command);
     const data = await request("/api/commands", { method: "POST", body: command, timeoutMs: large ? 30000 : 20000 });
     if (!isRecord(data) || !validResult(data.result, command)) throw new RequestFailure("protocol");
     return data.result;

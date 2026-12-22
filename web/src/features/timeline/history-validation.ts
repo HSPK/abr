@@ -15,19 +15,23 @@ export function historyEpoch(response: HistorySource, expected: string | null, i
   return response.historyEpoch;
 }
 
-export function timelinePage(page: unknown, session: Pick<Session, "id" | "adapter" | "generation">, epoch: string | null): TimelinePage {
+export function timelinePage(
+  page: unknown, session: Pick<Session, "id" | "adapter" | "generation">, epoch: string | null,
+  onEntry?: (entry: TimelinePage["events"][number]) => void,
+): TimelinePage {
   if (!validObject(page) || !Array.isArray(page.events) || typeof page.hasMore !== "boolean" ||
       typeof page.hasEarlier !== "boolean" || !Number.isSafeInteger(page.cursor)) throw new Error("Invalid timeline response");
   historyEpoch(page, epoch);
+  const validated = page as TimelinePage;
   let previous = 0;
-  for (const entry of page.events as unknown[]) {
+  for (const entry of validated.events) {
     if (!validObject(entry) || typeof entry.sequence !== "number" || !Number.isSafeInteger(entry.sequence) ||
         entry.sequence <= previous || !validObject(entry.event) || entry.event.sessionId !== session.id ||
         !validObject(entry.event.data) || typeof entry.event.id !== "string" || typeof entry.event.type !== "string" ||
         (session.adapter !== "extension" && entry.event.generation !== session.generation)) throw new Error("Invalid timeline event");
     previous = entry.sequence;
+    onEntry?.(entry);
   }
-  const validated = page as TimelinePage;
   if (validated.scanBefore !== undefined && (!Number.isSafeInteger(validated.scanBefore) || validated.scanBefore < 0 ||
       validated.oldestCursor !== null && validated.scanBefore > validated.oldestCursor)) throw new Error("Invalid scanned history boundary");
   return validated;
@@ -38,14 +42,16 @@ export function userPage(page: unknown, session: Session, epoch: string | null):
     throw new Error("Invalid user-message index");
   }
   historyEpoch(page, epoch);
-  if (page.messages.length === 0) return page as UserPage;
-  for (const item of page.messages as unknown[]) {
+  const validated = page as UserPage;
+  if (validated.messages.length === 0) return validated;
+  const messages: UserPage["messages"][number][] = [];
+  for (const item of validated.messages) {
     if (!validObject(item) || !Number.isSafeInteger(item.sequence) || item.sessionId !== session.id || typeof item.preview !== "string") {
       throw new Error("Invalid user-message entry");
     }
+    messages.push({ ...item, key: `user:${item.id}`, revision: item.id });
   }
-  const validated = page as UserPage;
-  return { ...validated, messages: validated.messages.map(item => ({ ...item, key: `user:${item.id}`, revision: item.id })) };
+  return { ...validated, messages };
 }
 
 export function messageDetail(result: MessageDetail | null, id: string, session: Session, epoch: string | null): MessageDetail & { sequence: number } {

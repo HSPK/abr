@@ -65,10 +65,17 @@ export class ComposerLayout {
   wrappedTextHeight(style: CSSStyleDeclaration) {
     const input = this.input;
     if (this.manualHeight !== null || input.style.overflowY !== "hidden" || parseFloat(input.style.height) <= 44) return;
-    // With no scrollbar, overflow gives the exact growing height. Only the
-    // off-flow copy can distinguish unchanged wrapping from a shorter draft.
     const borders = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
     const scrollHeight = input.scrollHeight;
+    // Explicit lines can rule out shrinking even when scrollHeight is pinned
+    // to the current box. scrollHeight rounds to whole CSS pixels.
+    const text = input.value;
+    if (text.includes("\n") && (parseFloat(style.zoom) || 1) === 1) {
+      const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      if (overflowsByLineBreaks(text, scrollHeight - padding - 0.5, parseFloat(style.lineHeight))) {
+        return Math.ceil(scrollHeight + borders);
+      }
+    }
     const content = scrollHeight > input.clientHeight ? scrollHeight : this.measureText(style.width);
     return Math.ceil(content + borders);
   }
@@ -86,8 +93,12 @@ export class ComposerLayout {
     }
     const cap = Math.min(this.manualHeight ?? limit, limit);
     const borders = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+    const richHeight = input !== this.input && input.style.overflowY === "hidden" ? input.scrollHeight : 0;
     let natural: number;
-    if (input !== this.input) {
+    if (richHeight && richHeight > input.clientHeight) {
+      // Growing at full width exposes the natural height without cloning the rich draft.
+      natural = Math.ceil(richHeight + borders);
+    } else if (input !== this.input) {
       const width = style.width;
       if (this.richMeasurement.style.width !== width) this.richMeasurement.style.width = width;
       this.richMeasurement.replaceChildren(...[...input.childNodes].map(node => node.cloneNode(true)));

@@ -40,9 +40,10 @@ export function retainReadingWindow(t: TimelineController, page: TimelinePage, e
   } else if (!overlaps(entries, prefixEnd, page.events)) return null;
   const suffixStart = retainNewer ? sequenceStart(entries, page.events.at(-1)!.sequence + 1) : entries.length;
   if (!prefixEnd && suffixStart === entries.length) return page;
-  const events = entries.slice(0, prefixEnd);
-  for (const entry of page.events) events.push(entry);
-  for (let i = suffixStart; i < entries.length; i++) events.push(entries[i]);
+  // Copy each retained range once, without spreading an unbounded page into arguments.
+  const events = page.events.length <= 1024 && typeof entries.toSpliced === "function"
+    ? entries.toSpliced(prefixEnd, suffixStart - prefixEnd, ...page.events)
+    : entries.slice(0, prefixEnd).concat(page.events, entries.slice(suffixStart));
   return { ...page, events,
     cursor: Math.max(page.cursor, suffixStart < entries.length ? t.window.newest : 0),
     oldestCursor: prefixEnd ? entries[0].sequence : page.oldestCursor,

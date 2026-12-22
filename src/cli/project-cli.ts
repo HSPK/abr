@@ -4,7 +4,7 @@ import { Option, type Command } from "commander";
 import { projectKey, projectPath } from "../protocol/favorites.js";
 import {
   effectiveMilestone, emptyProjectPlan, issueKey, issuePriorities, issueStatuses, milestoneProgress,
-  projectHealth, projectStatuses, recordActivity, removeIssue, removeMilestone,
+  projectHealth, projectStatuses, recordActivity, recordIssueUpdate, removeIssue, removeMilestone,
   type Project, type ProjectIssue, type ProjectMilestone, type ProjectPlan, type ProjectTarget,
 } from "../protocol/projects.js";
 import { loadConfig } from "../shared/config.js";
@@ -225,11 +225,9 @@ export function registerProjectCommands(program: Command, clientFor: ClientFacto
       const next = editIssue(project, original, options);
       const changed = (Object.keys(next) as (keyof ProjectIssue)[]).filter(key => !isDeepStrictEqual(next[key], original[key]));
       if (!create && !changed.length) throw new Error("No issue properties changed");
-      const note = changed.map(key => key === "status" || key === "priority" ? `${key} to ${next[key]}` : key).join(", ");
-      const item = recordActivity(next, create ? "Created issue" : `Updated ${note}`);
-      if (create) plan.issues.push(item);
-      else plan.issues[plan.issues.indexOf(original)] = item;
-      return detail(String(item.id));
+      if (create) plan.issues.push(recordActivity(next, "Created issue"));
+      else plan.issues[plan.issues.indexOf(original)] = recordIssueUpdate(next, changed);
+      return detail(String(next.id));
     });
   }
   edit(issues.command("comment <issue> <text>").description("Add a comment"), (project, _, id, text) => {

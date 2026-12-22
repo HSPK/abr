@@ -1,5 +1,6 @@
 import { SESSION_PAGE_SIZE } from "../domain/model.ts";
-import { view, setView } from "./state.ts";
+import { issueAgentOpen, pendingIssueWindow, view, setView } from "./state.ts";
+import { projectKey } from "../../../src/protocol/favorites.ts";
 import { focusNavigationTrigger } from "./sidebar-preview.ts";
 import { bindSidebarGesture } from "./sidebar-gesture.ts";
 import type { RuntimeState, ComposerCommand } from "./runtime-state.ts";
@@ -91,7 +92,11 @@ export function bindEvents(context: EventContext) {
     timeline.retrySource();
     requestSync({ events: true }, 0);
   });
-  ui["session-search"].addEventListener("input", updateFilters);
+  ui["session-search"].addEventListener("input", () => {
+    const query = ui["session-search"].value;
+    if (view.issueSidebar.active) setView("issueSidebar", { query, scroll: 0 });
+    else { setView("sessionQuery", query); updateFilters(); }
+  });
   document.addEventListener("pointerdown", event => {
     if (!event.isPrimary || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
         !state.authenticated || !state.viewVisible || state.signingOut) return;
@@ -103,6 +108,22 @@ export function bindEvents(context: EventContext) {
       if (event.pointerType === "mouse") trigger?.addEventListener("pointerleave", context.projectRequest.cancelPreparation, { once: true });
       return;
     }
+    const issue = event.target.closest<HTMLElement>("#sidebar-issues [data-issue-key]");
+    if (issue) {
+      const assigned = issue.dataset.assigned;
+      const expanded = issueAgentOpen() ? view.issueAgent?.maximized : pendingIssueWindow()?.target.maximized;
+      if (!expanded || !assigned) return;
+      const key = issue.closest<HTMLElement>(".project-group")?.dataset.projectKey;
+      const cancel = timeline.prepareSelection(state.sessions.find(row => row.id === assigned && projectKey(row.machineId, row.cwd) === key));
+      if (cancel && event.pointerType === "mouse") {
+        const press = new AbortController();
+        const end = () => press.abort();
+        issue.addEventListener("pointerleave", () => { end(); cancel(); }, { signal: press.signal });
+        issue.addEventListener("pointerup", end, { signal: press.signal });
+        issue.addEventListener("pointercancel", end, { signal: press.signal });
+      }
+      return;
+    }
     const card = event.target.closest<HTMLElement>(".session-card[data-session-id]");
     if (!card) return;
     const { sessionId, generation } = card.dataset;
@@ -112,7 +133,20 @@ export function bindEvents(context: EventContext) {
     timeline.prepareSelection();
     context.projectRequest.cancelPreparation();
   });
-  function setSessionFilter(kind: "machine" | "tag" | "sort" | "age", value: string | undefined) {
+  const setSessionFilter: ApplicationActions["setSessionFilter"] = (kind, value) => {
+    if (kind === "reset") return clearFilters();
+    if (kind === "starred") {
+      state.starredOnly = !state.starredOnly;
+      updateFilters();
+      return;
+    }
+    if (kind === "status") {
+      if (value !== "all" && value !== "working" && value !== "attention" && value !== "offline") return;
+      state.status = value;
+      updateFilters();
+      layout.setFilters(false);
+      return;
+    }
     if (kind === "sort" || kind === "age") {
       if (kind === "sort" && (value === "manual" || value === "updated")) state.sessionSort = value;
       else if (kind === "age" && (value === "all" || value === "recent" || value === "older")) state.sessionAge = value;
@@ -123,17 +157,12 @@ export function bindEvents(context: EventContext) {
     const key = kind === "machine" ? "machineFilter" : "tagFilter", next = value ?? (kind === "machine" ? "all" : "");
     if (state[key] === next) return;
     state[key] = next; updateFilters();
-  }
-  ui["starred-filter"].addEventListener("click", () => { state.starredOnly = !state.starredOnly; updateFilters(); });
+  };
   function clearFilters(machine = "all") {
-    ui["session-search"].value = ""; state.machineFilter = machine; state.tagFilter = "";
+    setView("sessionQuery", ""); state.machineFilter = machine; state.tagFilter = "";
     state.status = "all";
     state.starredOnly = false; state.sessionAge = "all"; updateFilters();
   }
-  ui["reset-filters"].addEventListener("click", () => {
-    clearFilters();
-    ui["status-filters"].querySelector<HTMLButtonElement>('[data-status="all"]')?.focus({ preventScroll: true });
-  });
   for (const [name, clear] of Object.entries({
     status: () => { state.status = "all"; },
     machine: () => { state.machineFilter = "all"; },
@@ -147,11 +176,6 @@ export function bindEvents(context: EventContext) {
       ui["filter-toggle"].focus({ preventScroll: true });
     });
   }
-  for (const button of ui["status-filters"].querySelectorAll("button")) button.addEventListener("click", () => {
-    const status = (["all", "working", "attention", "offline"] as const).find(status => status === button.dataset.status);
-    if (!status) throw new Error("Invalid session filter");
-    state.status = status; updateFilters(); layout.setFilters(false);
-  });
   ui["more-sessions"].addEventListener("click", () => { state.visibleSessions += SESSION_PAGE_SIZE; renderSessions(); });
   ui["more-machines"].addEventListener("click", () => { state.visibleMachines += SESSION_PAGE_SIZE; renderMachines(); });
   function updateMachineFilters() {
@@ -202,6 +226,7 @@ export function bindEvents(context: EventContext) {
   document.addEventListener("keydown", (event) => {
     if (event.defaultPrevented) return;
     if (event.key === "Escape" && !view.sidebar && !view.sidebarPreview && state.page === "settings" && !Object.values(view.dialogs).some(Boolean)) {
+      if (event.composedPath().some(node => node instanceof Element && node.hasAttribute("data-kb-top-layer"))) return;
       event.preventDefault(); context.closeSettings(); return;
     }
     if (event.key === "Escape" && state.sidebarOpen && mobile.matches) {
@@ -237,7 +262,6 @@ export function bindEvents(context: EventContext) {
     setView("theme", dark ? "dark" : "light");
     const canvas = getComputedStyle(document.documentElement).backgroundColor;
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", canvas);
-    document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')?.setAttribute("content", dark ? "black" : "default");
     const touchIcon = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
     if (touchIcon) {
       touchIcon.sizes.value = dark ? "180x180" : "512x512";

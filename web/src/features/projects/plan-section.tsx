@@ -25,12 +25,12 @@ export function PlanSection(props: {
     <div class="project-section-title">
       <h2 aria-label={props.title}><Button class="plan-toggle" aria-label={`Toggle ${props.title.toLowerCase()}`} aria-expanded={expanded()} aria-controls={id}
         onClick={event => toggleInventorySection(body, event, () => setExpanded(value => !value))}>
-        {props.title}<Icon name="chevron" />
+        {props.title}<Icon name="caret" />
       </Button></h2>
       <Show when={props.actions}>{actions =>
         <div class="plan-actions" onClick={() => setExpanded(true)}>{actions()}</div>
       }</Show>
     </div>
-    <div class="plan-section-body" ref={body} inert={!expanded()} id={id}>{props.children}</div>
+    <div class="plan-section-body fold-body" ref={body} inert={!expanded()} id={id}>{props.children}</div>
   </section>;
 }

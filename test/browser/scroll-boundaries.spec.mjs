@@ -392,7 +392,7 @@ test("prepending history anchors the visible reply rather than a tool row that c
   expect(Math.abs(shift)).toBeLessThan(1);
 });
 
-test("earlier history mixed with a changed reply waits for touch settlement", async ({ page }) => {
+test("earlier history opens during touch while a hydrated reply waits for settlement", async ({ page }) => {
   await setup(page, "end", "end");
   const result = await page.evaluate(() => {
     const { list, items, touch, release } = window.scrollFixture;
@@ -400,9 +400,9 @@ test("earlier history mixed with a changed reply waits for touch settlement", as
     touch();
     const tail = { ...items.at(-1), revision: "hydrated" };
     list.setItems([{ key: "older", revision: "1", sequence: 0 }, ...items.slice(0, -1), tail]);
-    const held = list.items.at(-1).revision;
+    const held = list.items.at(-1).revision, first = list.items[0].key;
     release();
-    return { held, settled: list.items.at(-1).revision, first: list.items[0].key };
+    return { held, settled: list.items.at(-1).revision, first };
   });
   expect(result).toEqual({ held: "1", settled: "hydrated", first: "older" });
 });

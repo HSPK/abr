@@ -29,7 +29,7 @@ const markdownMarks = {
   strike: { open: "~~", close: "~~", mixable: true, expelEnclosingWhitespace: true },
 };
 const blockSerializer = new MarkdownSerializer(defaultMarkdownSerializer.nodes, markdownMarks);
-// ProseMirror shares immutable text blocks and table cells across edits.
+// ProseMirror shares immutable blocks, table rows and cells across edits.
 const blockMarkdown = new WeakMap<Node, string>();
 function renderTextBlock(state: MarkdownSerializerState, node: Node, parent: Node, index: number) {
   const topLevel = parent.type === node.type.schema.topNodeType;
@@ -48,6 +48,22 @@ function renderTextBlock(state: MarkdownSerializerState, node: Node, parent: Nod
   else state.text(text, false);
   state.closeBlock(node);
 }
+function tableRowMarkdown(row: Node) {
+  const cached = blockMarkdown.get(row);
+  if (cached !== undefined) return cached;
+  const { paragraph, doc } = row.type.schema.nodes;
+  let line = "|";
+  row.forEach(cell => {
+    let text = blockMarkdown.get(cell);
+    if (text === undefined) {
+      text = blockSerializer.serialize(doc.create(null, paragraph.create(null, cell.content))).replaceAll("|", "\\|");
+      blockMarkdown.set(cell, text);
+    }
+    line += ` ${text} |`;
+  });
+  blockMarkdown.set(row, line);
+  return line;
+}
 const serializer = new MarkdownSerializer({
   ...defaultMarkdownSerializer.nodes,
   paragraph: renderTextBlock,
@@ -56,21 +72,35 @@ const serializer = new MarkdownSerializer({
   bullet_list(state, node) { state.renderList(node, "  ", () => "- "); },
   table(state, node) {
     node.forEach((row, _, index) => {
-      state.write("|");
-      row.forEach(cell => {
-        let text = blockMarkdown.get(cell);
-        if (text === undefined) {
-          const { paragraph, doc } = node.type.schema.nodes;
-          text = blockSerializer.serialize(doc.create(null, paragraph.create(null, cell.content))).replaceAll("|", "\\|");
-          blockMarkdown.set(cell, text);
-        }
-        state.write(` ${text} |`);
-      });
+      state.write(tableRowMarkdown(row));
       state.ensureNewLine();
       if (!index) state.write(`|${" --- |".repeat(row.childCount)}\n`);
     });
     state.closeBlock(node);
   },
+}, markdownMarks);
+
+function renderContainer(state: MarkdownSerializerState, node: Node, parent: Node, index: number) {
+  // Nested blocks depend on outer delimiters, and adjacent lists of the same type need an extra newline.
+  if (parent.type !== node.type.schema.topNodeType || parent.childCount === 1 ||
+      (index > 0 && parent.child(index - 1).type === node.type)) {
+    serializer.nodes[node.type.name](state, node, parent, index);
+    return;
+  }
+  let text = blockMarkdown.get(node);
+  if (text === undefined) {
+    text = serializer.serialize(parent.type.create(null, node));
+    blockMarkdown.set(node, text);
+  }
+  state.write(text);
+  state.closeBlock(node);
+}
+const editSerializer = new MarkdownSerializer({
+  ...serializer.nodes,
+  bullet_list: renderContainer,
+  ordered_list: renderContainer,
+  blockquote: renderContainer,
+  table: renderContainer,
 }, markdownMarks);
 
 export function parseFormatted(source: string) {
@@ -106,11 +136,14 @@ function inlineRule(pattern: RegExp, mark: MarkType) {
     return state.tr.insertText(text, start, end).addMark(start, start + text.length, mark.create()).removeStoredMark(mark);
   }, { inCodeMark: false });
 }
+// Only the plugin definitions are shared. Each EditorState initializes its own history and rules state.
+const pluginsBySchema = new WeakMap<Schema, EditorState["plugins"]>();
 function stateFor(doc: Node, images?: ImageAttachment[]) {
-  const { nodes, marks } = doc.type.schema;
-  return EditorState.create({
-    doc: images?.length ? loadIssueImages(doc, images) : doc,
-    plugins: [
+  const schema = doc.type.schema;
+  let plugins = pluginsBySchema.get(schema);
+  if (!plugins) {
+    const { nodes, marks } = schema;
+    plugins = [
       history(),
       inputRules({ rules: [
         textblockTypeInputRule(/^(#{1,6})\s$/, nodes.heading, match => ({ level: match[1].length })),
@@ -134,7 +167,12 @@ function stateFor(doc: Node, images?: ImageAttachment[]) {
         },
       }),
       keymap(baseKeymap),
-    ],
+    ];
+    pluginsBySchema.set(schema, plugins);
+  }
+  return EditorState.create({
+    doc: images?.length ? loadIssueImages(doc, images) : doc,
+    plugins,
   });
 }
 
@@ -148,7 +186,7 @@ export function FormattedBody(props: {
   editorRef?(editor: EditorView): void;
   addImages?(files: File[], pos?: number): void;
   focus?(callback: () => void): void;
-  document?: { initial: Node; showSource(): void };
+  document?: { initial: Node; parse: typeof parseFormatted; showSource(): void };
   locked: boolean;
 }) {
   let host!: HTMLDivElement;
@@ -157,7 +195,6 @@ export function FormattedBody(props: {
     let images = props.images;
     const initialLocked = props.locked;
     const documentMode = props.document;
-    const parse = documentMode ? parseFormatted : (text: string) => issueParser.parse(text);
     function transfer(event: ClipboardEvent | DragEvent, data: DataTransfer | null) {
       const files = [...(data?.files ?? [])].filter(isImageFile);
       if (!props.addImages || !files.length) return false;
@@ -201,7 +238,7 @@ export function FormattedBody(props: {
         const data = event.clipboardData;
         const text = data?.getData("text/plain");
         if (!text || data?.getData("text/html") || view.state.selection.$from.parent.type.spec.code) return false;
-        const content = parse(text)?.content;
+        const content = (documentMode ? parseFormatted(text) : issueParser.parse(text))?.content;
         if (!content) return false;
         const slice = view.state.doc.content.size > 2 || view.state.doc.textContent ? Slice.maxOpen(content) : new Slice(content, 0, 0);
         view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView());
@@ -213,7 +250,7 @@ export function FormattedBody(props: {
         editor.updateState(editor.state.apply(transaction));
         const doc = editor.state.doc;
         if (previous.content.size === doc.content.size && previous.eq(doc)) return;
-        source = serializer.serialize(doc);
+        source = editSerializer.serialize(doc);
         images = nextImages;
         props.change(source, editor.composing, images);
       },
@@ -231,7 +268,7 @@ export function FormattedBody(props: {
     createEffect(() => {
       const next = props.value;
       if (next === source && props.images === images) return;
-      const doc = parse(next);
+      const doc = documentMode ? documentMode.parse(next) : issueParser.parse(next);
       if (!doc) { documentMode?.showSource(); return; }
       source = next;
       images = props.images;

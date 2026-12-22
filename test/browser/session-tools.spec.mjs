@@ -91,6 +91,18 @@ for (const width of [1440, 390]) test(`30 live agents update in place without lo
   });
   expect(clocks).toBeGreaterThan(0);
   expect(clocks).toBeLessThan(30);
+
+  const worker = { agentId: "resuming", agentDisplayName: "Resuming worker" };
+  const activity = rows.filter({ hasText: worker.agentDisplayName }).locator(".agent-list-activity");
+  await send(worker);
+  await expect(activity).toBeVisible();
+  const text = await activity.evaluateHandle(el => el.firstChild);
+  await control(request, "events", { type: "subagent.completed", data: worker });
+  await expect(activity).toBeHidden();
+  await send(worker, "Back to work");
+  await expect(activity).toHaveText("Back to work");
+  expect(await activity.evaluate((el, original) => el.firstChild === original, text)).toBe(true);
+  await text.dispose();
 });
 
 for (const width of [1440, 390]) test(`returning from agent details preserves the selected row at ${width}px`, async ({ page, request }) => {
@@ -118,6 +130,15 @@ for (const width of [1440, 390]) test(`returning from agent details preserves th
     await expect(row).toBeFocused();
     expect(await list.evaluate(el => el.scrollTop)).toBe(top);
   }
+  const original = await list.evaluateHandle(el => [...el.querySelectorAll(".agent-list-row")]);
+  const promoted = await original.evaluate(nodes => nodes.at(-1).querySelector(".agent-list-title").textContent);
+  rows.find(item => item.displayName === promoted).status = "running";
+  await control(request, "inspection", { id: PAYMENTS, snapshot: { kind: "tasks", total: rows.length, truncated: false, rows } });
+  await page.getByRole("button", { name: "Refresh session tools", exact: true }).evaluate(button => button.click());
+  await expect(list.locator(".agent-list-title").first()).toHaveText(promoted);
+  await expect(list.locator(".agent-list-row").first()).toBeFocused();
+  expect(await original.evaluate(nodes => nodes.every(node => node.isConnected))).toBe(true);
+  await original.dispose();
 });
 
 test("session panels read on demand, separate agents and tasks, preserve drafts and resize conversation width", async ({ page, request }, info) => {

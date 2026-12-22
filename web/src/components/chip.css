@@ -1,20 +1,26 @@
-:root { --chip-height: 26px; }
+:root {
+  --chip-height: 26px;
+  --chip-dark-hover: #2b2b29;
+  --chip-dark-hover-edge: #3b3b39;
+  --chip-dark-active: #353533;
+  --chip-dark-active-edge: #464644;
+}
 @media (any-pointer: coarse), (max-width: 820px) {
   :root { --chip-height: 28px; }
 }
 
 :is(.chip, .chip-group :is(.select-control-trigger, .select-search-control, label)) {
-  --chip-fill: light-dark(#fff, var(--chip-hover));
-  --chip-edge: light-dark(#e0e0e3, #444442);
+  --chip-fill: light-dark(#fff, #222221);
+  --chip-edge: light-dark(#e0e0e3, #323230);
   --chip-shadow: 0 1px 2px #0000000d;
   --chip-motion: var(--motion-hover);
   min-height: var(--chip-height);
   padding: 0 9px;
   gap: 5px;
-  color: var(--nav-label);
   font: var(--weight-regular) var(--text-caption)/var(--line-compact) var(--ui-font);
   letter-spacing: -.01em;
-  border-radius: 999px;
+  border-radius: var(--highlight-radius);
+  &:where(:not(.destructive)) { color: var(--nav-label); }
   &.icon-button {
     width: var(--chip-height);
     height: var(--chip-height);
@@ -24,7 +30,7 @@
   &.select-search-control { padding: 0; }
   & .select-icon-label { gap: inherit; }
   & svg { width: 14px; height: 14px; flex: none; }
-  &:not(.chip-hit-area), &.chip-hit-area::before {
+  &:not(.chip-hit-area, .destructive), &.chip-hit-area::before {
     background: var(--chip-fill);
     border: 1px solid var(--chip-edge);
     box-shadow: var(--chip-shadow);
@@ -55,17 +61,25 @@
     }
   }
   @media (hover: hover) and (pointer: fine) {
-    &:where(button):hover:not(:disabled) {
-      --chip-fill: light-dark(#f1f1f3, #2c2c2a);
-      --chip-edge: light-dark(#d2d2d5, #3b3b39);
+    &:where(button:not(.destructive)):hover:not(:disabled) {
+      --chip-fill: light-dark(#f1f1f3, var(--chip-dark-hover));
+      --chip-edge: light-dark(#d2d2d5, var(--chip-dark-hover-edge));
       --chip-shadow: 0 1px 2px #0000000a;
       color: var(--text);
     }
+    &.select-search-control:where(:hover):has(input:enabled) {
+      --chip-fill: light-dark(#fff, var(--chip-dark-hover));
+      --chip-edge: light-dark(#e0e0e3, var(--chip-dark-hover-edge));
+    }
   }
-  &:where(button:not(.chip-quiet)):is([aria-selected="true"], [aria-expanded="true"], [aria-pressed="true"], [data-active="true"], [data-expanded], :active:not(:disabled)) {
+  &.select-search-control:has(input[aria-expanded="true"]) {
+    --chip-fill: light-dark(#fff, var(--chip-dark-active));
+    --chip-edge: light-dark(#e0e0e3, var(--chip-dark-active-edge));
+  }
+  &:where(button:not(.chip-quiet, .destructive)):is([aria-selected="true"], [aria-expanded="true"], [aria-pressed="true"], [data-active="true"], [data-expanded], :active:not(:disabled)) {
     --chip-motion: 0s;
-    --chip-fill: light-dark(#ececee, var(--raised));
-    --chip-edge: light-dark(#e6e6e8, var(--line));
+    --chip-fill: light-dark(#ececee, var(--chip-dark-active));
+    --chip-edge: light-dark(#e6e6e8, var(--chip-dark-active-edge));
     --chip-shadow: none;
     color: var(--text);
   }

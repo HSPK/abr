@@ -380,9 +380,10 @@ class ControlledSocket extends EventEmitter {
   }
 }
 
-test("idle history wakes promptly, then coalesces bursts at 50ms and disconnects slow sockets", (context) => {
+test("history and project edits wake promptly, share a 50ms burst window and disconnect slow sockets", (context) => {
   context.mock.timers.enable({ apis: ["setTimeout"] });
-  context.mock.method(performance, "now", () => 0);
+  let now = 0;
+  context.mock.method(performance, "now", () => now);
   const store = new BridgeStore(":memory:");
   const wss = new WebSocketServer({ noServer: true });
   const sync = new BrowserSync(wss, store, new WebAuth(TOKEN, store));
@@ -405,6 +406,19 @@ test("idle history wakes promptly, then coalesces bursts at 50ms and disconnects
     assert.deepEqual(socket.frames, []);
     context.mock.timers.tick(1);
     assert.deepEqual(socket.frames.splice(0), [EVENTS]);
+
+    now += 100;
+    const project = store.getProject({ machineId: randomUUID(), cwd: "/workspace" });
+    const saved = store.setProject(project)!;
+    context.mock.timers.tick(8);
+    assert.deepEqual(socket.frames.splice(0), [{ ...EVENTS, events: false, projects: true }]);
+    now += 30;
+    store.setProject(saved);
+    store.addEvent(event());
+    context.mock.timers.tick(19);
+    assert.deepEqual(socket.frames, []);
+    context.mock.timers.tick(1);
+    assert.deepEqual(socket.frames.splice(0), [{ ...EVENTS, projects: true }]);
 
     socket.bufferedAmount = 64 * 1024;
     store.addEvent(event());

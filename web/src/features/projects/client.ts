@@ -1,13 +1,18 @@
+import { createSignal } from "solid-js";
 import { projectKey } from "../../../../src/protocol/favorites.ts";
 import { projectSchema, type Project, type ProjectTarget } from "../../../../src/protocol/projects.ts";
 import { RequestFailure, failureMessage, type Request } from "../../shared/request.ts";
 import { BoundedCache, estimatedBytes } from "../timeline/state.ts";
+import type { PlanningProps } from "./plan.ts";
 
 export type ProjectRequest = (target: ProjectTarget, update?: Project, signal?: AbortSignal) => Promise<Project>;
+type PlanEditor = Pick<PlanningProps, "project" | "disabled" | "save">;
 
 export function createProjectRequest(request: Request, disconnect: (message: string) => void) {
   const cache = new BoundedCache<string, Project>(24, { maxWeight: 4 * 1024 * 1024, weigh: estimatedBytes });
+  const [editor, setEditor] = createSignal<{ id: string; planning: PlanEditor }>();
   let prepared: { id: string; controller: AbortController; result: Promise<Project>; timer: ReturnType<typeof setTimeout> } | undefined;
+  let refreshing: { id: string; revision: number; result: Promise<Project | undefined> } | undefined;
   let epoch = 0;
   const send: ProjectRequest = async ({ machineId, cwd }, update, signal) => {
     const version = epoch;
@@ -54,7 +59,25 @@ export function createProjectRequest(request: Request, disconnect: (message: str
   }
   return Object.assign(send, {
     prepare, open, cancelPreparation,
+    // Sidebar edits to the open project must join its optimistic write queue.
+    bindPlan(id: string, planning: PlanEditor) {
+      setEditor({ id, planning });
+      return () => setEditor(current => current?.planning === planning ? undefined : current);
+    },
+    planFor(id: string) {
+      const current = editor();
+      return current?.id === id ? current.planning : undefined;
+    },
+    shareRefresh(target: ProjectTarget, revision: number, result: Promise<Project | undefined>) {
+      const read = { id: projectKey(target.machineId, target.cwd), revision, result };
+      refreshing = read;
+      const clear = () => { if (refreshing === read) refreshing = undefined; };
+      void result.then(clear, clear);
+    },
+    refreshing(id: string, revision: number) {
+      return refreshing?.id === id && refreshing.revision === revision ? refreshing.result : undefined;
+    },
     cached: (key: string) => cache.get(key),
-    clear() { epoch++; cancelPreparation(); cache.clear(); },
+    clear() { epoch++; refreshing = undefined; cancelPreparation(); cache.clear(); },
   });
 }

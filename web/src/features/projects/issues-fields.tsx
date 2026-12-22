@@ -1,21 +1,78 @@
-import { Show, createMemo, createSignal, onCleanup } from "solid-js";
+import { Show, createMemo, createSignal, createUniqueId, onCleanup, type JSX } from "solid-js";
 import { Selection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import { MAX_IMAGES } from "../../../../extensions/copilot/image-input.mjs";
 import { issueKey, issuePriorities, issueStatuses, type ProjectIssue, type ProjectPlan, type ProjectTarget } from "../../../../src/protocol/projects.ts";
-import { DeferredSelect, Picker } from "../../components/select-control.tsx";
+import { DeferredSelect, Picker, SearchSelectControl } from "../../components/select-control.tsx";
 import { FormattedBody } from "./document-editor.tsx";
 import { insertIssueImages } from "./issue-images.tsx";
 import { issueProgress } from "./issues-model.ts";
 import { milestoneChoices, MilestoneMark } from "./milestones.tsx";
 import { prepareImage } from "../composer/images.ts";
 
+const labelsByIssues = new WeakMap<ProjectIssue[], { value: string; label: string }[]>();
+export function labelChoices(issues: ProjectIssue[]) {
+  const cached = labelsByIssues.get(issues);
+  if (cached) return cached;
+  const labels = new Set<string>();
+  for (const issue of issues) for (const label of issue.labels) labels.add(label);
+  const options = [...labels].sort().map(value => ({ value, label: value }));
+  labelsByIssues.set(issues, options);
+  return options;
+}
+
+export function IssueLabelInput(props: {
+  id: string; issues: ProjectIssue[]; labels: string[]; value: string; disabled: boolean;
+  creating?: boolean; subIssue?: boolean; invalid?: boolean;
+  input(value: string): void; commit(): void;
+}) {
+  const options = () => {
+    const parts = props.value.split(",");
+    const query = parts.pop()!.trim().toLowerCase();
+    const excluded = new Set([...props.labels, ...parts.map(part => part.trim())]);
+    const matches = [];
+    for (const option of labelChoices(props.issues)) {
+      if (excluded.has(option.value) || !option.value.toLowerCase().includes(query)) continue;
+      matches.push(option);
+      if (matches.length === 64) break;
+    }
+    return matches;
+  };
+  return <SearchSelectControl id={props.id} label={props.subIssue ? "Sub-issue labels" : "Issue labels"}
+    placeholder={props.creating ? "Labels" : "Add label"} value={props.value} disabled={props.disabled}
+    options={options()} triggerMode="focus" sameWidth={false}
+    freeText={{
+      class: props.creating ? "project-inline create-label" : "project-inline",
+      icon: props.creating && !props.subIssue ? "tag" : "label", maxLength: 840,
+      get invalid() { return props.invalid; },
+      input: props.input, commit: props.commit, blur: props.creating ? undefined : props.commit,
+    }}
+    onChange={value => {
+      props.input(props.value.slice(0, props.value.lastIndexOf(",") + 1) + value);
+      props.commit();
+    }} />;
+}
+
 export function IssueStatusIcon(props: { status: ProjectIssue["status"] }) {
   return <>{statusIcon(props.status)}</>;
 }
 
-// Option icons have fixed values; only the selected option needs to be reactive.
-function statusIcon(status: ProjectIssue["status"]) {
+// The glyphs are static. Give each trigger and menu item its own DOM copy.
+function issueGlyph<T extends string>(draw: (value: T) => JSX.Element) {
+  const templates = new Map<T, SVGSVGElement>();
+  return (value: T) => {
+    let template = templates.get(value);
+    if (!template) {
+      template = draw(value) as SVGSVGElement;
+      // Drop Solid's empty text placeholders for inactive branches before cloning.
+      template.normalize();
+      templates.set(value, template);
+    }
+    return template.cloneNode(true);
+  };
+}
+
+const statusIcon = issueGlyph((status: ProjectIssue["status"]) => {
   return <svg class="issue-symbol" data-status={status} viewBox="0 0 16 16" aria-hidden="true"
     stroke="currentColor" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
     <circle cx="8" cy="8" r="6.25" stroke-dasharray={status === "Backlog" ? "1.5 2.45" : undefined} />
@@ -24,9 +81,9 @@ function statusIcon(status: ProjectIssue["status"]) {
     {status === "Done" && <path d="m4.8 8.1 2.1 2.1 4.2-4.4" />}
     {status === "Canceled" && <path d="m6 6 4 4m0-4-4 4" />}
   </svg>;
-}
+});
 
-function priorityIcon(priority: ProjectIssue["priority"]) {
+const priorityIcon = issueGlyph((priority: ProjectIssue["priority"]) => {
   return <svg class="issue-symbol" data-priority={priority} viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
     {priority === "None" &&
       <path d="M2 8h2m3 0h2m3 0h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
@@ -42,12 +99,32 @@ function priorityIcon(priority: ProjectIssue["priority"]) {
       <rect x="11.5" y="2" width="3" height="12" rx="1" opacity={priority === "High" ? "1" : ".3"} />
     </>}
   </svg>;
-}
+});
 
 export const statuses = issueStatuses.map(status => ({ value: status, label: status, icon: () => statusIcon(status) }));
 export const priorities = issuePriorities.map(priority => ({
   value: priority, label: priority === "None" ? "No priority" : priority, icon: () => priorityIcon(priority),
 }));
+
+type StatusProps = {
+  issue: Pick<ProjectIssue, "title" | "status">; disabled: boolean;
+  change(status: ProjectIssue["status"], note: string): void;
+};
+
+function StatusSelect(props: StatusProps & { id: string; showLabel?: boolean; title?: string }) {
+  return <DeferredSelect showLabel={props.showLabel} id={props.id}
+    label={props.showLabel ? "Issue status" : `Status of ${props.issue.title}`} value={props.issue.status}
+    title={props.title} options={statuses} sameWidth={false} contentClass="issue-options"
+    disabled={props.disabled} onChange={value => {
+      const status = issueStatuses.find(option => option === value);
+      if (status) props.change(status, `Changed status from ${props.issue.status} to ${status}`);
+    }} />;
+}
+
+export function QuickIssueStatus(props: StatusProps) {
+  const id = `quick-issue-status-${createUniqueId()}`;
+  return <div class="issue-menus quick-issue-status" data-compact="true"><StatusSelect {...props} id={id} /></div>;
+}
 
 export function IssueMenus(props: {
   issue: Pick<ProjectIssue, "id" | "title" | "status" | "priority">; disabled: boolean; compact?: boolean;
@@ -57,14 +134,11 @@ export function IssueMenus(props: {
   const compact = props.compact;
   const prefix = props.subIssue ? "sub-issue" : "issue";
   const suffix = compact ? `-${props.issue.id}` : "";
-  const label = (field: string) => compact ? `${field} of ${props.issue.title}` : `Issue ${field.toLowerCase()}`;
-  const status = <DeferredSelect showLabel={!compact} id={`${prefix}-status${suffix}`} label={label("Status")} value={props.issue.status}
-    title={compact ? props.issue.status : undefined} options={statuses} sameWidth={false} contentClass="issue-options"
-    disabled={props.disabled} onChange={value => {
-      const status = issueStatuses.find(option => option === value);
-      if (status) props.change({ status }, `Changed status from ${props.issue.status} to ${status}`);
-    }} />;
-  const priority = <DeferredSelect showLabel={!compact} id={`${prefix}-priority${suffix}`} label={label("Priority")} value={props.issue.priority}
+  const status = <StatusSelect showLabel={!compact} id={`${prefix}-status${suffix}`} issue={props.issue}
+    title={compact ? props.issue.status : undefined} disabled={props.disabled}
+    change={(status, note) => props.change({ status }, note)} />;
+  const priority = <DeferredSelect showLabel={!compact} id={`${prefix}-priority${suffix}`}
+    label={compact ? `Priority of ${props.issue.title}` : "Issue priority"} value={props.issue.priority}
     triggerLabel={props.issue.priority === "None" ? props.priorityPlaceholder : undefined}
     title={compact ? (props.issue.priority === "None" ? "No priority" : `${props.issue.priority} priority`) : undefined}
     options={priorities} sameWidth={false} contentClass="issue-options" disabled={props.disabled}
@@ -78,8 +152,23 @@ export function IssueMenus(props: {
   </div>;
 }
 
-export function issueChoice(project: ProjectTarget, issue: ProjectIssue) {
+function createIssueChoice(project: ProjectTarget, issue: ProjectIssue) {
   return { value: String(issue.id), label: issue.title, hint: issueKey(project, issue.id), icon: () => statusIcon(issue.status) };
+}
+
+// Preserve the selected option and its search text across parent and relation menus.
+const issueChoices = new WeakMap<ProjectIssue, {
+  cwd: string; status: ProjectIssue["status"]; option: ReturnType<typeof createIssueChoice>;
+}>();
+export function issueChoice(project: ProjectTarget, issue: ProjectIssue) {
+  const cached = issueChoices.get(issue);
+  if (cached && cached.cwd === project.cwd && cached.status === issue.status &&
+    cached.option.value === String(issue.id) && cached.option.label === issue.title) {
+    return cached.option;
+  }
+  const option = createIssueChoice(project, issue);
+  issueChoices.set(issue, { cwd: project.cwd, status: issue.status, option });
+  return option;
 }
 
 export function IssueMilestone(props: {

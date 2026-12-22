@@ -61,17 +61,19 @@ for (const width of [1440, 1194, 390]) test.describe(`request forms at ${width}p
     await expect(panel).toContainText(example.message);
     await expect(panel.locator("form")).toHaveAttribute("autocomplete", "off");
     await expect(page.locator("#message-form")).toHaveAttribute("autocomplete", "off");
-    const conversationSize = width <= 820 ? "16px" : "15px";
+    const conversationSize = width === 1440 ? "15px" : "16px";
     const formSize = "13px";
     await expect(page.locator(".conversation-heading h1")).toHaveCSS("font-size", "13px");
     const preview = page.locator("#events .tool-toggle .tool-name").filter({ hasText: example.message });
     await expect(preview).toBeVisible();
     await expect(preview).toHaveCSS("font-size", "13px");
-    await expect(page.locator("#message")).toHaveCSS("font-size", width === 1440 ? conversationSize : "16px");
+    await expect(page.locator("#message")).toHaveCSS("font-size", conversationSize);
     await expect(page.locator("#events .event.user .event-content, #events .event.user .markdown").first()).toHaveCSS("font-size", conversationSize);
     for (const element of await panel.locator("h2, .interaction-message, legend, .interaction-note, .interaction-choice span, .interaction-actions button").all()) {
       await expect(element).toHaveCSS("font-size", formSize);
     }
+    const send = panel.getByRole("button", { name: "Send response", exact: true });
+    expect(await send.evaluate(el => parseFloat(getComputedStyle(el).borderRadius) >= el.clientHeight / 2)).toBe(true);
     if (example.name === "boolean") {
       await expect(panel.getByRole("radiogroup", { name: "使用独立 worktree", exact: true }).getByRole("radio", { name: "Yes", exact: true })).toBeChecked();
     } else {
@@ -81,11 +83,38 @@ for (const width of [1440, 1194, 390]) test.describe(`request forms at ${width}p
       const version = panel.getByRole("textbox", { name: "Claude Code 精确版本", exact: true });
       await expect(version).toHaveValue("2.1.198");
       await expect(version).toHaveCSS("font-size", formSize);
+      const field = await version.boundingBox();
+      const dropdown = await installation.boundingBox();
+      expect(dropdown.width).toBeCloseTo(field.width, 0);
+      expect(dropdown.height).toBe(field.height);
+      if (width === 390) {
+        expect(field.y).toBeGreaterThan(dropdown.y + dropdown.height);
+        expect(field.x).toBe(dropdown.x);
+      } else {
+        expect(field.y).toBe(dropdown.y);
+        expect(field.x).toBeGreaterThan(dropdown.x + dropdown.width);
+      }
+      if (width === 1440) {
+        await panel.evaluate(el => { el.style.width = "540px"; });
+        const stacked = await version.boundingBox();
+        expect(stacked.y).toBeGreaterThan((await installation.boundingBox()).y);
+        expect(stacked.width).toBe((await installation.boundingBox()).width);
+        await panel.evaluate(el => el.style.removeProperty("width"));
+        expect((await version.boundingBox()).y).toBe(field.y);
+      }
+      await expect(installation).toHaveCSS("border-radius", "8px");
+      expect(await installation.evaluate(button => {
+        const label = button.firstElementChild;
+        return label.scrollWidth <= label.clientWidth && label.scrollHeight <= label.clientHeight;
+      })).toBe(true);
       await version.focus();
       await expect(version).toHaveCSS("font-size", width === 1440 ? formSize : "16px");
       const toggle = () => width === 390 ? installation.tap() : installation.click();
       await toggle();
       await expect(page.getByRole("option").first()).toHaveCSS("font-size", formSize);
+      await expect(page.getByRole("listbox")).toBeInViewport({ ratio: 1 });
+      expect((await page.locator(".interaction-select-menu").boundingBox()).width).toBeCloseTo(dropdown.width, 0);
+      await page.screenshot({ path: info.outputPath("ask-user-menu.png"), animations: "disabled" });
       await expect(version).toHaveCSS("font-size", formSize);
       await toggle();
       await expect(installation).toHaveAttribute("aria-expanded", "false");
@@ -102,7 +131,7 @@ for (const width of [1440, 1194, 390]) test.describe(`request forms at ${width}p
       await expect(installation).toContainText("原生安装");
     }
     await page.screenshot({ path: info.outputPath("ask-user-form.png"), animations: "disabled" });
-    await panel.getByRole("button", { name: "Send response", exact: true }).click();
+    await send.click();
     await expect(panel).toHaveCount(0);
     const { commands } = await control(request, "commands");
     expect(commands).toHaveLength(1);
@@ -111,6 +140,42 @@ for (const width of [1440, 1194, 390]) test.describe(`request forms at ${width}p
       response: { action: "submit", values: example.values },
     });
   });
+});
+
+test("a single dropdown wraps long answers and stays the same width after a selection", async ({ page, request }, info) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  const label = "保留点击图标折叠，悬停图标或三角时都高亮当前行的折叠按钮";
+  await control(request, "reset");
+  await control(request, "interactions", { requests: [{
+    requestId: "long-choice", fingerprint: "b".repeat(64), kind: "form", canRespond: true,
+    title: "Information requested", message: "如何处理项目左侧图标？",
+    fields: [{ name: "icon", title: "项目左侧图标", type: "select", required: false, default: "keep",
+      options: [{ value: "keep", label }, { value: "remove", label: "只允许点击三角折叠" }] }],
+  }] });
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  await expandSessionProjects(page);
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  const trigger = page.getByTestId("interaction-panel").getByRole("button", { name: /^项目左侧图标/ });
+  await expect(trigger).toHaveText(label);
+  const wide = await trigger.boundingBox();
+  expect(wide.width).toBeLessThan(400);
+  await page.screenshot({ path: info.outputPath("single-answer.png"), animations: "disabled" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(async () => (await trigger.boundingBox()).width).toBeLessThan(wide.width);
+  expect((await trigger.boundingBox()).height).toBeGreaterThan(44);
+  expect(await trigger.evaluate(el => el.firstElementChild.scrollHeight <= el.firstElementChild.clientHeight)).toBe(true);
+  await trigger.click();
+  await expect(page.getByRole("option", { name: label })).toBeInViewport({ ratio: 1 });
+  const narrow = await trigger.boundingBox();
+  const menu = await page.locator(".interaction-select-menu").boundingBox();
+  expect(menu.x).toBeCloseTo(narrow.x, 0);
+  expect(menu.width).toBeCloseTo(narrow.width, 0);
+  await page.screenshot({ path: info.outputPath("long-answer.png"), animations: "disabled" });
+  await page.getByRole("option", { name: "只允许点击三角折叠" }).click();
+  await expect(trigger).toHaveText("只允许点击三角折叠");
+  expect((await trigger.boundingBox()).width).toBe(narrow.width);
 });
 
 for (const width of [1440, 390]) test(`short choices stay inline and custom dropdown/multiselect answers reach the SDK at ${width}px`, async ({ page, request }, info) => {

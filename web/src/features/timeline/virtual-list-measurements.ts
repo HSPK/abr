@@ -5,6 +5,15 @@ export interface RowMeasurement<T> { cached: CachedItem; item: T; key: string; r
 
 export function applyRowGeometry(cached: CachedItem, row: PackedRow, index: number, width: number, insets: RowInsets,
   applyGap: boolean, applyAfter: boolean) {
+  if (cached.gap !== row.gap) {
+    if (applyGap) cached.wrapper.style.paddingTop = `${row.gap}px`;
+    cached.gap = row.gap;
+  }
+  if (cached.after !== row.after) {
+    if (applyAfter) cached.wrapper.style.paddingBottom = `${row.after}px`;
+    cached.after = row.after;
+  }
+  if (width === 0 && (cached.width ?? 0) === 0) return;
   const insetStart = width && index === row.start ? insets.start : 0;
   const insetEnd = width && index === row.end - 1 ? insets.end : 0;
   if ((cached.insetStart ?? 0) !== insetStart) {
@@ -14,14 +23,6 @@ export function applyRowGeometry(cached: CachedItem, row: PackedRow, index: numb
   if ((cached.insetEnd ?? 0) !== insetEnd) {
     cached.wrapper.style.marginInlineEnd = insetEnd ? `${insetEnd}px` : "";
     cached.insetEnd = insetEnd;
-  }
-  if (cached.gap !== row.gap) {
-    if (applyGap) cached.wrapper.style.paddingTop = `${row.gap}px`;
-    cached.gap = row.gap;
-  }
-  if (cached.after !== row.after) {
-    if (applyAfter) cached.wrapper.style.paddingBottom = `${row.after}px`;
-    cached.after = row.after;
   }
   if ((cached.width ?? 0) !== width) {
     cached.wrapper.style.width = width ? `${width}px` : "";

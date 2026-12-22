@@ -9,6 +9,15 @@ export interface InputModeOption { value: InputMode; label: string; description?
 export interface InputSettings { modes: InputModeOption[]; commands: InputCommand[]; defaultMode?: InputMode; hint?: string }
 interface InputSession { adapter?: Session["adapter"]; capabilities: { input?: InputCapabilities } }
 interface InputView { suggestions(commands: InputCommand[]): void }
+interface CommandMatches { name: string; exact: boolean; items: InputCommand[] }
+interface Draft {
+  text: string;
+  name: string | null;
+  hasSpace: boolean;
+  matches: CommandMatches | undefined;
+  incomplete: boolean;
+  syntaxError: string | undefined;
+}
 interface ComposerOptions {
   ui: UIElements;
   render: { createInputView(ui: UIElements, choose: (command: InputCommand) => void): InputView };
@@ -16,44 +25,66 @@ interface ComposerOptions {
   onResize: () => void;
 }
 
+class AcceptedSuggestionInput extends Event {}
+
 const slashPrefix = /^\s*\/(\S*)/;
+const suggestionLimit = 16;
 export function slashName(text: string) {
   return slashPrefix.exec(text)?.[1].toLowerCase() ?? null;
 }
 
-function matchCommands(name: string, commands: InputCommand[]) {
+function matchCommands(name: string, commands: InputCommand[], previous?: CommandMatches): CommandMatches {
+  if (previous?.name === name) return previous;
+  if (!name) return { name, exact: false, items: commands.slice(0, suggestionLimit) };
+  // A capped list can omit even the exact command for a longer prefix.
+  if (previous && previous.items.length < suggestionLimit && name.startsWith(previous.name)) commands = previous.items;
   const items: InputCommand[] = [];
   let exact = false;
   for (const command of commands) {
     if (command.name === name) exact = true;
-    if (items.length < 16 && command.name.startsWith(name)) items.push(command);
+    if (items.length < suggestionLimit && command.name.startsWith(name)) items.push(command);
   }
   return { name, exact, items };
 }
 
-function proseError(text: string) {
+function proseError(text: string, previous?: Draft) {
   if (text.startsWith("!")) return promptSyntaxError(text);
   // Only a token-leading @ and its next character affect expansion. Skip long
   // stretches of prose, but use one shared scan for dense runs of @ signs.
   let at = text.indexOf("@");
   for (let checked = 0; at !== -1; checked++, at = text.indexOf("@", at + 1)) {
-    if (text.length <= 4096 || checked === 16) return promptSyntaxError(text);
+    if (text.length <= 4096) return promptSyntaxError(text);
+    if (checked === 16) {
+      const valid = previous?.name === null && !previous.syntaxError ? previous.text.trimStart() : undefined;
+      if (valid && valid.length > 4096 && text.length > valid.length && text.slice(0, valid.length) === valid) {
+        // A valid prefix cannot end in a token-leading @. Keep the boundary
+        // character and prevent the suffix from being parsed as a new prompt.
+        return promptSyntaxError("x" + text.slice(valid.length - 1));
+      }
+      if (valid && text.length < valid.length && valid.startsWith(text)) {
+        // Truncating valid prose can only expose a token-leading @ at EOF.
+        return promptSyntaxError("x" + text.slice(-2));
+      }
+      return promptSyntaxError(text);
+    }
     if (at && !/\s/u.test(text[at - 1])) continue;
     const error = promptSyntaxError(text.slice(at, at + 2));
     if (error) return error;
   }
 }
 
-function parseDraft(text: string, commands: InputCommand[], previous?: ReturnType<typeof matchCommands>) {
+function parseDraft(text: string, commands: InputCommand[], previous?: Draft): Draft {
   const body = text.trimStart();
-  const prefix = slashPrefix.exec(body);
+  // Oversized drafts show a length error, but still need suggestions. Keep
+  // one more character than the 64 allowed so truncation cannot fake a match.
+  const prefix = body.startsWith("/") ? slashPrefix.exec(text.length > 4096 ? body.slice(0, 66) : body) : null;
   const name = prefix?.[1].toLowerCase() ?? null;
   const hasSpace = prefix !== null && prefix[0].length < body.length;
-  const matches = name === null ? undefined : previous?.name === name ? previous : matchCommands(name, commands);
+  const matches = name === null ? undefined : matchCommands(name, commands, previous?.matches);
   return {
     text, name, hasSpace, matches,
     incomplete: !!matches && (!name || (!hasSpace && !matches.exact && matches.items.length > 0)),
-    syntaxError: name === null ? proseError(body) : undefined,
+    syntaxError: name === null ? proseError(body, previous) : undefined,
   };
 }
 
@@ -132,7 +163,7 @@ export class InputComposer {
     });
     ui.message.addEventListener("compositionstart", () => { this.composing = true; this.close(); });
     ui.message.addEventListener("compositionend", () => { this.composing = false; this.update(); });
-    ui.message.addEventListener("input", () => changed(true));
+    ui.message.addEventListener("input", event => changed(!(event instanceof AcceptedSuggestionInput)));
     ui.message.addEventListener("keydown", (event) => {
       if (this.composing || event.isComposing || event.keyCode === 229 || !this.suggestionsOpen) return;
       if (event.key === "Escape") { event.preventDefault(); this.close(); return; }
@@ -140,7 +171,7 @@ export class InputComposer {
         event.preventDefault();
         this.navigated = true;
         const next = Math.max(0, Math.min(this.items.length - 1, this.active + (event.key === "ArrowDown" ? 1 : -1)));
-        this.highlight(next);
+        if (next !== this.active || (next === 0 && this.scrolled)) this.highlight(next);
       } else if ((event.key === "Tab" || (event.key === "Enter" && (this.incomplete || this.navigated))) &&
           !event.shiftKey && !event.ctrlKey && !event.metaKey && this.items[this.active]) {
         event.preventDefault();
@@ -148,7 +179,7 @@ export class InputComposer {
       }
     });
     document.addEventListener("pointerdown", (event) => {
-      if (event.target instanceof Node && !ui["slash-suggestions"].contains(event.target) && event.target !== ui.message) this.close();
+      if (this.suggestionsOpen && event.target !== ui.message && event.target instanceof Node && !panel.contains(event.target)) this.close();
     });
     window.addEventListener("resize", () => this.position());
     window.visualViewport?.addEventListener("resize", () => this.position());
@@ -169,6 +200,7 @@ export class InputComposer {
     this.selectedMode = previous;
     this.close();
     if (this.items.length) {
+      this.active = 0;
       this.items = [];
       this.view.suggestions(this.items);
     }
@@ -178,10 +210,10 @@ export class InputComposer {
   get mode() { return this.selectedMode ?? this.defaultMode ?? "auto"; }
   get nonQueueMode() { return (["immediate", "auto"] as const).find(value => this.modes.some(mode => mode.value === value)); }
 
-  private parsed?: ReturnType<typeof parseDraft>;
+  private parsed?: Draft;
   private get draft() {
     const text = this.ui.message.value;
-    if (this.parsed?.text !== text) this.parsed = parseDraft(text, this.commands, this.parsed?.matches);
+    if (this.parsed?.text !== text) this.parsed = parseDraft(text, this.commands, this.parsed);
     return this.parsed;
   }
 
@@ -194,7 +226,7 @@ export class InputComposer {
 
   get error() { return this.errorFor(this.draft); }
 
-  private errorFor({ text, name, syntaxError, incomplete, matches }: ReturnType<typeof parseDraft>) {
+  private errorFor({ text, name, syntaxError, incomplete, matches }: Draft) {
     if (name === null) return syntaxError ||
       (this.modes.some((mode) => mode.value === this.mode) ? "" : "This mode is unavailable. Choose another input mode.");
     if (text.length > 4096) return "Slash commands must be at most 4,096 characters.";
@@ -240,10 +272,15 @@ export class InputComposer {
     const panel = this.ui["slash-suggestions"];
     const opening = !this.suggestionsOpen;
     if (opening) this.position(true);
-    const changed = matches.items.length !== this.items.length || matches.items.some((command, index) => command !== this.items[index]);
+    const changed = matches.items !== this.items && (matches.items.length !== this.items.length ||
+      matches.items.some((command, index) => command !== this.items[index]));
     if (changed) {
+      // The view keeps option slots by index until configure() clears them.
+      const options = this.ui["slash-list"].children;
+      const initialized = options.length;
       this.items = matches.items;
       this.view.suggestions(this.items);
+      for (let i = initialized; i < options.length; i++) options[i].setAttribute("aria-selected", String(i === 0));
     }
     if (opening) {
       this.suggestionsOpen = true;
@@ -251,17 +288,12 @@ export class InputComposer {
       this.ui.message.setAttribute("aria-expanded", "true");
       this.anchorResize.observe(this.ui["message-form"]);
     }
-    if (changed || opening || this.active !== 0 || this.scrolled) this.highlight(0, changed);
+    if (opening || this.active !== 0 || this.scrolled) this.highlight(0);
   }
 
-  private highlight(index: number, changed = false) {
+  private highlight(index: number) {
     const options = this.ui["slash-list"].children;
-    if (changed) {
-      for (let i = 0; i < options.length; i++) {
-        const value = String(i === index);
-        if (options[i].getAttribute("aria-selected") !== value) options[i].setAttribute("aria-selected", value);
-      }
-    } else if (index !== this.active) {
+    if (index !== this.active) {
       options[this.active]?.setAttribute("aria-selected", "false");
       options[index]?.setAttribute("aria-selected", "true");
     }
@@ -270,14 +302,17 @@ export class InputComposer {
     if (selected) {
       if (this.ui.message.getAttribute("aria-activedescendant") !== selected.id) this.ui.message.setAttribute("aria-activedescendant", selected.id);
       if (index) selected.scrollIntoView({ block: "nearest" });
-      else if (this.scrolled) this.ui["slash-suggestions"].scrollTop = 0;
+      else if (this.scrolled) {
+        this.ui["slash-suggestions"].scrollTop = 0;
+        this.scrolled = false;
+      }
     } else this.ui.message.removeAttribute("aria-activedescendant");
   }
 
   choose(command: InputCommand) {
     this.ui.message.value = `/${command.name}${command.arguments ? " " : ""}`;
-    this.ui.message.dispatchEvent(new Event("input", { bubbles: true }));
     this.close();
+    this.ui.message.dispatchEvent(new AcceptedSuggestionInput("input", { bubbles: true }));
     this.ui.message.focus({ preventScroll: true });
     this.onResize();
   }

@@ -36,10 +36,14 @@ export class TimelinePublication {
         prior.sessionIdle === sessionIdle && prior.agents === agents && prior.agentVersion === agents?.version &&
         prior.agentCount === agents?.records.size &&
         (prior.entries === entries || prior.entries.length === entries.length && entries.every((entry, i) => entry === prior.entries[i])) &&
-        !agents?.observe(entries, mergeConnectionGenerations)) return prior.items;
+        // An empty, unversioned directory saw no agent rows during projection.
+        // Otherwise replay observations to preserve record recency and sequence guards.
+        (!agents || prior.agentCount === 0 && prior.agentVersion === 0 ||
+          !agents.observe(entries, mergeConnectionGenerations))) return prior.items;
     // The hidden panel only needs projected launch tools, which require a lifecycle row.
     // Still observe child activity, and never cache an incomplete projection for the visible list.
-    if (agentsOnly && !entries.some(({ event }) => event.type.startsWith("subagent."))) {
+    if (agentsOnly && !entries.some(({ event }) =>
+      event.type.startsWith("subagent.") && (event.data.toolCallId || agents?.launchIds.size))) {
       agents?.observe(entries, mergeConnectionGenerations);
       this.projection = undefined;
       return [];

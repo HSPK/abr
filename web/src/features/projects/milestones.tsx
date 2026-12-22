@@ -1,4 +1,4 @@
-import { For, Show, batch, createEffect, createMemo, createSelector, createSignal, on, onCleanup, untrack } from "solid-js";
+import { For, Show, batch, createEffect, createMemo, createSelector, createSignal, on, onCleanup, onMount, untrack } from "solid-js";
 import { removeMilestone, type ProjectMilestone, type ProjectPlan } from "../../../../src/protocol/projects.ts";
 import { guardHistory, view } from "../../app/state.ts";
 import { Button, Icon } from "../../components/index.ts";
@@ -118,7 +118,7 @@ export function createMilestoneOrder(props: PlanningProps) {
 
 function MilestoneRow(props: PlanningProps & {
   order: ReturnType<typeof createMilestoneOrder>;
-  id: string; item?: ProjectMilestone; retain(): void; release(): void; focusAdd(): void;
+  id: string; item?: ProjectMilestone; selected: boolean; retain(): void; release(): void; focusAdd(): void;
 }) {
   const empty = { id: props.id, title: "" };
   const [draft, setDraft] = createSignal<ProjectMilestone>();
@@ -127,7 +127,7 @@ function MilestoneRow(props: PlanningProps & {
   const [queued, setQueued] = createSignal(false);
   const [failed, setFailed] = createSignal(false);
   const [creating, setCreating] = createSignal(!props.item);
-  const editing = createMemo(() => creating() || props.editingMilestone === props.id);
+  const editing = createMemo(() => creating() || props.selected);
   function setEditing(open: boolean) {
     props.editMilestone(open ? props.id : undefined);
     setCreating(false);
@@ -142,33 +142,12 @@ function MilestoneRow(props: PlanningProps & {
   let title!: HTMLTextAreaElement, description!: HTMLTextAreaElement, trigger: HTMLButtonElement | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
-  createEffect(on(editing, open => {
-    if (!open) return;
-    const editor = title.closest<HTMLElement>(".milestone-editor")!;
-    const viewport = editor.closest<HTMLElement>(".project-scroll")!;
-    title.focus({ preventScroll: true });
-    // A phone keyboard can shrink the scrollport after the initial focus.
-    const resize = new ResizeObserver(() => {
-      const active = document.activeElement;
-      if (active && editor.contains(active)) {
-        (editor.offsetHeight <= viewport.clientHeight ? editor : active).scrollIntoView({ block: "nearest" });
-      }
-    });
-    resize.observe(viewport);
-    onCleanup(() => resize.disconnect());
-  }));
-  createEffect(on(() => view.projectRoute, () => {
-    if (!creating() || !view.projectRoute || props.editingMilestone === props.id) return;
+  if (creating()) createEffect(on(() => creating() && view.projectRoute, route => {
+    if (!route || props.selected) return;
     if (!value().title.trim()) discard();
     else if (draft() && !problem()) queue(0);
     setCreating(false);
   }, { defer: true }));
-  onCleanup(guardHistory(() => {
-    if (!editing()) return true;
-    if (removing()) return false;
-    if (!draft() || value().title.trim() && !problem()) return true;
-    return window.confirm("Leave this milestone with unsaved changes?");
-  }));
   onCleanup(() => {
     disposed = true;
     clearTimeout(timer);
@@ -204,9 +183,10 @@ function MilestoneRow(props: PlanningProps & {
     setConfirm(undefined);
     if (!draft()) { base = props.item; props.retain(); }
     setDraft({ ...value(), ...patch });
-    clearTimeout(timer);
     setQueued(false);
-    if (!composing && !problem()) queue();
+    if ("targetDate" in patch) queue(0);
+    else if (composing || problem()) clearTimeout(timer);
+    else queue();
   }
   async function commit() {
     setQueued(false);
@@ -269,7 +249,7 @@ function MilestoneRow(props: PlanningProps & {
           onClick={event => { if (!props.order.suppress(event)) setEditing(true); }} meta={<Icon name="chevron" />}
           leading={<MilestoneMark percent={progress().percent} />} />
         <MilestoneDate item={value()} compact={view.compact} disabled={props.disabled || !props.item || !!problem()}
-          change={targetDate => { edit({ targetDate }); queue(0); }} />
+          change={targetDate => edit({ targetDate })} />
         <Button class="inventory-row plan-milestone-progress" aria-label={`View issues for ${value().title}`} disabled={!props.item}
           title={`View issues for ${value().title}`} onClick={event => { if (!props.order.suppress(event)) props.filterMilestone(props.id); }}>
           <MilestoneStats progress={progress()} />
@@ -277,8 +257,33 @@ function MilestoneRow(props: PlanningProps & {
       </div>
       {recovery()}
     </Show>
-    <Show when={editing()}>
-      <section class="plan-milestone milestone-editor" id="project-milestone-dialog" aria-label="Edit milestone"
+    <Show when={editing()}><Editor /></Show>
+  </>;
+
+  function Editor() {
+    let editor!: HTMLElement;
+    const titleValue = createMemo(() => value().title);
+    const descriptionValue = createMemo(() => value().description ?? "");
+    onCleanup(guardHistory(() => {
+      if (removing()) return false;
+      if (!draft() || value().title.trim() && !problem()) return true;
+      return window.confirm("Leave this milestone with unsaved changes?");
+    }));
+    onMount(() => {
+      const viewport = editor.closest<HTMLElement>(".project-scroll")!;
+      title.focus({ preventScroll: true });
+      // A phone keyboard can shrink the scrollport after the initial focus.
+      const resize = new ResizeObserver(() => {
+        const active = document.activeElement;
+        if (active && editor.contains(active)) {
+          (editor.offsetHeight <= viewport.clientHeight ? editor : active).scrollIntoView({ block: "nearest" });
+        }
+      });
+      resize.observe(viewport);
+      onCleanup(() => resize.disconnect());
+    });
+    return (
+      <section ref={editor} class="plan-milestone milestone-editor" id="project-milestone-dialog" aria-label="Edit milestone"
         data-milestone-id={props.id} aria-busy={!!writing()} onKeyDown={event => {
           if (event.key === "Escape" && !event.isComposing && !event.defaultPrevented) {
             event.preventDefault();
@@ -302,8 +307,13 @@ function MilestoneRow(props: PlanningProps & {
           </Show>
           <div inert={!!confirm()}>
             <textarea class="editor-title" rows={1} id="milestone-title" aria-label="Milestone title" placeholder="Untitled milestone"
-              ref={title} maxLength={160} autocomplete="off" enterkeyhint="next" value={value().title}
-              onInput={event => edit({ title: event.currentTarget.value.replace(/\n/g, " ") }, event.isComposing)}
+              ref={title} maxLength={160} autocomplete="off" enterkeyhint="next" value={titleValue()}
+              onInput={event => {
+                const input = event.currentTarget;
+                const text = input.value.replace(/\n/g, " ");
+                if (input.value !== text) input.value = text;
+                edit({ title: text }, event.isComposing);
+              }}
               onCompositionEnd={() => queue()} onKeyDown={event => {
                 if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
                 event.preventDefault();
@@ -311,12 +321,12 @@ function MilestoneRow(props: PlanningProps & {
                 description.focus();
               }} />
             <textarea ref={description} aria-label="Milestone description" placeholder="Describe the outcome…" autocomplete="off"
-              rows={2} maxLength={4096} value={value().description ?? ""}
+              rows={2} maxLength={4096} value={descriptionValue()}
               onInput={event => edit({ description: event.currentTarget.value }, event.isComposing)}
               onCompositionEnd={() => queue()} />
             <div class="milestone-actions plan-actions">
               <TargetDate label="Milestone target date" value={value().targetDate}
-                change={date => { edit({ targetDate: date || undefined }); queue(0); }} />
+                change={date => edit({ targetDate: date || undefined })} />
               <Show when={props.item}>
                 <Button class="button icon-button" aria-label="Delete milestone" disabled={props.disabled || !!draft() || !!writing()}
                   onClick={() => setConfirm("delete")}><Icon name="trash" /></Button>
@@ -327,16 +337,21 @@ function MilestoneRow(props: PlanningProps & {
         </div>
         <Button class="button icon-button" aria-label="Close Milestone" disabled={removing()} onClick={close}><Icon name="chevron" /></Button>
       </section>
-    </Show>
-  </>;
+    );
+  }
 }
 
 export function Milestones(props: PlanningProps) {
   const [creating, setCreating] = createSignal<string>();
   const [retained, setRetained] = createSignal<string[]>([]);
   const order = createMilestoneOrder(props);
+  const selected = createSelector(() => props.editingMilestone);
   const items = order.items;
-  const ids = createMemo(() => [...new Set([...order.ids(), ...retained()])], undefined, { equals: sameOrder });
+  const ids = createMemo(() => {
+    const ordered = order.ids();
+    const pending = retained();
+    return pending.length ? [...new Set([...ordered, ...pending])] : ordered;
+  }, undefined, { equals: sameOrder });
   let add!: HTMLButtonElement;
   const focusAdd = () => queueMicrotask(() => add.focus({ preventScroll: true }));
   createEffect(() => {
@@ -346,7 +361,7 @@ export function Milestones(props: PlanningProps) {
     <div class="inventory-list milestone-list">
       <For each={ids()}>{id => {
         const item = createMemo(() => items().get(id), undefined, { equals: same });
-        return <MilestoneRow {...props} order={order} id={id} item={item()} focusAdd={focusAdd}
+        return <MilestoneRow {...props} order={order} id={id} item={item()} selected={selected(id)} focusAdd={focusAdd}
           retain={() => setRetained(ids => ids.includes(id) ? ids : [...ids, id])}
           release={() => {
             if (creating() === id) setCreating(undefined);

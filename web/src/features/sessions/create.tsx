@@ -10,10 +10,7 @@ import { commandId, supportsSecureIds } from "../../shared/command-id.ts";
 import { normalizeAbsolutePath } from "../../shared/absolute-path.ts";
 import { RequestFailure } from "../../shared/request.ts";
 import { machineError } from "../machines/types.ts";
-import type { IssueLaunch } from "../projects/issue-launch.ts";
-import { projectKey } from "../../../../src/protocol/favorites.ts";
-import { issueKey } from "../../../../src/protocol/projects.ts";
-import { forkSessionTitle, launchLabel, launchProject, managerSessionName, pendingSessionTitle } from "../../../../src/protocol/session-names.ts";
+import { forkSessionTitle, launchProject, managerSessionName, pendingSessionTitle } from "../../../../src/protocol/session-names.ts";
 import { sessionKey } from "../../../../src/protocol.ts";
 import { tmuxTargetSchema, herdrTargetSchema, type ForkSource, type WorkspaceReply, type SessionLauncherKind, type TmuxTarget } from "../../../../src/protocol/machine-workspace-protocol.ts";
 import { TmuxTargetFields } from "./launch-settings.tsx";
@@ -24,25 +21,13 @@ type Capabilities = Extract<WorkspaceReply, { operation: "session-capabilities" 
 interface FailedLaunch {
   machine: string; cwd: string; launcher: SessionLauncherKind; tmux: TmuxTarget; herdr: HerdrSelection;
   customSpace: boolean; customHerdrSession: boolean; customTmux: boolean;
-  message: string; unconfirmed: boolean; directoryError: boolean; issueText?: string;
+  message: string; unconfirmed: boolean; directoryError: boolean;
 }
 interface ForkTarget extends ForkSource { machineId: string; cwd: string; title: string }
-const [fixedTarget, setFixedTarget] = createSignal<ForkTarget | IssueLaunch>();
-function forkTarget() {
-  const target = fixedTarget();
-  return target && "sessionId" in target ? target : undefined;
-}
-function issueTarget() {
-  const target = fixedTarget();
-  return target && "issueId" in target ? target : undefined;
-}
+const [forkTarget, setFixedTarget] = createSignal<ForkTarget>();
 /** Clear previous fixed targets before opening a plain session form. */
 export function openNewSessionDialog() {
   setFixedTarget(undefined);
-  openDialog("new-session-dialog");
-}
-export function openIssueSessionDialog(target: IssueLaunch) {
-  setFixedTarget(target);
   openDialog("new-session-dialog");
 }
 export function openForkDialog(source: ForkTarget) {
@@ -90,8 +75,7 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
   const projectName = createMemo(() => launchProject(projectPath(), opened() && projectPath()
     ? props.actions().aliases.name({ kind: "project", machineId: machine(), cwd: projectPath() }) : undefined));
   const initialTitle = createMemo(() => {
-    const issue = issueTarget(), fork = forkTarget();
-    if (issue) return launchLabel(`${issueKey(issue, issue.issueId)} ${issue.title}`);
+    const fork = forkTarget();
     if (fork) return forkSessionTitle(fork.title);
   });
   const herdrTarget = createMemo(() => herdrTargetSchema.safeParse({
@@ -101,7 +85,7 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
     if (!customSpace()) setHerdr(value => ({ ...value, space: { mode: "new", name: project } }));
     if (!customTmux()) setTmux(value => value.mode === "shared" ? { ...value, session: managerSessionName(project) } : value);
   }));
-  const projects = createMemo(() => opened() && !fixedTarget()
+  const projects = createMemo(() => opened() && !forkTarget()
     ? projectChoices(view.inventorySessions.filter(s => s.machineId === machine())) : []);
   const projectIdsByDirectory = createMemo(() => new Map(projects().map(p => [p.cwd, p.value])));
   const selectedProjectId = createMemo(() => projectIdsByDirectory().get(directory()));
@@ -120,9 +104,9 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
     }
     const failed = recovery;
     recovery = undefined;
-    const selected = !failed && !fixedTarget() ? activeDraft() : undefined;
+    const selected = !failed && !forkTarget() ? activeDraft() : undefined;
     const project = selected && { machineId: selected.machineId, cwd: selected.cwd };
-    setMachine(failed?.machine ?? fixedTarget()?.machineId ?? project?.machineId ?? machines().find(item => item.id === view.target.machineId)?.id ?? machines()[0]?.id ?? "");
+    setMachine(failed?.machine ?? forkTarget()?.machineId ?? project?.machineId ?? machines().find(item => item.id === view.target.machineId)?.id ?? machines()[0]?.id ?? "");
     setCreating(false); setPendingHeight(0); setAttempted(failed?.unconfirmed ?? false); setLaunch(undefined); setLauncher("tmux"); setTmux({ mode: "isolated" }); setError(undefined);
     setLaunchId(supportsSecureIds() ? commandId() : "");
     setForm({ failed, project });
@@ -135,7 +119,7 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
     setHerdrReady(false);
     setError(failed && !failed.directoryError ? { message: failed.message, unconfirmed: failed.unconfirmed } : undefined);
     setDirectoryError(failed?.directoryError ? failed.message : "");
-    setDirectory(failed?.cwd ?? fixedTarget()?.cwd ?? (current.project?.machineId === id ? current.project.cwd : view.target.machineId === id ? view.target.path ?? "" : ""));
+    setDirectory(failed?.cwd ?? forkTarget()?.cwd ?? (current.project?.machineId === id ? current.project.cwd : view.target.machineId === id ? view.target.path ?? "" : ""));
     setHerdr(failed?.herdr ?? { session: "", space: { mode: "new", name: projectName() } });
   }));
   createEffect(on([form, machine, refresh], ([current, id]) => {
@@ -149,13 +133,13 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
       if (token !== version) return;
       if (reply.operation !== "session-capabilities") throw new RequestFailure("protocol");
       setCapabilities(reply);
-      const preferred = failed?.launcher ?? (!fixedTarget() && activeDraft()?.machineId === id ? activeDraft()?.launcher : undefined) ?? reply.settings?.defaultLauncher ?? "tmux";
+      const preferred = failed?.launcher ?? (!forkTarget() && activeDraft()?.machineId === id ? activeDraft()?.launcher : undefined) ?? reply.settings?.defaultLauncher ?? "tmux";
       setLauncher(reply.launchers?.find(item => item.available && item.id === preferred)?.id
         ?? reply.launchers?.find(item => item.available)?.id ?? preferred);
       setTmux(failed?.tmux ?? reply.settings?.tmux ?? { mode: "isolated" });
       setCustomTmux(failed?.customTmux ?? (reply.settings?.tmux.mode === "shared"));
       const path = directory().trim(), root = reply.root;
-      if (!fixedTarget() && !path) setDirectory(root ?? "");
+      if (!forkTarget() && !path) setDirectory(root ?? "");
     }).catch(failure => {
       if (token !== version || controller.signal.aborted) return;
       setOptionsError(failure instanceof RequestFailure && failure.status === 404 && failure.code === "machine_workspace"
@@ -164,7 +148,7 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
     }).finally(() => {
       if (token !== version) return;
       setLoading(false);
-      if (fixedTarget() && opened() && document.activeElement === document.getElementById("new-session-dialog"))
+      if (forkTarget() && opened() && document.activeElement === document.getElementById("new-session-dialog"))
         document.getElementById("new-session-launcher")?.focus({ preventScroll: true });
     });
     onCleanup(() => controller.abort());
@@ -184,12 +168,7 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
     if (!supportsSecureIds()) { showError("Secure randomness is unavailable in this browser."); return; }
     const target = tmuxTargetSchema.safeParse(tmux());
     if (launcher() === "tmux" && !target.success) { showError("Use 1–64 letters, digits, hyphens or underscores for the tmux socket and session names."); return; }
-    const issue = issueTarget();
-    const id = launchId(), machineId = issue?.machineId ?? machine(), cwd = issue?.cwd ?? directory().trim(), token = version, source = forkTarget();
-    if (issue && (view.page !== "project" || view.projectId !== projectKey(issue.machineId, issue.cwd) ||
-        view.projectRoute !== `/i/${issue.issueId}`)) { showError("Reopen the issue to create a session."); return; }
-    const pendingIssue = issue && { target: issue, request: props.actions().projectRequest, text: form()?.failed?.issueText,
-      dispatch: event.submitter?.getAttribute("value") === "dispatch" };
+    const id = launchId(), machineId = machine(), cwd = directory().trim(), token = version, source = forkTarget();
     const selectedLauncher = launcher(), selectedHerdr = selectedLauncher === "herdr" ? herdrTarget() : undefined;
     const names = capabilities()?.launchNames ? { project: projectName(), title: initialTitle() } : undefined;
     const draft = { machine: machineId, cwd, launcher: selectedLauncher, tmux: tmux(), herdr: herdr(),
@@ -200,8 +179,8 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
       setPendingHeight(event.currentTarget.getBoundingClientRect().height);
       setCreating(true);
     } else {
-      if (!issue && !props.actions().openWorkspace("sessions")) { setAttempted(false); return; }
-      if (!props.actions().sessionCreations.begin(pendingId, machineId, issue?.cwd ?? projectPath(), pendingIssue)) {
+      if (!props.actions().openWorkspace("sessions")) { setAttempted(false); return; }
+      if (!props.actions().sessionCreations.begin(pendingId, machineId, projectPath())) {
         setAttempted(false); showError("Too many pending launches. Wait for a session to connect."); return;
       }
       closeDialog("new-session-dialog");
@@ -214,8 +193,7 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
         ...(selectedLauncher === "tmux" && target.success ? { tmux: target.data } : {}),
         ...(selectedHerdr ? { herdr: selectedHerdr } : {}) });
       if (!source) {
-        if (reply.operation !== "session-open" || reply.id !== id || reply.nativeSessionId !== id ||
-            issue && projectKey(machineId, reply.cwd) !== projectKey(machineId, cwd))
+        if (reply.operation !== "session-open" || reply.id !== id || reply.nativeSessionId !== id)
           throw new RequestFailure("protocol");
         props.actions().sessionCreations.confirm(pendingId, reply.cwd);
         return;
@@ -227,13 +205,11 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
         (failure.kind === "auth" || failure.kind === "http" && [400, 403, 404, 413, 429].includes(failure.status));
       if (!source) {
         const message = machineError(failure);
-        const label = rejected ? "Could not create session" : "Session start not confirmed; nothing was resent";
-        if (props.actions().sessionCreations.fail(pendingId, `${label}: ${message}`)) {
+        if (props.actions().sessionCreations.fail(pendingId)) {
           const directoryError = rejected && failure.code === "machine_workspace" && failure.status === 404 &&
             message === "File or directory no longer exists";
-          recovery = { ...draft, message, unconfirmed: !rejected, directoryError, issueText: pendingIssue?.text };
-          if (issue) openIssueSessionDialog(issue);
-          else openNewSessionDialog();
+          recovery = { ...draft, message, unconfirmed: !rejected, directoryError };
+          openNewSessionDialog();
         }
         return;
       }
@@ -247,11 +223,11 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
     } finally { if (token === version) setCreating(false); }
   }
   return <Modal id="new-session-dialog" title={forkTarget() ? "Fork session" : "New session"} class="new-session-dialog form-dialog" closeId="new-session-close"
-    initialFocus={fixedTarget() ? "new-session-dialog" : "new-session-machine"}>
+    initialFocus={forkTarget() ? "new-session-dialog" : "new-session-machine"}>
     <Show when={creating() || launch()} fallback={<form class="new-session-form modal-form" onSubmit={create}>
       <div class="new-session-grid">
         <div class="new-session-field"><label for="new-session-machine">Machine</label>
-          <SelectControl id="new-session-machine" label="Machine" value={machine()} disabled={attempted() || Boolean(fixedTarget())}
+          <SelectControl id="new-session-machine" label="Machine" value={machine()} disabled={attempted() || Boolean(forkTarget())}
             options={machines().map(item => ({ value: item.id, label: item.alias || item.hostname || item.id }))} onChange={setMachine} />
         </div>
         <div class="new-session-field"><label for="new-session-launcher">Launch in</label>
@@ -266,7 +242,7 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
             <Button class="button" type="button" onClick={() => setRefresh(value => value + 1)}>Retry</Button>
           </div>
         }</Show>
-        <Show when={!fixedTarget() && projects().length}><div class="new-session-field new-session-wide">
+        <Show when={!forkTarget() && projects().length}><div class="new-session-field new-session-wide">
           <label for="new-session-project">Project</label>
           <SearchSelectControl id="new-session-project" label="Project" placeholder="Find a project by name or path…"
             options={projects()} value={selectedProjectId()} disabled={attempted() || loading()}
@@ -275,14 +251,11 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
         <div class="new-session-field new-session-wide"><label for="new-session-directory">Working directory</label>
           <input id="new-session-directory" value={directory()} placeholder={capabilities()?.root ?? "Directory on the selected machine"}
             spellcheck={false} aria-invalid={Boolean(directoryError())} aria-describedby={directoryError() ? "new-session-directory-error" : undefined}
-            disabled={attempted() || loading() || Boolean(fixedTarget())} onInput={event => changeDirectory(event.currentTarget.value)} />
+            disabled={attempted() || loading() || Boolean(forkTarget())} onInput={event => changeDirectory(event.currentTarget.value)} />
           <Show when={directoryError()}>{message =>
-            <p id="new-session-directory-error" class="field-help" role="alert">{message()}. {issueTarget() ? "Check the project directory." : "Choose another directory."}</p>
+            <p id="new-session-directory-error" class="field-help" role="alert">{message()}. Choose another directory.</p>
           }</Show>
         </div>
-        <Show when={issueTarget()}>{issue =>
-          <p class="new-session-wide field-help">Create a draft or send {issueKey(issue(), issue().issueId)} once the session connects and is assigned. Closing the Agent panel before then cancels dispatch.</p>
-        }</Show>
       </div>
       <Show when={launcher() === "tmux" && capabilities()?.background}>
         <TmuxTargetFields value={tmux()} change={setTmux} disabled={attempted() || loading()}
@@ -308,12 +281,9 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
       </div>}</Show>
       <Show when={capabilities()?.available && !launcherAvailable()}><p class="field-help">Choose an available launch method.</p></Show>
       <fieldset class="launch-actions" disabled={attempted() || loading() || !capabilities()?.background || !capabilities()?.available || !launcherAvailable() || !targetReady() || !forkAvailable() || !machines().some(item => item.id === machine())}>
-        <Button class={`button ${issueTarget() ? "secondary" : "primary"}`} type="submit" aria-label={issueTarget() ? "Create session" : undefined}>
-          {forkTarget() ? "Fork session" : issueTarget() ? "Create draft" : "Create session"}
+        <Button class="button primary" type="submit">
+          {forkTarget() ? "Fork session" : "Create session"}
         </Button>
-        <Show when={issueTarget()}>
-          <Button class="button primary" type="submit" value="dispatch">Create &amp; dispatch</Button>
-        </Show>
       </fieldset>
     </form>}>
       <div class="new-session-startup" aria-busy="true" style={{ "min-height": `${pendingHeight()}px` }}>

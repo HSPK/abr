@@ -27,8 +27,8 @@ export interface JoinedSession {
     };
     queue?: {
       pendingItems(): Promise<{ items: { id: string; kind: string; displayText: string; messageId?: string; source?: string }[]; steeringMessages?: string[] }>;
-      updateText(options: { id: string; prompt: string; displayPrompt: string }): Promise<{ updated: boolean }>;
-      removeAt(options: { id: string }): Promise<{ removed: boolean }>;
+      updateText?(options: { id: string; prompt: string; displayPrompt: string }): Promise<{ updated: boolean }>;
+      removeAt?(options: { id: string }): Promise<{ removed: boolean }>;
     };
     eventLog?: { tail(): Promise<{ cursor: string }> };
     history?: { rewind(options: { eventId: string; mode: "conversation" }): Promise<{ outcome: string; eventsRemoved?: number }> };
@@ -112,6 +112,7 @@ export interface BridgeOptions {
   maxCommands?: number;
   maxQueuedCommands?: number;
   commandTimeoutMs?: number;
+  modelWaitMs?: number;
   metadataTimeoutMs?: number;
 }
 

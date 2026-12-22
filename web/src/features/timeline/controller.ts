@@ -1,7 +1,7 @@
 import { OrderedWindow, BoundedCache, estimatedBytes } from "./state.ts";
 import type { Direction } from "./state.ts";
 import { VirtualList } from "./virtual-list.ts";
-import type { ReadingAnchor } from "./virtual-list.ts";
+import type { ReadingAnchor, ScrollPosition } from "./virtual-list.ts";
 import { messageText, mergeToolView, AgentDirectory, conversationGap, conversationAfter, lifecycleEvent } from "../../domain/model.ts";
 import { COMPACT_LAYOUT_QUERY } from "../../shared/viewport.ts";
 import type { Session, TimelineEntry, TimelineItem, BridgeEvent, UserMessageItem } from "../../domain/model.ts";
@@ -206,6 +206,8 @@ export class TimelineController {
       onLayout: () => {
         this.reading.flush();
         this.messageArrival.play(this.list);
+        // Native scrollend may arrive before the scroll frame commits its rows.
+        if (this.list.scrollFrame) return;
         this.scrollState.scroll(this.list.following);
         this.updateViewportState();
         this.messageRecovery.refresh();
@@ -217,26 +219,27 @@ export class TimelineController {
         if (this.historySequence !== undefined) this.cancelHistory();
         if (!this.list.following) this.messageArrival.stop();
       },
-      onScroll: ({ inputTop, top, bottom, following, direction }) => {
+      onScroll: position => {
         if (!this.visible) return;
+        const { inputTop, top, bottom, following, direction } = position;
         this.reading.changed();
         if (this.historySequence !== undefined) this.cancelHistory();
         if (!following) this.messageArrival.stop();
         this.sampleScroll(inputTop, direction, top);
-        this.updateViewportState();
+        this.updateViewportState(position);
         this.messageRecovery.refresh();
         if (!this.session) return;
         if (!following) this.mainTail = false;
-        if (this.loading) return this.scrollState.scroll(following);
+        this.scrollState.scroll(following, bottom);
+        if (this.loading) return;
         if (following && this.window.newest >= this.live.newest) this.mainTail = true;
-        this.scrollState.scroll(following);
         this.fillDirection = direction ?? (top < bottom ? "older" : "newer");
         if (!this.filling) this.fillCursor = null;
         this.fillViewport();
       },
     });
     this.userList = new VirtualList<UserMessageItem>({
-      viewport: ui["user-message-markers"], empty: ui["user-index-empty"], estimate: () => USER_ROW_HEIGHT, maximum: 60,
+      viewport: ui["user-message-markers"], empty: ui["user-index-empty"], fixedRowHeight: USER_ROW_HEIGHT, maximum: 60,
       preserveFocus: true,
       render: (item, existing) => this.navigation.renderMarker(item, existing),
       dispose: render.disposeEvent,
@@ -271,7 +274,7 @@ export class TimelineController {
       }
       if (event.key === "Tab" && this.indexOpen) {
         const buttons = [...ui["user-index-panel"].querySelectorAll<HTMLElement>("button,input,[tabindex]")]
-          .filter(button => button.tabIndex >= 0 && !button.hasAttribute("disabled") && button.getClientRects().length);
+          .filter(button => button.tabIndex >= 0 && !button.hasAttribute("disabled") && !button.closest("[inert]") && button.getClientRects().length);
         const viewport = ui["user-message-markers"];
         const next = buttons[buttons.indexOf(document.activeElement as HTMLElement) + 1];
         if (!event.shiftKey && next && viewport.contains(next) && !viewport.contains(document.activeElement)) {
@@ -433,12 +436,19 @@ export class TimelineController {
   }
 
   prepareSelection(session?: Session) {
-    this.bootstrapIntent?.cancel();
-    this.bootstrapIntent = undefined;
-    if (session?.adapter === "extension" && session.capabilities.read &&
-        session.id !== this.session?.id && !this.sessions.has(session)) {
-      this.bootstrapIntent = new BootstrapIntent(this.request, session);
+    if (!session || !this.bootstrapIntent?.matches(session)) {
+      this.bootstrapIntent?.cancel();
+      this.bootstrapIntent = undefined;
+      if (session?.adapter === "extension" && session.capabilities.read &&
+          session.id !== this.session?.id && !this.sessions.has(session)) {
+        this.bootstrapIntent = new BootstrapIntent(this.request, session);
+      }
     }
+    const intent = this.bootstrapIntent;
+    if (intent) return () => {
+      // An embedded selection may start its reader on the next microtask.
+      if (this.bootstrapIntent === intent && this.session?.id !== intent.id) this.prepareSelection();
+    };
   }
   select(session: Session, restore = true) {
     if (!restore || !this.bootstrapIntent?.matches(session)) this.prepareSelection();
@@ -721,10 +731,13 @@ export class TimelineController {
     this.userList.dispose();
   }
   paintUsers() { this.navigation.refresh(); }
-  private updateViewportState() {
-    if (!this.visible || !this.list.canLayout()) return;
-    this.scrollState.updateFade();
-    const anchor = this.list.anchor();
+  private updateViewportState(position?: ScrollPosition) {
+    if (!this.visible || (this.list.items.length && !this.list.canLayout())) return;
+    this.scrollState.updateFade(position);
+    // Reuse the committed reading line only while the viewport is still at that position.
+    const settled = position && !position.following && position.top >= 0 && position.bottom >= 0 &&
+      position.top === this.list.lastScrollTop && this.list.pendingAnchor === undefined;
+    const anchor = settled && this.list.lastAnchor ? this.list.lastAnchor : this.list.items.length ? this.list.anchor() : null;
     const anchorIndex = anchor ? this.list.positions.get(anchor.key) : undefined;
     const sequence = (this.historyNavigation ? this.historySequence : undefined) ??
       this.pendingJump ?? (anchorIndex === undefined ? undefined : this.list.items[anchorIndex]?.sequence);

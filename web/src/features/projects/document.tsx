@@ -8,10 +8,12 @@ import { FormattedBody, parseFormatted, renderProjectMarkdown } from "./document
 import { ProjectMark } from "./identity.tsx";
 import "./document.css";
 
-function MarkdownBody(props: { draft: DocumentDraft; locked: boolean; focus(callback: () => void): void }) {
+function MarkdownBody(props: {
+  draft: DocumentDraft; markdown(): string; startWriting: boolean; locked: boolean; focus(callback: () => void): void;
+}) {
   const draft = props.draft;
-  const markdown = createMemo(() => draft.value().markdown);
-  const [writing, setWriting] = createSignal(!draft.saved() || !markdown());
+  const markdown = props.markdown;
+  const [writing, setWriting] = createSignal(props.startWriting || !draft.saved() || !markdown());
   let host!: HTMLDivElement;
   let body!: HTMLTextAreaElement;
   let rendered: string | undefined;
@@ -33,11 +35,12 @@ function MarkdownBody(props: { draft: DocumentDraft; locked: boolean; focus(call
     const node = caret?.offsetNode ?? (range && range.startContainer);
     if (!(node instanceof Text) || !host.contains(node)) { focus(); return; }
     // Match the clicked text in source order, skipping Markdown punctuation.
+    const source = markdown();
     const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
     let offset = 0;
     for (let text = walker.nextNode(); text; text = walker.nextNode()) {
       const raw = text.textContent ?? "";
-      const start = markdown().indexOf(raw, offset);
+      const start = source.indexOf(raw, offset);
       if (start < 0) continue;
       if (text === node) { focus(start + (caret?.offset ?? (range ? range.startOffset : 0))); return; }
       offset = start + raw.length;
@@ -68,8 +71,15 @@ export function DocumentPage(props: {
   const [leaving, setLeaving] = createSignal(false);
   const markdown = createMemo(() => draft.value().markdown);
   const titleText = createMemo(() => draft.value().title);
-  const [formatted, setFormatted] = createSignal(parseFormatted(markdown()));
-  const available = createMemo(() => menuOpen() && !formatted() ? parseFormatted(markdown()) : undefined);
+  // Reopening the menu shouldn't repeat the round trip, even for unsupported Markdown.
+  let checked: { source: string; doc: ReturnType<typeof parseFormatted> } | undefined;
+  function checkFormatted(source: string) {
+    if (checked?.source !== source) checked = { source, doc: parseFormatted(source) };
+    return checked.doc;
+  }
+  // null opens the source editor directly; undefined falls back to the preview.
+  const [formatted, setFormatted] = createSignal<ReturnType<typeof parseFormatted> | null>(checkFormatted(markdown()));
+  const available = createMemo(() => menuOpen() && !formatted() ? checkFormatted(markdown()) : undefined);
   let title!: HTMLTextAreaElement;
   let page!: HTMLElement;
   let focusBody!: () => void;
@@ -134,7 +144,7 @@ export function DocumentPage(props: {
               <DropdownMenu.Item class="context-item" onSelect={() => {
                 const next = available();
                 setMenuOpen(false);
-                setFormatted(next);
+                setFormatted(next ?? null);
                 requestAnimationFrame(() => focusBody());
               }}><Icon name="edit" />{formatted() ? "Edit Markdown source" : "Edit formatted text"}</DropdownMenu.Item>
             </Show>
@@ -176,9 +186,10 @@ export function DocumentPage(props: {
           onKeyDown={event => {
             if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); focusBody(); }
           }} />
-        <Show when={formatted()} fallback={<MarkdownBody draft={draft} locked={leaving()} focus={fn => { focusBody = fn; }} />}>{initial =>
+        <Show when={formatted()} fallback={<MarkdownBody draft={draft} markdown={markdown} startWriting={formatted() === null}
+          locked={leaving()} focus={fn => { focusBody = fn; }} />}>{initial =>
           <FormattedBody label="Document body" placeholder="Start writing…" value={markdown()}
-            document={{ initial: initial(), showSource: () => setFormatted(undefined) }}
+            document={{ initial: initial(), parse: checkFormatted, showSource: () => setFormatted(undefined) }}
             change={(markdown, composing) => draft.edit({ markdown }, composing)}
             locked={leaving()} focus={fn => { focusBody = fn; }} />
         }</Show>

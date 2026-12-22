@@ -1,6 +1,6 @@
 import { ComposerLayout } from "../features/composer/layout.ts";
 import { ResizeHandle } from "../shared/resize.ts";
-import { popupContains, type UIElements } from "../shared/dom.ts";
+import type { UIElements } from "../shared/dom.ts";
 import { view, setView } from "./state.ts";
 import { COMPACT_LAYOUT_QUERY, COARSE_POINTER_QUERY, inventoryWidth } from "../shared/viewport.ts";
 
@@ -11,16 +11,6 @@ function updateGrip(grip: HTMLElement, min: number, max: number, size: number) {
   if (grip.getAttribute("aria-valuemax") !== String(max)) grip.setAttribute("aria-valuemax", String(max));
   if (grip.getAttribute("aria-valuenow") !== String(size)) grip.setAttribute("aria-valuenow", String(size));
   if (grip.getAttribute("aria-valuetext") !== `${size} pixels`) grip.setAttribute("aria-valuetext", `${size} pixels`);
-}
-
-function containFocus(event: KeyboardEvent, container: HTMLElement) {
-  if (event.key !== "Tab") return;
-  const items = [...container.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href], summary, [tabindex]")]
-    .filter((element) => !("disabled" in element && element.disabled) && element.tabIndex >= 0 && element.getClientRects().length > 0);
-  const first = items[0], last = items[items.length - 1];
-  if (!first) { event.preventDefault(); container.focus(); return; }
-  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
 }
 
 export class WorkspaceLayout {
@@ -36,6 +26,7 @@ export class WorkspaceLayout {
   declare coordinateViewport: (change: () => void) => void;
   declare changingViewport: boolean;
   private composerFrame = 0;
+  private earlyComposerFrame = 0;
   private fullComposerResize = false;
   private viewportSettleTimers: number[] = [];
   private readonly homeScreen = "standalone" in navigator && navigator.standalone === true;
@@ -65,22 +56,6 @@ export class WorkspaceLayout {
       limits: () => this.sidebarLimits(), preferred: () => this.sidebarWidth, change: width => this.setSidebarWidth(width),
     });
     ui["filter-toggle"].addEventListener("click", () => this.setFilters(!this.filtersOpen));
-    ui["workspace-tabs"].addEventListener("scroll", () => {
-      if (this.filtersOpen) this.setFilters(true, false);
-    }, { passive: true });
-    document.addEventListener("pointerdown", (event) => {
-      if (!this.filtersOpen || !(event.target instanceof Node)) return;
-      if (!popupContains(ui["registry-options"], event.target) && !ui["filter-toggle"].contains(event.target)) this.setFilters(false, false);
-    });
-    document.addEventListener("keydown", (event) => {
-      if (event.defaultPrevented || this.filtersOpen && document.querySelector('[data-popup-owner="registry-options"]:not([data-closed])')) return;
-      if (this.filtersOpen && event.key === "Escape" && event.target instanceof Node &&
-          (ui["registry-options"].contains(event.target) || event.target === ui["filter-toggle"])) {
-        event.preventDefault(); event.stopPropagation(); this.setFilters(false);
-        return;
-      }
-      if (this.filtersOpen && event.target instanceof Node && ui["registry-options"].contains(event.target)) containFocus(event, ui["registry-options"]);
-    });
     this.mobile.addEventListener("change", () => {
       this.composerResize.cancel();
       this.sidebarResize.cancel();
@@ -118,7 +93,10 @@ export class WorkspaceLayout {
     document.addEventListener("focusout", settleFocus);
     window.visualViewport?.addEventListener("resize", resize);
     window.visualViewport?.addEventListener("scroll", resize);
-    ui.message.addEventListener("input", () => this.requestComposerResize(true));
+    ui.message.addEventListener("input", event => {
+      this.requestComposerResize(true);
+      if (!ui.message.hidden) this.resizeAfterEdit(event);
+    });
     const composerObserver = new ResizeObserver(() => this.requestComposerResize());
     composerObserver.observe(ui.workspace);
     composerObserver.observe(ui["interaction-slot"]);
@@ -127,27 +105,9 @@ export class WorkspaceLayout {
   }
 
   setFilters(open: boolean, restoreFocus = true) {
-    const changed = this.filtersOpen !== open;
-    if (open) {
-      const panel = this.ui["registry-options"], toggle = this.ui["filter-toggle"];
-      const anchor = toggle.getBoundingClientRect();
-      const viewport = window.visualViewport, left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0;
-      const sidebar = this.ui["session-panel"].getBoundingClientRect();
-      const bottom = toggle.closest(".sidebar-toolbar")?.getBoundingClientRect().bottom ?? anchor.bottom;
-      const viewportWidth = viewport?.width ?? innerWidth;
-      const availableWidth = Math.min(sidebar.width, viewportWidth) - 16;
-      const width = this.mobile.matches ? availableWidth : Math.min(280, availableWidth);
-      const x = Math.max(left + 8, Math.min(Math.max(sidebar.left + 8, anchor.right - width), left + viewportWidth - width - 8));
-      panel.style.width = `${width}px`;
-      panel.style.left = `${x}px`;
-      panel.style.maxHeight = `${Math.max(80, top + (viewport?.height ?? innerHeight) - bottom - 16)}px`;
-      panel.style.top = `${bottom + 8}px`;
-    }
-    if (!changed) return;
+    if (this.filtersOpen === open) return;
     setView("filtersOpen", open);
-    if (!restoreFocus) return;
-    if (!open) this.ui["filter-toggle"].focus({ preventScroll: true });
-    else this.ui["registry-options"].querySelector<HTMLElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
+    if (!open && restoreFocus) this.ui["filter-toggle"].focus({ preventScroll: true });
   }
 
   get filtersOpen() { return view.filtersOpen; }
@@ -185,6 +145,23 @@ export class WorkspaceLayout {
       const onlyText = !this.fullComposerResize && !input.hidden;
       if (onlyText && this.composer.hasStableHeight(input)) return;
       this.resizeComposer(onlyText);
+    });
+  }
+
+  // Explicit breaks and clearing a draft can change the box immediately.
+  // Coalesce a synchronous burst without waiting for the next frame.
+  resizeAfterEdit(event: Event) {
+    const frame = this.composerFrame;
+    if (!frame || this.earlyComposerFrame === frame || this.composer.manualHeight !== null) return;
+    const edit = event instanceof InputEvent ? event : undefined;
+    // Chromium can emit a separate insertText with null data for a rich line break.
+    const richBreak = this.ui.message.hidden && edit?.inputType === "insertText" && edit.data === null;
+    if (edit?.isComposing || (this.ui.message.textLength && !richBreak && edit?.inputType !== "insertLineBreak" &&
+        edit?.inputType !== "insertParagraph" && edit?.inputType !== "insertFromPaste" && !edit?.data?.includes("\n"))) return;
+    this.earlyComposerFrame = frame;
+    queueMicrotask(() => {
+      if (this.composerFrame !== frame || this.fullComposerResize) return;
+      this.resizeComposer(!this.ui.message.hidden);
     });
   }
 
@@ -288,6 +265,5 @@ export class WorkspaceLayout {
     } else {
       this.applySidebarWidth(true);
     }
-    if (this.filtersOpen) this.setFilters(true, false);
   }
 }

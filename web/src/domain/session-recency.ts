@@ -13,8 +13,9 @@ export function matchesHistoryAge(session: HistoryTime, age: SessionAge, cutoff:
   return age === "recent" ? updated >= cutoff : updated < cutoff;
 }
 
-export function newestHistoryFirst(a: HistoryTime & { id: string }, b: HistoryTime & { id: string }) {
-  const left = a.historyUpdatedAt ? Date.parse(a.historyUpdatedAt) : -Infinity;
-  const right = b.historyUpdatedAt ? Date.parse(b.historyUpdatedAt) : -Infinity;
-  return (left === right ? 0 : right - left) || a.id.localeCompare(b.id);
+export function sortByHistory<T extends HistoryTime & { id: string }>(rows: T[]) {
+  if (rows.length < 2) return rows;
+  return rows.map(row => ({ row, time: row.historyUpdatedAt ? Date.parse(row.historyUpdatedAt) : -Infinity }))
+    .sort((a, b) => b.time - a.time || a.row.id.localeCompare(b.row.id))
+    .map(({ row }) => row);
 }

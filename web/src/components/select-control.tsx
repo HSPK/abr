@@ -1,4 +1,5 @@
-import { Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
+import { createVirtualizer, defaultRangeExtractor, type VirtualItem } from "@tanstack/solid-virtual";
 import { Select } from "@kobalte/core/select";
 import { Combobox, useComboboxContext, type ComboboxRootItemComponentProps, type ComboboxTriggerMode } from "@kobalte/core/combobox";
 import { Popover, usePopoverContext } from "@kobalte/core/popover";
@@ -8,7 +9,7 @@ import "./select-control.css";
 
 interface Choice {
   value: string; label: string; detail?: string; disabled?: boolean; icon?: () => JSX.Element;
-  group?: string; hint?: string;
+  group?: string; hint?: string; suffix?: () => JSX.Element;
 }
 // Kobalte interpolates collection keys into quoted attribute selectors.
 const optionKey = (option: Choice) => `option:${encodeURIComponent(option.value)}`;
@@ -141,10 +142,13 @@ export function SelectControl(props: SelectControlProps & { activation?: "focus"
   </Select>;
 }
 
+function keepSearchFocus(event: MouseEvent) {
+  if (event.button === 0 && event.target instanceof Element && event.target.closest('[role="option"]')) event.preventDefault();
+}
+
 function SearchOptions(props: { label: string }) {
   return <>
-    <Combobox.Listbox class="select-control-options" aria-label={props.label} ref={stabilizeMenuPointer}
-      onMouseDown={(e: MouseEvent) => { if (e.button === 0 && e.target instanceof Element && e.target.closest('[role="option"]')) e.preventDefault(); }} />
+    <Combobox.Listbox class="select-control-options" aria-label={props.label} ref={stabilizeMenuPointer} onMouseDown={keepSearchFocus} />
     <span class="select-control-empty" role="status">No matches</span>
   </>;
 }
@@ -174,14 +178,73 @@ function createSearchFilter() {
   };
 }
 
-function SearchItem(props: ComboboxRootItemComponentProps<Choice>) {
+function SearchItem(props: ComboboxRootItemComponentProps<Choice> & {
+  virtual?: VirtualItem; measure?(element: HTMLLIElement): void;
+}) {
   const option = () => props.item.rawValue;
-  return <Combobox.Item item={props.item} class="select-control-option" data-value={option().value} title={option().hint} aria-description={option().hint}>
+  const context = useComboboxContext();
+  const position = props.virtual && {
+    get id() { return context.generateId(`option-${props.item.index}`); },
+    get "data-index"() { return props.item.index; },
+    get style() { return { transform: `translateY(${props.virtual!.start}px)` }; },
+    ref: props.measure,
+  };
+  return <Combobox.Item {...position} item={props.item} class="select-control-option" data-value={option().value} title={option().hint} aria-description={option().hint}>
     <Combobox.ItemLabel class="select-icon-label">
       {option().icon?.()}<span>{option().label}{option().detail && <small>{option().detail}</small>}</span>
+      {option().suffix?.()}
     </Combobox.ItemLabel>
     <Combobox.ItemIndicator><Icon name="check" /></Combobox.ItemIndicator>
   </Combobox.Item>;
+}
+
+function VirtualPickerOptions(props: { label: string }) {
+  const context = useComboboxContext();
+  const state = context.listState();
+  const rows = createMemo(() => [...state.collection()]);
+  const focused = createMemo(() => {
+    const key = state.selectionManager().focusedKey();
+    return key ? state.collection().getItem(key)?.index : undefined;
+  });
+  let list!: HTMLUListElement;
+  const virtual = createVirtualizer<HTMLUListElement, HTMLLIElement>({
+    get count() { return rows().length; },
+    getScrollElement: () => list,
+    estimateSize: () => 32, overscan: 5,
+    get getItemKey() {
+      const items = rows();
+      return (index: number) => items[index].key;
+    },
+    // The active descendant must stay mounted even after a pointer scroll.
+    get rangeExtractor() {
+      const index = focused();
+      return (range: Parameters<typeof defaultRangeExtractor>[0]) => {
+        const indices = defaultRangeExtractor(range);
+        if (index !== undefined && index < indices[0]) indices.unshift(index);
+        if (index !== undefined && index > indices[indices.length - 1]) indices.push(index);
+        return indices;
+      };
+    },
+  });
+  createEffect(on([rows, focused], ([items, index], previous) => {
+    if (index !== undefined) virtual.scrollToIndex(index, { align: "auto" });
+    else if (items !== previous?.[0]) list.scrollTop = 0;
+  }));
+  return <>
+    <Combobox.Listbox<Choice> class="select-control-options virtual-options" aria-label={props.label}
+      ref={element => { list = element; stabilizeMenuPointer(element); }}
+      onMouseDown={keepSearchFocus}>
+      {() => <Show when={rows().length}>
+        <li role="presentation" style={{ height: `${virtual.getTotalSize()}px` }} />
+        <For each={virtual.getVirtualItems()}>{row =>
+          <Show when={rows()[row.index]} keyed>{item =>
+            <SearchItem item={item} virtual={row} measure={virtual.measureElement} />
+          }</Show>
+        }</For>
+      </Show>}
+    </Combobox.Listbox>
+    <Show when={!rows().length}><span class="select-control-empty" role="status">No matches</span></Show>
+  </>;
 }
 
 function PickerItem(props: ComboboxRootItemComponentProps<Choice>) {
@@ -199,6 +262,7 @@ function PickerItem(props: ComboboxRootItemComponentProps<Choice>) {
 
 export function PickerPopover(props: {
   id?: string; label: string; description?: string; disabled?: boolean; class: string; trigger: JSX.Element;
+  contentLabel?: string; contentClass?: string; placement?: "bottom-start" | "bottom-end"; arrowClass?: string;
   open?: boolean; onOpenChange?: (open: boolean) => void;
   children(close: () => void): JSX.Element;
 }) {
@@ -206,17 +270,20 @@ export function PickerPopover(props: {
     const popup = usePopoverContext();
     createEffect(() => { if (props.disabled) popup.close(); });
     return <Show when={popup.isOpen()}><Popover.Portal mount={popupMount(popup.triggerRef())}>
-      <Popover.Content class="select-control-content picker-popup" aria-label={props.label} data-kb-top-layer=""
+      <Popover.Content class={props.contentClass ?? "select-control-content picker-popup"}
+        aria-label={props.contentLabel ?? props.label} data-kb-top-layer=""
         onOpenAutoFocus={event => {
           if (!(event.target instanceof HTMLElement)) return;
           event.preventDefault();
           event.target.focus({ preventScroll: true });
         }}>
+        <Show when={props.arrowClass}><Popover.Arrow class={props.arrowClass} /></Show>
         {props.children(popup.close)}
       </Popover.Content>
     </Popover.Portal></Show>;
   }
-  return <Popover open={props.open} onOpenChange={props.onOpenChange} modal={false} preventScroll={false} placement="bottom-start" gutter={4} fitViewport overflowPadding={8}>
+  return <Popover open={props.open} onOpenChange={props.onOpenChange} modal={false} preventScroll={false}
+    placement={props.placement ?? "bottom-start"} gutter={props.arrowClass ? 8 : 4} fitViewport overflowPadding={8}>
     <PopoverTrigger id={props.id} class={props.class} aria-label={props.label} aria-description={props.description} disabled={props.disabled}>
       {props.trigger}
     </PopoverTrigger>
@@ -226,13 +293,15 @@ export function PickerPopover(props: {
 
 interface PickerListProps {
   label: string; options: Choice[]; value?: string; clearable?: boolean;
+  searchPlaceholder?: string;
+  autoFocus?: boolean;
   back?(): void;
   onChange(value: string | undefined): void;
 }
 
 export function PickerList(props: PickerListProps) {
   let input!: HTMLInputElement;
-  onMount(() => input.focus({ preventScroll: true }));
+  onMount(() => { if (props.autoFocus !== false) input.focus({ preventScroll: true }); });
   const matches = createSearchFilter();
   const selected = createMemo(() => selectedChoice(props));
   // Kobalte gives sections the same empty key. Keep options uniquely keyed and
@@ -250,7 +319,19 @@ export function PickerList(props: PickerListProps) {
     }
     return [...groups.values()].flat();
   });
-  return <Combobox<Choice> open allowsEmptyCollection
+  const virtual = createMemo(() => options().length > 64 && !options().some(option => option.group));
+  function Input() {
+    const context = useComboboxContext();
+    const active = () => {
+      if (!virtual()) return context.activeDescendant();
+      const state = context.listState(), key = state.selectionManager().focusedKey();
+      const item = key && state.collection().getItem(key);
+      return item ? context.generateId(`option-${item.index}`) : undefined;
+    };
+    return <Combobox.Input ref={input} aria-label={props.label} placeholder={props.searchPlaceholder ?? `${props.label}…`} autocomplete="off"
+      aria-activedescendant={active()} />;
+  }
+  return <Combobox<Choice> open allowsEmptyCollection virtualized={virtual()}
     options={options()} optionValue={optionKey} optionTextValue="label"
     optionLabel={() => ""} optionDisabled="disabled" defaultFilter={matches} allowDuplicateSelectionEvents disallowEmptySelection
     value={selected()}
@@ -260,9 +341,11 @@ export function PickerList(props: PickerListProps) {
       <Show when={props.back} fallback={<Icon name="search" />}>
         <button type="button" aria-label="Back" onClick={props.back}><Icon name="back" /></button>
       </Show>
-      <Combobox.Input ref={input} aria-label={props.label} placeholder={`${props.label}…`} autocomplete="off" />
+      <Input />
     </Combobox.Control>
-    <SearchOptions label={props.label} />
+    <Show when={virtual()} fallback={<SearchOptions label={props.label} />}>
+      <VirtualPickerOptions label={props.label} />
+    </Show>
   </Combobox>;
 }
 
@@ -311,6 +394,10 @@ function InlineSearchTrigger(props: { label: string; disabled?: boolean }) {
 }
 export function SearchSelectControl(props: Pick<SelectControlProps, "id" | "label" | "options" | "value" | "placeholder" | "disabled" | "sameWidth"> & {
   inline?: boolean;
+  freeText?: {
+    icon: string; class: string; maxLength: number; invalid?: boolean;
+    input(value: string): void; commit(): void; blur?(): void;
+  };
   triggerMode?: ComboboxTriggerMode;
   onChange(value: string): void;
   onSearchStart?(): void;
@@ -318,32 +405,55 @@ export function SearchSelectControl(props: Pick<SelectControlProps, "id" | "labe
   let input!: HTMLInputElement;
   const matches = createSearchFilter();
   const [openMode, setOpenMode] = createSignal<ComboboxTriggerMode>();
+  const [focused, setFocused] = createSignal(false);
   const selected = createMemo(() => selectedChoice(props));
   // Kobalte builds and filters the collection even while closed. Only the input label is needed then.
   const options = createMemo(() => {
-    if (openMode()) return props.options;
+    if (openMode() || focused()) return props.options;
+    if (props.freeText) return [];
     const current = selected();
     return current ? [current] : [];
   });
-  return <Combobox<Choice> class="select-control" open={!!openMode()} options={options()} optionValue={optionKey} optionTextValue="label"
-    optionLabel="label" optionDisabled="disabled" value={selected()}
-    onChange={o => { if (o && !o.disabled && o.value !== props.value) props.onChange(o.value); }}
+  function TextInput() {
+    const context = useComboboxContext();
+    const field = props.freeText!;
+    createEffect(() => context.setInputValue(props.value ?? ""));
+    return <Combobox.Control as="label" class={field.class}>
+      <Icon name={field.icon} />
+      <Combobox.Input id={props.id} ref={input} class="inline-text" aria-label={props.label} autocomplete="off"
+        maxLength={field.maxLength} aria-invalid={field.invalid} onFocus={() => setFocused(true)}
+        onInput={e => field.input(e.currentTarget.value)}
+        onBlur={() => { setFocused(false); field.blur?.(); }}
+        onKeyDown={e => {
+          if (e.isComposing) return;
+          if (e.key === "Escape" && context.isOpen()) e.stopPropagation();
+          if (e.key === "Enter" && !context.activeDescendant()) {
+            e.preventDefault();
+            context.close();
+            field.commit();
+          }
+        }} />
+    </Combobox.Control>;
+  }
+  return <Combobox<Choice> class={props.freeText ? "select-free-text" : "select-control"} open={!!openMode()} options={options()} optionValue={optionKey} optionTextValue="label"
+    optionLabel="label" optionDisabled="disabled" value={props.freeText ? null : selected()}
+    onChange={o => { if (o && !o.disabled && (props.freeText || o.value !== props.value)) props.onChange(o.value); }}
     onOpenChange={(open, trigger) => {
       // Clearing a previously committed selection must not erase the query that opened the list.
       setOpenMode(open ? trigger ?? "manual" : undefined);
       if (open) props.onSearchStart?.();
-    }} noResetInputOnBlur={Boolean(props.onSearchStart) && openMode() === "input"}
-    placeholder={props.placeholder ?? "Search…"} disabled={props.disabled} triggerMode={props.triggerMode ?? "input"} allowsEmptyCollection
+    }} noResetInputOnBlur={!!props.freeText || Boolean(props.onSearchStart) && openMode() === "input"}
+    placeholder={props.placeholder ?? "Search…"} disabled={props.disabled} triggerMode={props.triggerMode ?? "input"} allowsEmptyCollection={!props.freeText}
     modal={false} preventScroll={false} sameWidth={props.sameWidth ?? true} gutter={4} fitViewport overflowPadding={8}
-    defaultFilter={matches} itemComponent={SearchItem}>
-    <Combobox.Control class="select-search-control">
+    defaultFilter={props.freeText ? () => true : matches} itemComponent={SearchItem}>
+    {props.freeText ? <TextInput /> : <Combobox.Control class="select-search-control">
       <Combobox.Input id={props.id} ref={input} aria-label={props.label} onFocus={e => e.currentTarget.select()}
         onKeyDown={e => { if (props.inline && e.key === "Escape" && e.currentTarget.ariaExpanded === "true") e.stopPropagation(); }} />
       <Show when={props.inline} fallback={<Combobox.Trigger aria-label={`Show ${props.label.toLowerCase()} options`}><Icon name="chevron" /></Combobox.Trigger>}>
         <InlineSearchTrigger label={`Show ${props.label.toLowerCase()} options`} disabled={props.disabled} />
       </Show>
-    </Combobox.Control>
-    <Show when={props.inline} fallback={<Combobox.Portal mount={popupMount(input)}><Combobox.Content class="select-control-content" data-kb-top-layer="">
+    </Combobox.Control>}
+    <Show when={props.inline} fallback={<Combobox.Portal mount={popupMount(input)}><Combobox.Content class="select-control-content" classList={{ "picker-popup": !!props.freeText }} data-kb-top-layer="">
       <SearchOptions label={props.label} />
     </Combobox.Content></Combobox.Portal>}><InlineSearchOptions label={props.label} /></Show>
   </Combobox>;

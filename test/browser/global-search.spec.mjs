@@ -128,6 +128,9 @@ test("global history refinements reuse result rows and share complete searches w
   await input.fill("retry");
   await expect(first).toContainText(/retry/i);
   const initial = await first.elementHandle();
+  await input.fill("Retry");
+  await expect(page.locator("#global-search-results")).toHaveAttribute("aria-busy", "false");
+  await expect(first).toContainText(/retry/i);
   await input.fill("retr");
   await expect(page.locator("#global-search-results")).toHaveAttribute("aria-busy", "false");
   expect(await first.evaluate((row, original) => row === original, initial)).toBe(true);

@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, MACHINE, MACHINE_HOSTNAME, OTHER_MACHINE_HOSTNAME } from "./fixtures.mjs";
+import { openWorkspaceControls } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -30,8 +31,132 @@ async function choose(page) {
   await page.getByRole("radio", { name: "high", exact: true }).check();
 }
 
+test("Settings reuses the chat picker and persists model, effort, and context for the selected machine only", async ({ page, request }, info) => {
+  await setup(page, request, false, true);
+  await openWorkspaceControls(page);
+  const picker = page.locator("#settings-launch-model");
+  const save = model => page.waitForResponse(response => response.url().endsWith(`/machines/${MACHINE}/workspace`) &&
+    response.request().postDataJSON()?.settings?.defaultModel === model);
+  await picker.click();
+  const popup = page.getByRole("dialog", { name: "Default model selection" });
+  await popup.getByRole("searchbox", { name: "Search models" }).fill("other");
+  await popup.getByRole("button", { name: "Other model", exact: true }).click();
+  await popup.getByRole("radio", { name: "high", exact: true }).check();
+  await popup.getByRole("radio", { name: "1M", exact: true }).check();
+  const saved = save("other-model");
+  await popup.getByRole("button", { name: "Use model" }).click();
+  const response = await saved;
+  expect(response.ok()).toBe(true);
+  expect(response.request().postDataJSON().settings).toMatchObject({ defaultReasoningEffort: "high", defaultContextTier: "long_context" });
+  const machine = page.locator("#settings-launch-machine");
+  await machine.click();
+  await page.getByRole("option", { name: OTHER_MACHINE_HOSTNAME }).click();
+  await expect(picker).toHaveText("Copilot default");
+  await machine.click();
+  await page.getByRole("option", { name: MACHINE_HOSTNAME }).click();
+  await expect(picker).toHaveText("Other model");
+  await picker.click();
+  await expect(popup.getByRole("radio", { name: "high", exact: true })).toBeChecked();
+  await expect(popup.getByRole("radio", { name: "1M", exact: true })).toBeChecked();
+  await page.screenshot({ path: info.outputPath("default-model.png"), animations: "disabled", fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(popup).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: info.outputPath("default-model-mobile.png"), animations: "disabled", fullPage: true });
+  await popup.getByRole("radio", { name: "low", exact: true }).check();
+  await page.keyboard.press("Escape");
+  await expect(picker).toBeFocused();
+  await picker.click();
+  await expect(popup.getByRole("radio", { name: "high", exact: true })).toBeChecked();
+  const cleared = save(null);
+  await popup.getByRole("button", { name: "Copilot default", exact: true }).click();
+  await popup.getByRole("button", { name: "Use model" }).click();
+  const clearResponse = await cleared;
+  expect(clearResponse.ok()).toBe(true);
+  expect(clearResponse.request().postDataJSON().settings).toMatchObject({ defaultReasoningEffort: null, defaultContextTier: null });
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#composer-model")).toHaveText("Fixture model");
+  expect((await control(request, "commands")).commands).toEqual([]);
+});
+
+test("new chat inherits the machine model, effort and context but can explicitly choose auto", async ({ page, request }) => {
+  await setup(page, request, false, true);
+  await page.locator("#session-add").click();
+  await page.locator("#message").fill("Use my draft choice");
+  await openWorkspaceControls(page);
+  await page.locator("#settings-launch-model").click();
+  const popup = page.getByRole("dialog", { name: "Default model selection" });
+  await popup.getByRole("button", { name: "Other model" }).click();
+  await popup.getByRole("radio", { name: "high", exact: true }).check();
+  await popup.getByRole("radio", { name: "1M", exact: true }).check();
+  const saved = page.waitForResponse(r => r.request().postDataJSON()?.operation === "session-launch-settings");
+  await popup.getByRole("button", { name: "Use model" }).click();
+  expect((await saved).ok()).toBe(true);
+  await page.getByRole("button", { name: "Close settings" }).click();
+  const label = page.locator("#composer-model");
+  await expect(label).toHaveText("Other model");
+  await page.locator("#draft-machine").click();
+  await page.getByRole("option", { name: OTHER_MACHINE_HOSTNAME }).click();
+  await expect(label).toHaveText("auto");
+  await page.locator("#draft-machine").click();
+  await page.getByRole("option", { name: MACHINE_HOSTNAME }).click();
+  await expect(label).toHaveText("Other model");
+  await page.locator("#model-settings").click();
+  await expect(page.getByRole("button", { name: "Other model" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("radio", { name: "high", exact: true })).toBeChecked();
+  await expect(page.getByRole("radio", { name: "1M", exact: true })).toBeChecked();
+  await page.getByRole("button", { name: "auto", exact: true }).click();
+  await page.getByRole("button", { name: "Use model" }).click();
+  await expect(label).toHaveText("auto");
+  expect((await control(request, "commands")).commands).toEqual([]);
+  await page.locator("#send").click();
+  await expect.poll(async () => (await control(request, "commands")).commands).toMatchObject([
+    { kind: "slash", text: "/model auto" }, { kind: "prompt", text: "Use my draft choice" },
+  ]);
+});
+
+test("Settings can still save a model on daemons without default effort and context", async ({ page, request }) => {
+  await setup(page, request, false, true);
+  await page.route("**/api/machines/*/workspace", async route => {
+    if (route.request().postDataJSON()?.operation !== "session-capabilities") return route.continue();
+    const response = await route.fetch();
+    const data = await response.json();
+    delete data.settings.defaultReasoningEffort;
+    delete data.settings.defaultContextTier;
+    await route.fulfill({ json: data });
+  });
+  await openWorkspaceControls(page);
+  await page.getByRole("button", { name: "Default model", exact: true }).click();
+  const popup = page.getByRole("dialog", { name: "Default model selection" });
+  await popup.getByRole("button", { name: "Other model", exact: true }).click();
+  await expect(popup.getByRole("radio")).toHaveCount(0);
+  const saved = page.waitForRequest(request => request.postDataJSON()?.operation === "session-launch-settings");
+  await popup.getByRole("button", { name: "Use model" }).click();
+  const { settings } = (await saved).postDataJSON();
+  expect(settings.defaultModel).toBe("other-model");
+  expect(settings).not.toHaveProperty("defaultReasoningEffort");
+  expect(settings).not.toHaveProperty("defaultContextTier");
+});
+
+test("a deferred model change surfaces the native queue instead of implying success", async ({ page, request }) => {
+  await setup(page, request, true);
+  await control(request, "session", { id: PAYMENTS, patch: { activity: "running" } });
+  await choose(page);
+  await page.getByRole("button", { name: "Use model", exact: true }).click();
+  await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
+  const [command] = (await control(request, "commands")).commands;
+  await control(request, "command-result", { commandId: command.id, status: "accepted", output: "Model change queued; active model unchanged." });
+  await expect(page.locator("#command-feedback")).toContainText("Waiting for the current turn to finish");
+  await expect(page.locator("#composer-model")).toHaveText("Fixture model");
+  await control(request, "session", { id: PAYMENTS, patch: { activity: "idle" } });
+  await expect(page.locator("#command-feedback")).toBeVisible();
+  await control(request, "session", { id: PAYMENTS, patch: { model: "other-model", modelName: "Other model", reasoningEffort: "high" } });
+  await expect(page.locator("#composer-model")).toHaveText("Other model");
+  await expect(page.locator("#command-feedback")).toBeHidden();
+});
+
 test("a successful model change updates the model label without a success panel", async ({ page, request }) => {
   await setup(page, request, true);
+  await control(request, "session", { id: PAYMENTS, patch: { activity: "running" } });
   await page.locator("#message").fill("Keep this draft");
   await choose(page);
   await page.getByRole("button", { name: "Use model", exact: true }).click();
@@ -46,6 +171,40 @@ test("a successful model change updates the model label without a success panel"
   await expect(page.locator("#command-feedback")).toBeHidden();
   await expect(page.locator("#app")).not.toContainText("Current model:");
   await expect(page.locator("#message")).toHaveValue("Keep this draft");
+});
+
+test("choosing a model only affects future sends and each queued message keeps its own choice", async ({ page, request }) => {
+  await setup(page, request, true);
+  const { capabilities } = (await control(request, "commands")).sessions.find(session => session.id === PAYMENTS);
+  await control(request, "session", { id: PAYMENTS, patch: { activity: "running",
+    capabilities: { ...capabilities, input: { ...capabilities.input, promptModel: true } } } });
+  await page.locator("#message").fill("First queued message");
+  await choose(page);
+  await page.getByRole("button", { name: "Use model", exact: true }).click();
+  await expect(page.locator("#composer-model")).toHaveText("Other model");
+  await expect(page.locator("#message")).toHaveValue("First queued message");
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+  await page.locator("#input-mode").click();
+  await page.locator("#send").click();
+  await expect(page.locator("#command-feedback")).toContainText("Waiting to send with the selected model");
+  await page.locator("#model-settings").click();
+  await page.getByRole("button", { name: "Fixture model", exact: true }).click();
+  await page.getByRole("button", { name: "Use model", exact: true }).click();
+  await page.locator("#message").fill("Second queued message");
+  await page.locator("#send").click();
+  await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(2);
+  const { commands } = await control(request, "commands");
+  expect(commands).toMatchObject([
+    { kind: "prompt", mode: "enqueue", text: "First queued message", model: { id: "other-model", effort: "high" } },
+    { kind: "prompt", mode: "enqueue", text: "Second queued message", model: { id: "gpt-fixture" } },
+  ]);
+  await page.locator("#message").fill("A newer draft");
+  await control(request, "command-result", { commandId: commands[0].id, status: "rejected", error: "Could not confirm the selected model." });
+  await expect(page.locator(`[data-command-id="${commands[0].id}"][data-state="rejected"]`)).toHaveText("Not sent");
+  await expect(page.locator("#events")).toContainText("First queued message");
+  await expect(page.locator("#message")).toHaveValue("A newer draft");
+  await page.getByRole("button", { name: "Dismiss unsent message" }).click();
+  await expect(page.locator("#events")).not.toContainText("First queued message");
 });
 
 for (const width of [1440, 390]) test(`model Apply preserves the draft, caret and Queue at ${width}px`, async ({ page, request }, info) => {

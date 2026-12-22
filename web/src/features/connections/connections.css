@@ -40,7 +40,6 @@
 .connection-footer .text-button:first-child { margin-left: -8px; }
 .connection-footer a, .connection-server .text-button { margin-right: -8px; }
 .connection-footer .ui-icon { width: 14px; height: 14px; }
-.connection-footer [aria-expanded="false"] .icon-chevron { transform: rotate(-90deg); }
 .connection-metadata { margin: 8px 0 0; }
 .connection-metadata > div { grid-template-columns: var(--connection-label) minmax(0, 1fr); min-height: 36px; }
 .connection-metadata dd { display: flex; align-items: center; gap: 6px; margin: 0; overflow-wrap: anywhere; }

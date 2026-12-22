@@ -16,6 +16,6 @@ export function sidebarProjects(projectId?: string) {
     // Match the registry's default tie order before applying stars and saved positions.
     if (sort === "manual") rows.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   }
-  if (sort === "updated") return groupSessionProjects(rows, [], [], sort);
-  return groupSessionProjects(rows, view.projectOrder, view.sessionOrder, sort);
+  if (sort === "updated" || rows.length < 2) return groupSessionProjects(rows, [], [], sort);
+  return groupSessionProjects(rows, projectId ? [] : view.projectOrder, view.sessionOrder, sort);
 }

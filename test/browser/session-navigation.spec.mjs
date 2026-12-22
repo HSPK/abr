@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE_HOSTNAME, expandSessionProjects } from "./fixtures.mjs";
-import { openSidebar } from "./panels.mjs";
+import { openSidebar, sidebarColors } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -17,20 +17,6 @@ async function login(page) {
   await expect(page.locator("#events")).toContainText("Retry strategy");
 }
 const card = (page, id) => page.locator(`.session-card[data-session-id="${id}"]`);
-async function sidebarColors(page) {
-  return page.evaluate(() => {
-    const sample = document.createElement("span");
-    document.querySelector("#session-panel").append(sample);
-    const color = name => {
-      sample.style.color = `var(--${name})`;
-      return getComputedStyle(sample).color;
-    };
-    const colors = { background: color("sidebar-bg"), label: color("nav-label"), muted: color("muted"),
-      text: color("text"), hover: color("hover"), selected: color("selected") };
-    sample.remove();
-    return colors;
-  });
-}
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
 test("inventory hover adds information only for a clipped name or a more specific path", async ({ page, request }) => {
@@ -416,6 +402,7 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
       const railIcon = document.querySelector("#workspace-menu-toggle svg");
       return { height: session.height, projectHeight: projectRow.height,
         railColor: getComputedStyle(railIcon).color, projectStarCount,
+        caretGap: rect(".project-toggle .icon-caret").left - project.right,
         slot: [leading.width, leading.height], dot: [dot.width, dot.height],
         titleFont: [titleStyle.fontFamily, titleStyle.fontSize, titleStyle.fontWeight, titleStyle.lineHeight],
         projectFont: [projectStyle.fontFamily, projectStyle.fontSize, projectStyle.fontWeight, projectStyle.lineHeight],
@@ -431,6 +418,7 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
     expect(geometry.projectHeight).toBeCloseTo(geometry.height, 1);
     await expect(mark).toHaveCSS("fill", geometry.railColor);
     expect(geometry.projectStarCount).toBe(0);
+    expect(geometry.caretGap).toBeCloseTo(4, 0);
     expect(geometry.titleFont[0]).toBe(geometry.headingFont);
     expect(await page.evaluate(async () => (await document.fonts.load('475 13px "Inter Variable"')).length)).toBe(1);
     expect(geometry.navigationText).toEqual([geometry.titleFont[1], geometry.titleFont[3], geometry.titleSpacing]);
@@ -464,10 +452,14 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
       await expect(inactive).toHaveCSS("background-color", palette.hover);
       expect(palette.hover).not.toBe("rgba(0, 0, 0, 0)");
       expect(palette.hover).not.toBe(palette.selected);
-      for (const target of [group.locator(".project-open"), project]) {
+      const caret = project.locator(".icon-caret");
+      for (const [target, folds] of [[group.locator(".project-open"), false], [project, true], [mark, true]]) {
         await target.hover();
         await expect(group.locator(".project-heading")).toHaveCSS("background-color", palette.hover);
         await expect(target).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+        await expect(group.locator(".project-name")).toHaveCSS("color", palette.text);
+        if (folds) await expect(caret).toHaveCSS("opacity", "1");
+        else await expect(caret).not.toHaveCSS("opacity", "1");
       }
       await expect(mark).toHaveCSS("color", palette.muted);
       await page.screenshot({ path: info.outputPath("project-mark-hover.png"), animations: "disabled" });

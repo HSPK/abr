@@ -15,4 +15,5 @@
 .favorite-toggle[aria-pressed="true"], .starred-scope .icon-star { color: var(--star-color); }
 .starred-scope .icon-star { fill: currentColor; }
 .favorite-toggle:disabled { cursor: progress; }
-.app-shell, .session-filters { --star-color: light-dark(#966d18, #d4ae52); }
+.app-shell, #starred-filter { --star-color: light-dark(#966d18, #d4ae52); }
+#starred-filter[aria-pressed="true"] .icon-star { color: var(--star-color); fill: currentColor; }

@@ -5,7 +5,7 @@ import type { ImageDrafts } from "../features/composer/images.ts";
 import type { UIElements } from "../shared/dom.ts";
 import { reconcile, unwrap } from "solid-js/store";
 import { batch } from "solid-js";
-import { newestHistoryFirst, sessionAgeLabels, weekMs } from "../domain/session-recency.ts";
+import { sortByHistory, sessionAgeLabels, weekMs } from "../domain/session-recency.ts";
 import { projectKey } from "../../../src/protocol/favorites.ts";
 
 interface RegistryContext {
@@ -49,13 +49,18 @@ export class RegistryRenderer {
   clear() { this.inventory = undefined; this.machineLabels.clear(); this.tags = []; clearTimeout(this.ageTimer); }
 
   draftIndicator(id: string, state: RuntimeState, ui: UIElements, images: ImageDrafts) {
-    const rows = unwrap(view.registry.sessions);
-    const index = rows.findIndex(session => session.id === id);
-    if (index < 0) return;
-    const card = rows[index];
-    const text = state.selection?.id === id ? ui.message.value : state.drafts.get(draftKey(card))?.text;
-    const next = text || images.has(card) ? "draft" : "";
-    if (card.draftState !== next) setView("registry", "sessions", index, "draftState", next);
+    const update = (rows: SessionRow[], project: boolean) => {
+      const index = rows.findIndex(session => session.id === id);
+      if (index < 0) return;
+      const card = rows[index];
+      const text = state.selection?.id === id ? ui.message.value : state.drafts.get(draftKey(card))?.text;
+      const next = text || images.has(card) ? "draft" : "";
+      if (card.draftState === next) return;
+      if (project) setView("projectSessions", index, "draftState", next);
+      else setView("registry", "sessions", index, "draftState", next);
+    };
+    update(unwrap(view.registry.sessions), false);
+    if (state.page === "project") update(unwrap(view.projectSessions), true);
   }
 
   private publishInventory(context: RegistryContext) {
@@ -116,7 +121,8 @@ export class RegistryRenderer {
     const age = state.sessionAge;
     const activeFilters = Number(state.status !== "all") + Number(machine !== "all") + Number(Boolean(tag)) + Number(state.starredOnly) + Number(age !== "all");
     const now = Date.now();
-    const matches = visibleMatches(state.inventory.filter({ query: ui["session-search"].value, status: state.status, machine, tag, starredOnly: state.starredOnly, age }));
+    const query = view.issueSidebar.active ? view.sessionQuery : ui["session-search"].value;
+    const matches = visibleMatches(state.inventory.filter({ query, status: state.status, machine, tag, starredOnly: state.starredOnly, age }));
     clearTimeout(this.ageTimer);
     if (age !== "all" && document.visibilityState === "visible") {
       let next = Infinity;
@@ -136,7 +142,7 @@ export class RegistryRenderer {
       this.starredCounts ??= summarize(state.inventory.filter({ starredOnly: true }));
       statusCounts = this.starredCounts;
     }
-    const sort = (rows: Session[]) => state.sessionSort === "updated" ? rows.sort(newestHistoryFirst) : context.sort(rows);
+    const sort = (rows: Session[]) => state.sessionSort === "updated" ? sortByHistory(rows) : context.sort(rows);
     const draftState = (session: Session) => {
       const selected = state.selection?.id === session.id;
       const text = selected ? ui.message.value : restoreDraft(state.drafts, session)?.text;
@@ -171,7 +177,7 @@ export class RegistryRenderer {
     setView("registry", {
       status: state.status, activeFilters, starredOnly: state.starredOnly, age, sort: state.sessionSort,
       total: counts.total, matches: matches.length, machineId: machine === "all" ? undefined : machine,
-      filtered: activeFilters > 0 || Boolean(ui["session-search"].value.trim()),
+      filtered: activeFilters > 0 || Boolean(query.trim()),
     });
     setView("registry", "counts", { ...statusCounts, all: statusCounts.total });
     setView("registry", "scopes", {

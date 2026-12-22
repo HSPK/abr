@@ -14,6 +14,7 @@ export const activitySchema = z.enum([
 export const extensionVersionSchema = z.string().max(64).regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/);
 export const inputModeSchema = z.enum(["auto", "enqueue", "immediate"]);
 export const inputCapabilitiesSchema = z.object({
+  promptModel: z.boolean().optional(),
   messageControls: z.object({ queue: z.boolean(), rewind: z.boolean() }).optional(),
   images: z.boolean().optional(),
   modes: z.array(inputModeSchema).min(1).max(3),
@@ -138,6 +139,9 @@ export const imageAttachmentsSchema = z.array(z.object({
 export const commandSchema = z.discriminatedUnion("kind", [
   commandTargetSchema.extend({
     kind: z.literal("prompt"), text: z.string().max(65536), mode: inputModeSchema.optional(), attachments: imageAttachmentsSchema.optional(),
+    model: z.object({ id: z.string().regex(/^[a-z0-9][a-z0-9._:/-]{0,255}$/i),
+      effort: z.string().regex(/^[a-z0-9_-]{1,64}$/i).nullable().optional(),
+      tier: z.enum(["default", "long_context"]).optional() }).strict().optional(),
   }).strict(),
   commandTargetSchema.extend({ kind: z.literal("slash"), text: z.string().min(1).max(4096) }).strict(),
   commandTargetSchema.extend({ kind: z.literal("interrupt") }).strict(),

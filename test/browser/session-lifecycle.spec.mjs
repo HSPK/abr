@@ -57,7 +57,7 @@ test("close asks by default, remembers only on confirmation and can be re-enable
   await expect(dialog).toBeHidden();
   await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(2);
   await page.locator("#workspace-menu-toggle").click();
-  const pref = page.getByRole("checkbox", { name: "Confirm before closing a session" });
+  const pref = page.getByRole("switch", { name: "Confirm before closing a session" });
   await expect(pref).not.toBeChecked();
   await pref.check();
   await page.getByRole("button", { name: "Close settings" }).click();
@@ -86,6 +86,8 @@ for (const width of [834, 320]) test.describe(`compact close confirmation at ${w
       [el, el.querySelector("label"), el.querySelector("#session-close-cancel")].map(node => node.getBoundingClientRect().toJSON()));
     expect(rect.width).toBeLessThanOrEqual(Math.min(width - 24, 360));
     const label = dialog.locator("label"), cancel = dialog.getByRole("button", { name: "Cancel" });
+    await expect(cancel).toHaveCSS("border-radius", "999px");
+    await expect(dialog.getByRole("button", { name: "Close session", exact: true })).toHaveCSS("border-radius", "999px");
     expect(choice.x).toBeGreaterThan(rect.x + 10);
     expect(choice.x + choice.width).toBeLessThanOrEqual(action.x);
     expect(Math.abs(choice.y + choice.height / 2 - action.y - action.height / 2)).toBeLessThan(1);

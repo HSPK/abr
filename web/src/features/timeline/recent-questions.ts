@@ -7,9 +7,17 @@ import { MAX_NAVIGATION_ENTRIES } from "./navigation-window.ts";
 import type { Direction } from "./state.ts";
 import type { UserPage } from "./types.ts";
 
+type CachedRange = { users: TimelineController["users"]; version: number; start: number };
+
+function tailEntry(entries: NavigationEntry[], tail: UserMessageItem) {
+  const row = entries[userIndexAt(entries, tail.sequence)];
+  return row?.sequence === tail.sequence && row.id === tail.id && row.sessionId === tail.sessionId ? row : undefined;
+}
+
 // Until the ordinal index finishes, page backwards by native sequence, not by an estimated ordinal.
 export class RecentQuestions {
   entries: UserMessageItem[] | null = null;
+  private range?: CachedRange;
   private before: number | null | undefined;
   private after?: number;
   private read: AbortController | null = null;
@@ -18,7 +26,7 @@ export class RecentQuestions {
   private emptySlices = 0;
   private source?: { id: string; generation: string; epoch: string };
   private reverse?: {
-    direction: Direction; rows: UserMessageItem[]; before?: number | null; after?: number; dropped: number;
+    direction: Direction; rows: UserMessageItem[]; before?: number | null; after?: number; dropped: number; range?: CachedRange;
   };
 
   scrollIntent() { this.emptySlices = 0; }
@@ -27,6 +35,7 @@ export class RecentQuestions {
     this.read?.abort();
     this.read = null;
     this.entries = null;
+    this.range = undefined;
     this.before = undefined;
     this.tail = undefined;
     this.after = undefined;
@@ -39,31 +48,49 @@ export class RecentQuestions {
   // Consecutive full windows share all but one page. Keep the previous one with its exact scan cursors.
   private remember(rows: UserMessageItem[], direction: Direction) {
     this.reverse = rows.length === MAX_NAVIGATION_ENTRIES
-      ? { direction, rows, before: this.before, after: this.after, dropped: this.dropped } : undefined;
+      ? { direction, rows, before: this.before, after: this.after, dropped: this.dropped, range: this.range } : undefined;
+    this.range = undefined;
   }
 
-  private prepend(earlier: UserMessageItem[], rows: UserMessageItem[], before: number | null | undefined) {
-    if (earlier.length) this.remember(rows, "newer");
-    this.before = before;
-    this.after = undefined;
-    if (!earlier.length) { this.entries = rows; this.emptySlices++; return; }
-    this.emptySlices = 0;
-    const merged = earlier.concat(rows);
-    if (merged.length > MAX_NAVIGATION_ENTRIES) {
-      this.dropped += merged.length - MAX_NAVIGATION_ENTRIES;
-      merged.length = MAX_NAVIGATION_ENTRIES;
+  private move(rows: UserMessageItem[], entries: UserMessageItem[], count: number, older: boolean, cursor: number | null | undefined) {
+    if (count) {
+      this.remember(rows, older ? "newer" : "older");
+      this.emptySlices = 0;
+    } else this.emptySlices++;
+    this.entries = entries;
+    if (older) {
+      this.before = cursor;
+      this.after = undefined;
+      this.dropped += rows.length + count - entries.length;
+    } else {
+      this.after = cursor ?? undefined;
+      this.dropped -= count;
+      if (entries[0]?.sequence !== rows[0]?.sequence) this.before = entries[0]?.sequence;
     }
-    this.entries = merged;
   }
 
-  private append(rows: UserMessageItem[], messages: UserMessageItem[], cursor: number) {
-    if (messages.length) this.remember(rows, "older");
-    this.after = cursor;
-    if (!messages.length) { this.emptySlices++; return; }
-    this.emptySlices = 0;
-    this.dropped -= messages.length;
-    this.entries = rows.slice(Math.max(0, rows.length + messages.length - MAX_NAVIGATION_ENTRIES)).concat(messages);
-    if (this.entries[0]?.sequence !== rows[0]?.sequence) this.before = this.entries[0]?.sequence;
+  private merge(rows: UserMessageItem[], messages: UserMessageItem[], older: boolean, cursor: number | null | undefined) {
+    let entries = rows;
+    if (messages.length && older) {
+      entries = rows.length ? messages.concat(rows) : messages;
+      if (entries.length > MAX_NAVIGATION_ENTRIES) entries.length = MAX_NAVIGATION_ENTRIES;
+    } else if (messages.length) {
+      entries = rows.slice(Math.max(0, rows.length + messages.length - MAX_NAVIGATION_ENTRIES)).concat(messages);
+    }
+    this.move(rows, entries, messages.length, older, cursor);
+  }
+
+  private matchesTail(rows: UserMessageItem[], cached: readonly UserMessageItem[], start: number) {
+    // Matching IDs establish the anchor; only identical objects can replace the rendered rows.
+    let exact = true;
+    for (let i = 0; i < rows.length; i++) {
+      const entry = cached[start + i];
+      if (rows[i] === entry) continue;
+      if (rows[i].id !== entry.id) return false;
+      exact = false;
+    }
+    this.tail = rows.at(-1);
+    return exact;
   }
 
   async load(t: TimelineController, direction: Direction): Promise<boolean> {
@@ -84,29 +111,37 @@ export class RecentQuestions {
     if (reverse?.direction === direction) {
       this.remember(rows, older ? "newer" : "older");
       this.entries = reverse.rows;
+      this.range = reverse.range;
       this.before = reverse.before;
       this.after = reverse.after;
       this.dropped = reverse.dropped;
       this.emptySlices = 0;
       return true;
     }
-    const cached = t.users.entries;
-    const index = userIndexAt(cached, requested);
+    const users = t.users, cached = users.entries;
+    // Only an exact slice of this OrderedWindow revision can be extended without copying the overlap twice.
+    const start = this.range?.users === users && this.range.version === users.version ? this.range.start : undefined;
+    const index = edge?.sequence !== requested ? -1 : start === undefined ? userIndexAt(cached, requested)
+      : older ? start : start + rows.length - 1;
     const aligned = edge?.sequence === requested && cached[index]?.sequence === requested && cached[index].id === edge.id;
-    if (older && aligned) {
-      if (!this.entries && index + rows.length === cached.length && rows.every((row, i) => row.id === cached[index + i].id)) {
-        this.tail = rows.at(-1);
-      }
-      if (index > 0) {
-        const earlier = cached.slice(Math.max(0, index - limit), index);
-        this.prepend(earlier, rows, earlier[0].sequence);
+    if (aligned) {
+      const count = older ? Math.min(index, limit) : index + limit < cached.length ? limit : 0;
+      const exact = start !== undefined || older && !this.entries && index + rows.length === cached.length &&
+        this.matchesTail(rows, cached, index);
+      if (count) {
+        const cursor = cached[older ? index - count : index + count].sequence;
+        if (exact) {
+          const length = Math.min(MAX_NAVIGATION_ENTRIES, rows.length + count);
+          const from = older ? index - count : index + count + 1 - length;
+          this.move(rows, cached.slice(from, from + length), count, older, cursor);
+          if (Number.isSafeInteger(users.version)) this.range = { users, version: users.version, start: from };
+        } else {
+          const from = older ? index - count : index + 1;
+          this.merge(rows, cached.slice(from, from + count), older, cursor);
+        }
         return true;
       }
-      if (!t.usersEarlier) return false;
-    } else if (!older && aligned && index + limit < cached.length) {
-      const newer = cached.slice(index + 1, index + 1 + limit);
-      this.append(rows, newer, newer.at(-1)!.sequence);
-      return true;
+      if (older && !t.usersEarlier) return false;
     }
     const atStart = aligned && index === 0 || !rows.length && !cached.length && this.before === undefined;
     const cursor = older && atStart ? bootstrapUserBoundary(t) ?? requested : requested;
@@ -127,12 +162,8 @@ export class RecentQuestions {
           !older && (page.cursor <= cursor || page.cursor < (messages.at(-1)?.sequence ?? cursor) || !page.hasMore && messages.length < this.dropped)) {
         throw new Error("Recent question pagination did not advance");
       }
-      if (older) {
-        if (!rows.length && messages.length) this.tail = messages.at(-1);
-        this.prepend(messages, rows, page.hasEarlier ? next : null);
-      } else {
-        this.append(rows, messages, page.cursor);
-      }
+      if (older && !rows.length && messages.length) this.tail = messages.at(-1);
+      this.merge(rows, messages, older, older && !page.hasEarlier ? null : next);
       return true;
     } catch (error) {
       if (signal.aborted || stale()) return false;
@@ -144,16 +175,18 @@ export class RecentQuestions {
     const rows = this.entries, tail = this.tail;
     if (!rows?.length || !tail || overview.complete === false || overview.window?.complete === false ||
         overview.historyEpoch !== undefined && overview.historyEpoch !== this.source?.epoch) return null;
-    const matchesTail = (row: NavigationEntry) => row.id === tail.id && row.sequence === tail.sequence && row.sessionId === tail.sessionId;
-    const boundary = overview.window?.entries.find(matchesTail) ?? overview.samples.find(matchesTail);
+    const boundary = (overview.window && tailEntry(overview.window.entries, tail)) ?? tailEntry(overview.samples, tail);
     if (!boundary || rows.length + this.dropped > boundary.ordinal) return null;
     const end = boundary.ordinal - this.dropped, offset = end - rows.length;
-    if (overview.samples.some(sample => sample.ordinal > offset && sample.ordinal <= end &&
-        rows[sample.ordinal - offset - 1]?.id !== sample.id)) return null;
+    for (let i = overview.samples.length - 1; i >= 0; i--) {
+      const sample = overview.samples[i];
+      if (sample.ordinal <= offset) break;
+      if (sample.ordinal <= end && rows[sample.ordinal - offset - 1]?.id !== sample.id) return null;
+    }
     const entries: NavigationEntry[] = [];
-    for (const row of rows) {
-      if (!row.timestamp || !row.generation) return null;
-      entries.push({ ...row, timestamp: row.timestamp, generation: row.generation, ordinal: offset + entries.length + 1 });
+    for (const { sequence, id, sessionId, generation, timestamp, preview, imageIndices } of rows) {
+      if (!timestamp || !generation) return null;
+      entries.push({ sequence, id, sessionId, generation, timestamp, preview, imageIndices, ordinal: offset + entries.length + 1 });
     }
     return { entries, offset, total: overview.total, matched: overview.total, highWatermark: overview.highWatermark,
       hasMore: end < overview.total };

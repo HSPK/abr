@@ -1,7 +1,7 @@
 import { createEffect, createSignal, on, onCleanup, Show } from "solid-js";
 import { newer, type UpdateAction, type UpdateStatus } from "../../../../src/protocol/updates.ts";
 import { view } from "../../app/state.ts";
-import { Button } from "../../components/index.ts";
+import { Button, PreferenceRow } from "../../components/index.ts";
 import { setUpdates, updateAvailable, updates, type UpdateRequest } from "./updates.ts";
 
 const progress = {
@@ -119,14 +119,12 @@ export function UpdateRow(props: { request: UpdateRequest; webVersion: string; n
       void refresh({ action: "install", version: target });
     } else void refresh({ action: "check" });
   }
-  return <div class="settings-row settings-update" aria-busy={busy()}>
-    <div class="settings-row-copy">
-      <strong>Software update</strong>
-      <p class="settings-desc" role="status">{description(updates())}</p>
-      <Show when={results()}>{message => <p class="settings-desc">{message()}</p>}</Show>
-    </div>
-    <Button class="button secondary settings-action" disabled={busy()} onClick={click}>
+  return <PreferenceRow label="Software update" class="settings-update" busy={busy()} description={<>
+    <p class="field-help" role="status">{description(updates())}</p>
+    <Show when={results()}>{message => <p class="field-help">{message()}</p>}</Show>
+  </>}>
+    <Button class="button secondary" disabled={busy()} onClick={click}>
       {reload() ? "Reload Web" : updateAvailable() ? `Update to v${updates()?.latest}` : "Check for updates"}
     </Button>
-  </div>;
+  </PreferenceRow>;
 }

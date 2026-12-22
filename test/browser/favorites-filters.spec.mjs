@@ -109,8 +109,9 @@ for (const width of [1440, 390, 320]) {
       await toggle.click(); await expect(popup).toBeVisible();
       const after = await page.locator("#session-list").boundingBox();
       expect(after.y).toBe(before.y);
-      await expect(popup.locator("#status-filters button > .ui-icon")).toHaveCount(4);
-      await expect(popup.locator('[data-status="all"]')).toBeFocused();
+      await popup.locator("#status-filter").click();
+      await expect(popup.locator('#status-filters [role="option"] .select-icon-label > .ui-icon')).toHaveCount(4);
+      await expect(popup.locator('#status-filters [data-value="all"]')).toHaveAttribute("aria-selected", "true");
       await popup.locator('[data-status="working"]').click();
       await expect(popup).toBeHidden();
       await expect(toggle).toBeFocused();
@@ -124,7 +125,7 @@ for (const width of [1440, 390, 320]) {
       expect(list.y - chip.y - chip.height).toBeLessThanOrEqual(8);
       await toggle.click();
       await popup.locator("#reset-filters").focus(); await page.keyboard.press("Tab");
-      await expect(popup.locator("#starred-filter")).toBeFocused();
+      await expect(popup.getByLabel("Find a filter")).toBeFocused();
       const bounds = await popup.boundingBox();
       expect(bounds.x).toBeGreaterThanOrEqual(8);
       expect(bounds.x + bounds.width).toBeLessThanOrEqual(width - 8);
@@ -164,6 +165,7 @@ test("the popup remains usable from an unpinned hover-preview sidebar", async ({
   const popup = page.getByRole("dialog", { name: "Session filters", exact: true });
   await popup.hover();
   await expect(popup).toBeVisible();
+  await popup.locator("#status-filter").click();
   await popup.locator('[data-status="working"]').click();
   await expect(page.locator("#status-scope-label")).toHaveText("Working");
   await expect(page.locator("#app")).toHaveClass(/sidebar-preview/);

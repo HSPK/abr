@@ -49,19 +49,19 @@ export function ProjectAppearance(props: {
   </Popover>;
 }
 
-function StatusIcon(props: { status: Project["status"] }) {
-  return <svg class="project-status-icon" data-status={props.status} viewBox="0 0 16 16" aria-hidden="true"
+function statusIcon(status: Project["status"]) {
+  return <svg class="project-status-icon" data-status={status} viewBox="0 0 16 16" aria-hidden="true"
     stroke="currentColor" fill="none" stroke-width="1.6" stroke-linejoin="round">
     <path d="M8 1 14 4.5v7L8 15l-6-3.5v-7Z" />
-    <Show when={props.status === "In progress"}><path d="M8 3.4 12 5.7v4.6l-4 2.3Z" fill="currentColor" stroke="none" /></Show>
-    <Show when={props.status === "Completed"}><path d="m4.8 8 2.1 2.1 4.2-4.2" /></Show>
-    <Show when={props.status === "Paused"}><path d="M6.4 5.6v4.8m3.2-4.8v4.8" /></Show>
-    <Show when={props.status === "Canceled"}><path d="m6 6 4 4m0-4-4 4" /></Show>
+    {status === "In progress" && <path d="M8 3.4 12 5.7v4.6l-4 2.3Z" fill="currentColor" stroke="none" />}
+    {status === "Completed" && <path d="m4.8 8 2.1 2.1 4.2-4.2" />}
+    {status === "Paused" && <path d="M6.4 5.6v4.8m3.2-4.8v4.8" />}
+    {status === "Canceled" && <path d="m6 6 4 4m0-4-4 4" />}
   </svg>;
 }
 
 const statusOptions = projectStatuses.map(status => ({
-  value: status, label: status, icon: () => <StatusIcon status={status} />,
+  value: status, label: status, icon: () => statusIcon(status),
 }));
 
 export function ProjectProperties(props: {

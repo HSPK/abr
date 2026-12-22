@@ -49,13 +49,13 @@ export class Outbox {
       user: session.user,
       nativeCursor, nativeTail, nativeEpoch, identityUnavailable: false });
   }
-  update(id: string, status: LocalPrompt["status"], result: Partial<CommandResult> = {}) {
+  update(id: string, status: LocalPrompt["status"], result: Partial<CommandResult> = {}, keepRejected = false) {
     const item = this.entries.get(id);
     if (!item) return;
-    if (status === "rejected") { this.entries.delete(id); return; }
+    if (status === "rejected" && !keepRejected) { this.entries.delete(id); return; }
     item.status = status;
     item.confirmationDelayed = false;
-    if (status === "delivery_unknown") {
+    if (status === "delivery_unknown" || status === "rejected") {
       if (result.error) item.deliveryError = result.error;
     } else {
       item.confirmationSettled = false;
@@ -80,7 +80,7 @@ export class Outbox {
   /** Explicitly clear an unconfirmed local message without resending it. */
   dismiss(id: string) {
     const item = this.entries.get(id);
-    if (!item || (item.status !== "delivery_unknown" && !item.confirmationDelayed)) return false;
+    if (!item || (item.status !== "delivery_unknown" && item.status !== "rejected" && !item.confirmationDelayed)) return false;
     return this.entries.delete(id);
   }
   changeMessage(sessionId: string, generation: string, messageId: string, text?: string) {
@@ -132,7 +132,7 @@ export class Outbox {
       (item.status === "sending" || item.status === "queued")));
   }
   awaitingNative(session: Session | null, window?: ProjectionWindow) {
-    for (const item of this.entries.values()) if (this.targetsSession(item, session, window)) return true;
+    for (const item of this.entries.values()) if (item.status !== "rejected" && this.targetsSession(item, session, window)) return true;
     return false;
   }
   awaitingReply(id: string, session: Session) {
@@ -141,7 +141,7 @@ export class Outbox {
       item.command.sessionId === session.id && item.command.generation === session.generation;
   }
   blocksReply(sequence: number, epoch: string | null, session: Session | null) {
-    return [...this.entries.values()].some(item => this.targetsSession(item, session) && !preservesTurn(item) &&
+    return [...this.entries.values()].some(item => item.status !== "rejected" && this.targetsSession(item, session) && !preservesTurn(item) &&
       (epoch !== item.nativeEpoch || sequence <= item.nativeCursor));
   }
   project(session: Session | null, window?: ProjectionWindow): (TimelineItem & { preservesTurn: boolean })[] {
@@ -149,7 +149,7 @@ export class Outbox {
     return [...this.entries.values()].filter(item => this.targetsSession(item, session, window))
       .map((item, index) => {
         const confirming = item.status === "delivery_unknown" || Boolean(item.confirmationDelayed);
-        const deliveryState: TimelineItem["localDeliveryState"] = !confirming ? undefined
+        const deliveryState: TimelineItem["localDeliveryState"] = item.status === "rejected" ? "rejected" : !confirming ? undefined
           : item.confirmationSettled && !item.confirmationDelayed ? "unconfirmed" : "confirming";
         const status: TimelineItem["localStatus"] = confirming ? undefined : item.status === "sending" ? "Sending" : confirmedPending(item) ? "Pending" : undefined;
         const content = item.command.text;
@@ -157,7 +157,7 @@ export class Outbox {
           generation: item.command.generation, timestamp: item.timestamp, data: { content, user: item.user, images: item.images, attachmentCount: item.attachmentCount } };
         const entry = { event, key: event.id, sequence: Number.MAX_SAFE_INTEGER - 100 + index,
           revision: `${item.status}:${status ?? ""}:${deliveryState ?? ""}:${item.deliveryError ?? ""}:${item.messageId ?? ""}:${item.edited ?? 0}`, isUserMessage: true, messageText: content,
-          localStatus: status, localDeliveryUnconfirmed: confirming, localDeliveryState: deliveryState,
+          localStatus: status, localDeliveryUnconfirmed: Boolean(deliveryState), localDeliveryState: deliveryState,
           localDeliveryError: deliveryState ? item.deliveryError : undefined, localCommandId: item.command.id };
         return { ...entry, speaker: messageSpeaker(entry, session), preservesTurn: preservesTurn(item) };
       });

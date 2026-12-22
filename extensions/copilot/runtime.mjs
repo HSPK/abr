@@ -4,11 +4,12 @@ import { link, lstat, mkdir, open, readFile, rename, unlink } from "node:fs/prom
 import { isIP } from "node:net";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 import { isUserMessage } from "./message-content.mjs";
 import { detailSnapshot } from "./tool-details.mjs";
 import { agentFields, eventData, metadata, taskCompletionMessage } from "./event-data.mjs";
-import { dispatchSlash, inputCapabilities, InputRejected, normalizeAgentMode, validateInput, responseIdentity, readWithTimeout } from "./input.mjs";
+import { dispatchSlash, inputCapabilities, InputRejected, normalizeAgentMode, promptModelWaitMs, validateInput, responseIdentity, readWithTimeout } from "./input.mjs";
 import { createInteractions } from "./interactions.mjs";
 import { createInteractionReads } from "./interaction-reads.mjs";
 import { backgroundTaskState, createInspectionReads, projectInspection } from "./session-inspection.mjs";
@@ -157,6 +158,7 @@ export async function startBridge({
   maxCommands = 4096,
   maxQueuedCommands = 128,
   commandTimeoutMs = 20000,
+  modelWaitMs = promptModelWaitMs,
   metadataTimeoutMs = 3000,
 }) {
   if (typeof globalThis.WebSocket !== "function") throw new Error("abr requires Node.js 22 with native WebSocket support");
@@ -294,13 +296,13 @@ export async function startBridge({
     .find((value) => typeof value === "string" && value.trim());
   title = detailSnapshot(title, secrets).text.trim().slice(0, 512);
   if (!text(session.sessionId, 256) || typeof cwd !== "string" || cwd.length > 4096) throw new Error("Invalid Copilot session identity or cwd");
-  for (const value of [reconnectMinMs, reconnectMaxMs, heartbeatMs, handshakeMs, maxPendingEvents, maxPendingBytes, maxCommands, maxQueuedCommands, commandTimeoutMs]) {
+  for (const value of [reconnectMinMs, reconnectMaxMs, heartbeatMs, handshakeMs, maxPendingEvents, maxPendingBytes, maxCommands, maxQueuedCommands, commandTimeoutMs, modelWaitMs]) {
     if (!Number.isSafeInteger(value) || value <= 0) throw new Error("Invalid abr bridge limit");
   }
   if (!Number.isSafeInteger(shutdownGraceMs) || shutdownGraceMs < 0) throw new Error("Invalid abr shutdown grace period");
   const generation = randomUUID();
   const deadlines = new Set();
-  async function deadline(work) {
+  async function deadline(work, timeoutMs = commandTimeoutMs) {
     let timer;
     const controller = new AbortController();
     deadlines.add(controller);
@@ -309,7 +311,7 @@ export async function startBridge({
         work(controller.signal),
         new Promise((_, reject) => {
           controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true });
-          timer = setTimeout(() => controller.abort(new Error("Copilot input request timed out; delivery is unconfirmed")), commandTimeoutMs);
+          timer = setTimeout(() => controller.abort(new Error("Copilot input request timed out; delivery is unconfirmed")), timeoutMs);
         }),
       ]);
     } finally {
@@ -350,6 +352,7 @@ export async function startBridge({
   let lastReceived = 0;
   let retryDelay = reconnectMinMs;
   let commandChain = Promise.resolve();
+  let pinnedPrompts = 0;
   let queuedCommands = 0;
   let queuedInputBytes = 0;
   let retainedImageBytes = 0;
@@ -614,7 +617,47 @@ export async function startBridge({
     deliverResult(result);
   }
 
-  async function handleCommand(command, signature, parsedSlash) {
+  async function preparePromptModel(selection, mode, signal) {
+    const rpc = session.rpc;
+    const matches = (current, switched = false) => current?.modelId === selection.id &&
+      (selection.effort === undefined || (selection.effort === null
+        ? switched || current.reasoningEffort == null : current.reasoningEffort === selection.effort)) &&
+      (selection.tier === undefined || current.contextTier === selection.tier);
+    let switchRequested = false;
+    for (;;) {
+      signal.throwIfAborted();
+      if (mode === "immediate" && !switchRequested) {
+        const current = await rpc.model.getCurrent();
+        signal.throwIfAborted();
+        if (matches(current)) return current;
+      }
+      const processing = await rpc.metadata.isProcessing();
+      signal.throwIfAborted();
+      if (typeof processing?.processing !== "boolean") throw new InputRejected("Copilot did not report its activity; no message was sent");
+      if (!processing.processing && interactions.pendingCount === 0) {
+        const queue = await rpc.queue.pendingItems();
+        signal.throwIfAborted();
+        if (!Array.isArray(queue?.items)) throw new InputRejected("Copilot did not report its queue; no message was sent");
+        if (queue.items.length || queue.steeringMessages?.length) {
+          await sleep(250, undefined, { signal });
+          continue;
+        }
+        const latest = await rpc.model.getCurrent();
+        signal.throwIfAborted();
+        if (matches(latest, switchRequested)) return latest;
+        if (!switchRequested) {
+          switchRequested = true;
+          const effort = selection.effort === null ? " --reasoning-default" : selection.effort ? ` --reasoning ${selection.effort}` : "";
+          const tier = selection.tier ? ` --context ${selection.tier}` : "";
+          await dispatchSlash(session, { name: "model", input: `${selection.id}${effort}${tier}` }, inputs, registration.activity, signal);
+          continue;
+        }
+      }
+      await sleep(250, undefined, { signal });
+    }
+  }
+
+  async function handleCommand(command, signature, parsedSlash, modelDeadline) {
     if (command.sessionId !== sessionId || command.generation !== generation || stopped) {
       deliverResult(resultFor(command, "rejected", stopped ? "Extension is stopping" : "Invalid command input or stale session/generation"), false);
       return;
@@ -631,10 +674,11 @@ export async function startBridge({
       command.sessionId, command.kind, command.kind === "message" ? [command.generation, ...messageControlIdentity(command)] : command.kind === "respond" ? [command.generation, ...responseIdentity(command)] : command.text ?? null, command.kind === "prompt" ? command.mode ?? "auto" : null,
     ];
     if (command.attachments?.length) identity.push(imageIdentity(command.attachments));
+    if (command.model) identity.push([command.model.id, command.model.effort, command.model.tier, command.model.effort === null]);
     const fingerprint = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
     const matchesFingerprint = (record) => record.fingerprint === fingerprint ||
       // Old no-mode receipts remain final across upgrades; never re-send them.
-      (!command.attachments?.length && command.kind !== "respond" && command.kind !== "message" && command.mode === undefined && record.fingerprint === createHash("sha256").update(JSON.stringify([
+      (!command.model && !command.attachments?.length && command.kind !== "respond" && command.kind !== "message" && command.mode === undefined && record.fingerprint === createHash("sha256").update(JSON.stringify([
         command.sessionId, command.kind, command.text ?? null,
       ])).digest("hex"));
     const duplicate = await readReceipt(path);
@@ -672,6 +716,7 @@ export async function startBridge({
     let result;
     let deliveryMode;
     let slashExecution;
+    let enteredPrompt = false;
     let imageOperationPending = false;
     let imageHold = 0;
     try {
@@ -691,6 +736,16 @@ export async function startBridge({
         if (command.kind === "prompt") {
           // Keep the async boundary so deadline/shutdown guards are armed before SDK entry.
           deliveryMode = await (command.mode && command.mode !== "auto" ? command.mode : "immediate");
+          if (command.model) {
+            if (Date.now() >= modelDeadline) throw new InputRejected("Timed out waiting for the selected model; no message was sent");
+            const current = await preparePromptModel(command.model, deliveryMode, signal);
+            signal.throwIfAborted();
+            if (!ready || Date.now() >= modelDeadline) throw new InputRejected("The session disconnected or the model wait expired; no message was sent");
+            const model = publicModel(current.modelId);
+            if (registration.model !== model || registration.reasoningEffort !== current.reasoningEffort || registration.contextTier !== current.contextTier) {
+              setRootModel(model, current.reasoningEffort, true, current.contextTier, true);
+            }
+          }
           signal.throwIfAborted();
           if (stopped) throw new InputRejected("Extension is stopping; no input was sent");
           if (command.attachments?.length && registration.models?.find(model => model.id === registration.model)?.supportsImages === false) {
@@ -699,6 +754,7 @@ export async function startBridge({
           let messageId;
           imageOperationPending = Boolean(command.attachments?.length);
           try {
+            enteredPrompt = true;
             messageId = await session.send({ prompt: command.text, mode: deliveryMode,
               ...(command.attachments?.length ? { attachments: command.attachments.map(image => ({
                 type: "blob", data: image.data, mimeType: image.mimeType, ...(image.name ? { displayName: image.name } : {}),
@@ -712,9 +768,15 @@ export async function startBridge({
             ...(text(messageId, 256) ? { messageId } : {}) };
         }
         if (command.kind === "slash") {
+          const beforeSwitch = modelRevision;
           slashExecution = dispatchSlash(session, parsedSlash, inputs, registration.activity, signal,
             () => !stopped && registration.activity === "idle" && interactions.pendingCount === 0 && activeCommands.size === 1, closeHost, secrets).then(async outcome => {
-            if (parsedSlash.name === "model" && outcome.status === "completed") void refreshRootModel();
+            if (parsedSlash.name === "model" && outcome.status === "completed" && !stopped) {
+              const switched = publicModel(outcome.switchedModel);
+              // A running turn can still report its previous model during readback.
+              if (switched && beforeSwitch === modelRevision && registration.model !== switched) setRootModel(switched);
+              void refreshRootModel(switched);
+            }
             if (parsedSlash.name === "mode" && outcome.status === "completed") {
               if (outcome.mode) setRootMode(outcome.mode);
               if (outcome.modelChanged) void refreshRootModel();
@@ -735,7 +797,7 @@ export async function startBridge({
         }
         await session.abort();
         return resultFor(command, "completed");
-      });
+      }, modelDeadline === undefined ? undefined : Math.max(1, modelDeadline - Date.now()));
     } catch (error) {
       if (imageOperationPending) {
         // A delivery timeout does not release the SDK's outstanding image payload.
@@ -744,6 +806,8 @@ export async function startBridge({
       }
       result = error instanceof InputRejected
         ? resultFor(command, "rejected", describe(error))
+        : command.model && !enteredPrompt
+          ? resultFor(command, "rejected", "Could not confirm the selected model before delivery; no message was sent")
         : resultFor(command, "delivery_unknown", "Copilot delivery could not be confirmed; not automatically retried");
       if (deliveryMode) result.mode = deliveryMode;
       log(result.error);
@@ -816,14 +880,15 @@ export async function startBridge({
         deliverResult(resultFor(command, "rejected", describe(error)), false);
         return;
       }
-      const signature = createHash("sha256").update(JSON.stringify([command.sessionId, command.generation, command.kind, command.kind === "message" ? messageControlIdentity(command) : command.kind === "respond" ? responseIdentity(command) : command.text ?? null, command.mode ?? null, imageIdentity(command.attachments)])).digest("hex");
+      const signature = createHash("sha256").update(JSON.stringify([command.sessionId, command.generation, command.kind, command.kind === "message" ? messageControlIdentity(command) : command.kind === "respond" ? responseIdentity(command) : command.text ?? null, command.mode ?? null, imageIdentity(command.attachments),
+        command.model && [command.model.id, command.model.effort, command.model.tier, command.model.effort === null]])).digest("hex");
       if (activeCommands.has(id)) {
         if (activeCommands.get(id) !== signature) {
           deliverResult(resultFor(command, "rejected", "Command ID is already in flight with different input"), false);
         }
         return;
       }
-      const control = command.kind === "interrupt" || command.kind === "respond" || (command.kind === "prompt" && command.mode === "immediate");
+      const control = command.kind === "interrupt" || command.kind === "respond" || (command.kind === "prompt" && !command.model && command.mode === "immediate" && pinnedPrompts === 0);
       const needsInputBudget = command.kind === "prompt" || command.kind === "slash" || command.kind === "message";
       if ((control ? controlCommands >= 8 : queuedCommands >= maxQueuedCommands) ||
           needsInputBudget && queuedInputBytes + retainedImageBytes + inputBytes > MAX_PENDING_INPUT_BYTES) {
@@ -841,14 +906,17 @@ export async function startBridge({
       }
       if (control) controlCommands++;
       else queuedCommands++;
+      if (command.model) pinnedPrompts++;
+      const modelDeadline = command.model ? Date.now() + modelWaitMs : undefined;
       activeCommands.set(id, signature);
       queuedInputBytes += inputBytes;
-      const work = (control ? Promise.resolve() : commandChain).then(() => handleCommand(command, signature, parsedSlash)).catch((error) => {
+      const work = (control ? Promise.resolve() : commandChain).then(() => handleCommand(command, signature, parsedSlash, modelDeadline)).catch((error) => {
         log(`Command failed closed: ${describe(error)}`);
         failStorage(command, signature, "delivery_unknown", "Command receipt could not be read; refusing to retry");
       }).finally(() => {
         if (control) controlCommands--;
         else queuedCommands--;
+        if (command.model) pinnedPrompts--;
         activeCommands.delete(id);
         queuedInputBytes -= inputBytes;
       });

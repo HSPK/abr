@@ -1,11 +1,13 @@
 import { For, Show, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup } from "solid-js";
-import { Button } from "../../components/index.ts";
-import { SelectControl } from "../../components/select-control.tsx";
-import { tmuxTargetSchema, type TmuxTarget, type SessionLaunchSettings, type SessionLauncherKind } from "../../../../src/protocol/machine-workspace-protocol.ts";
+import { Button, Icon, PreferenceRow } from "../../components/index.ts";
+import { PickerPopover, SelectControl } from "../../components/select-control.tsx";
+import { launchEffortSchema, launchModelSchema, tmuxTargetSchema, type TmuxTarget, type SessionLaunchSettings, type SessionLauncherKind } from "../../../../src/protocol/machine-workspace-protocol.ts";
 import { machineError, type MachineActions } from "../machines/types.ts";
 import { RequestFailure } from "../../shared/request.ts";
 import { BoundedCache, estimatedBytes } from "../timeline/state.ts";
-import { view } from "../../app/state.ts";
+import { view, type ModelOption } from "../../app/state.ts";
+import { ModelChoices } from "../composer/details.tsx";
+import { rememberLaunchModel } from "./conversation-drafts.ts";
 import "./launch-settings.css";
 
 function LaunchChoice<T extends string>(props: {
@@ -62,10 +64,15 @@ export function TmuxTargetFields(props: {
   </div>;
 }
 
-export function SessionLaunchSettingsPanel(props: { machineId: string; active: boolean; online: boolean; actions: MachineActions; launcherOnly?: boolean }) {
+export function SessionLaunchSettingsPanel(props: {
+  machineId: string; active: boolean; online: boolean; actions: MachineActions; launcherOnly?: boolean;
+  models?: ModelOption[]; modelsLoading?: boolean; modelHint?: string;
+}) {
   const [settings, setSettings] = createSignal<SessionLaunchSettings>();
   const [launcher, setLauncher] = createSignal<SessionLauncherKind>("tmux");
   const [target, setTarget] = createSignal<TmuxTarget>({ mode: "isolated" });
+  const [model, setModel] = createSignal<Pick<SessionLaunchSettings, "defaultModel" | "defaultReasoningEffort" | "defaultContextTier">>({});
+  const [modelOpen, setModelOpen] = createSignal(false);
   const [error, setError] = createSignal("");
   const [loading, setLoading] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
@@ -81,12 +88,17 @@ export function SessionLaunchSettingsPanel(props: { machineId: string; active: b
   }
   function display(value: SessionLaunchSettings | undefined) {
     setSettings(value);
-    if (value) { setTarget(value.tmux); setLauncher(value.defaultLauncher ?? "tmux"); }
+    if (value) {
+      setTarget(value.tmux); setLauncher(value.defaultLauncher ?? "tmux");
+      const { defaultModel, defaultReasoningEffort, defaultContextTier } = value;
+      setModel({ defaultModel, defaultReasoningEffort, defaultContextTier });
+    } else setModel({});
   }
   async function load(id: string | undefined) {
     const token = ++version;
     cancelTimer();
     controller?.abort();
+    setModelOpen(false);
     queue = {};
     display(id ? confirmed.get(id) : undefined);
     setSaving(false); setConflict(false); setError(""); setLoading(Boolean(id));
@@ -106,6 +118,7 @@ export function SessionLaunchSettingsPanel(props: { machineId: string; active: b
         setError("Update the daemon for background session settings."); return;
       }
       confirmed.set(id, reply.settings);
+      rememberLaunchModel(id, reply.settings, props.models);
       display(reply.settings);
     } catch (failure) { if (token === version && !controller.signal.aborted) setError(machineError(failure)); }
     finally { if (token === version) setLoading(false); }
@@ -126,7 +139,8 @@ export function SessionLaunchSettingsPanel(props: { machineId: string; active: b
     if (!parsed.success) { setError("Use 1–64 letters, digits, hyphens or underscores; start with a letter or digit."); return; }
     setError("");
     queue.next = { revision: current.revision, tmux: parsed.data,
-      ...(current.defaultLauncher === undefined ? {} : { defaultLauncher: launcher() }) };
+      ...(current.defaultLauncher === undefined ? {} : { defaultLauncher: launcher() }),
+      ...(current.defaultModel === undefined ? {} : model()) };
     if (saving()) return;
     const token = version;
     setSaving(true);
@@ -141,7 +155,9 @@ export function SessionLaunchSettingsPanel(props: { machineId: string; active: b
       while (pending.next) {
         const next = pending.next;
         pending.next = undefined;
-        if (current.defaultLauncher === next.defaultLauncher && JSON.stringify(current.tmux) === JSON.stringify(next.tmux)) break;
+        if (current.defaultLauncher === next.defaultLauncher && current.defaultModel === next.defaultModel &&
+            current.defaultReasoningEffort === next.defaultReasoningEffort && current.defaultContextTier === next.defaultContextTier &&
+            JSON.stringify(current.tmux) === JSON.stringify(next.tmux)) break;
         const reply = await props.actions.machineRequest(id, {
           operation: "session-launch-settings", settings: { ...next, revision: current.revision },
         });
@@ -149,6 +165,7 @@ export function SessionLaunchSettingsPanel(props: { machineId: string; active: b
         if (!writes.has(id)) return;
         current = reply.settings;
         confirmed.set(id, current);
+        rememberLaunchModel(id, current, activeId() === id ? props.models : undefined);
         if (token === version) setSettings(current);
       }
     } catch (failure) {
@@ -169,20 +186,84 @@ export function SessionLaunchSettingsPanel(props: { machineId: string; active: b
     if (changedMode) save();
     else timer = window.setTimeout(save, 450);
   }
+  const modelId = () => model().defaultModel ?? "__default";
+  const canEditModel = () => props.online && !loading() && !conflict() && settings()?.defaultModel !== undefined;
+  const hasModelOptions = () => settings()?.defaultContextTier !== undefined && settings()?.defaultReasoningEffort !== undefined;
+  const modelOptions = createMemo((): ModelOption[] => {
+    const available = new Map<string, ModelOption>([["__default", { id: "__default", name: "Copilot default" }], ["auto", { id: "auto", name: "Auto" }]]);
+    for (const row of props.models ?? []) {
+      if (row.id !== "auto" && launchModelSchema.safeParse(row.id).success) available.set(row.id, hasModelOptions() ? {
+        ...row, supportedReasoningEfforts: row.supportedReasoningEfforts?.filter(level => launchEffortSchema.safeParse(level).success),
+      } : { id: row.id, name: row.name });
+    }
+    const current = modelId();
+    if (!available.has(current)) {
+      const { defaultReasoningEffort: effort, defaultContextTier: tier } = model();
+      available.set(current, { id: current, name: current,
+        supportedReasoningEfforts: effort ? [effort] : undefined, contextTiers: tier ? [{ id: tier }] : undefined });
+    }
+    return [...available.values()];
+  });
+  createEffect(() => { if (!canEditModel()) setModelOpen(false); });
+  const catalog = {
+    get binding() { return props.machineId; },
+    get rows() { return modelOptions(); },
+    get loading() { return !!props.modelsLoading; },
+    get loaded() { return !props.modelsLoading; },
+    supported: true, online: true, error: "", truncated: false,
+  };
+  const launcherOptions = [{ value: "tmux" as const, label: "tmux" }, { value: "herdr" as const, label: "Herdr" }];
+  const launcherDisabled = () => loading() || conflict() || settings()?.defaultLauncher === undefined;
+  function changeLauncher(value: string | undefined) {
+    if (value !== "herdr" && value !== "tmux") return;
+    if (value === "herdr" && !tmuxTargetSchema.safeParse(target()).success) setTarget(settings()!.tmux);
+    setLauncher(value); save();
+  }
   return <div class="session-launch-settings" aria-busy={saving() || loading()}
     onFocusOut={event => { if (event.target instanceof HTMLInputElement && event.target.type === "text" && timer !== undefined) save(); }}
     onKeyDown={event => {
       if (event.target instanceof HTMLInputElement && event.target.type === "text" && event.key === "Enter" && !event.isComposing) event.target.blur();
     }}>
-    <Show when={props.online} fallback={<p class="field-help">Machine is offline.</p>}>
-      <LaunchChoice<SessionLauncherKind> label="Default launcher" value={settings() && launcher()}
-        disabled={loading() || conflict() || settings()?.defaultLauncher === undefined}
-        options={[{ value: "tmux", label: "tmux" }, { value: "herdr", label: "Herdr" }]}
-        change={value => {
-          if (value === "herdr" && !tmuxTargetSchema.safeParse(target()).success) setTarget(settings()!.tmux);
-          setLauncher(value); save();
-        }} />
+    <Show when={props.online || props.models}>
+      <Show when={props.launcherOnly} fallback={
+        <LaunchChoice<SessionLauncherKind> label="Default launcher" value={settings() && launcher()}
+          disabled={launcherDisabled()} options={launcherOptions} change={changeLauncher} />
+      }>
+        <PreferenceRow label="Default launcher" for="settings-launcher">
+          <SelectControl id="settings-launcher" label="Default launcher" options={launcherOptions}
+            value={settings()?.defaultLauncher === undefined ? undefined : launcher()} disabled={launcherDisabled()}
+            placeholder={loading() ? "Loading..." : "Unavailable"} contentClass="form-select-menu" onChange={changeLauncher} />
+        </PreferenceRow>
+      </Show>
       <Show when={settings() && settings()?.defaultLauncher === undefined}><p class="field-help">Update this machine's daemon to save a default launcher.</p></Show>
+      <Show when={props.models}>
+        <PreferenceRow label="Default model" for="settings-launch-model">
+          <div class="select-control">
+            <PickerPopover id="settings-launch-model" label="Default model" class="select-control-trigger"
+              contentLabel="Default model selection" contentClass="composer-popover model-popover" arrowClass="composer-popover-arrow"
+              open={modelOpen()} onOpenChange={setModelOpen} placement="bottom-end" disabled={!canEditModel()}
+              trigger={<><span>{settings()?.defaultModel !== undefined ? modelOptions().find(row => row.id === modelId())?.name
+                : loading() ? "Loading..." : "Unavailable"}</span><Icon name="chevron" /></>}>
+              {close => <div class="model-picker"><ModelChoices catalog={catalog} active enabled={canEditModel()}
+                saved={{ id: modelId(), effort: model().defaultReasoningEffort, tier: model().defaultContextTier ?? undefined }}
+                apply={(id, effort, tier) => {
+                  const parsed = launchEffortSchema.safeParse(effort);
+                  setModel({ defaultModel: id === "__default" ? null : id, ...(hasModelOptions() ? {
+                    defaultReasoningEffort: parsed.success ? parsed.data : null, defaultContextTier: tier ?? null,
+                  } : {}) });
+                  close();
+                  save();
+                }} /></div>}
+            </PickerPopover>
+          </div>
+        </PreferenceRow>
+        <Show when={settings() && !hasModelOptions()}
+          fallback={<Show when={settings() && props.modelHint}><p class="field-help">{props.modelHint}</p></Show>}>
+          <p class="field-help">{canEditModel() ? "Update this machine's daemon to save default effort and context length."
+            : "Update this machine's daemon to save a default model."}</p>
+        </Show>
+      </Show>
+      <Show when={!props.online}><p class="field-help">Machine is offline.</p></Show>
       <Show when={!props.launcherOnly && settings() && launcher() === "tmux"}>
         <TmuxTargetFields inline value={target()} change={changeTarget} disabled={loading() || conflict()} />
       </Show>

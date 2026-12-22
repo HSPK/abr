@@ -134,6 +134,7 @@ test("operator console signs in without storing the bearer token and provides us
   await expect(page.locator(".overview")).toHaveCount(0);
   await expect(page.locator("#registry-options")).toBeHidden();
   await openOptions(page, "registry-options");
+  await page.locator("#status-filter").click();
   await expect(page.locator("#filter-working")).toHaveText("1");
   await page.locator('[data-status="working"]').click();
   await expect(page.locator(".session-card")).toHaveCount(1);
@@ -170,12 +171,16 @@ test("cached session inventory follows live searchable metadata and clears on si
   await expect(page.locator("#session-search")).toBeFocused();
 
   await openOptions(page, "registry-options");
+  await page.locator("#status-filter").click();
   await page.locator('[data-status="attention"]').click();
   await expect(page.locator("#no-sessions")).toBeVisible();
   await control(request, "session", { id: PAYMENTS, patch: { activity: "waiting_input" } });
   await expect(page.locator(".session-card")).toHaveCount(1);
+  await openOptions(page, "registry-options");
+  await page.locator("#status-filter").click();
   await expect(page.locator("#filter-attention")).toHaveText("1");
   await page.screenshot({ path: info.outputPath("live-inventory-filter.png") });
+  await page.locator("#filter-toggle").click();
   await page.keyboard.press("Escape");
   await control(request, "session", { id: PAYMENTS, patch: { title: "Replacement title", pid: 4321 } });
   await expect(page.locator("#no-sessions")).toBeVisible();
@@ -193,7 +198,10 @@ test("cached session inventory follows live searchable metadata and clears on si
   await control(request, "reset");
   await login(page);
   await expect(page.locator(".session-card")).toHaveCount(3);
+  await openOptions(page, "registry-options");
+  await page.locator("#status-filter").click();
   await expect(page.locator("#filter-attention")).toHaveText("0");
+  await page.locator("#filter-toggle").click();
   await page.locator("#session-search").fill("replacement");
   await expect(page.locator("#no-sessions")).toBeVisible();
   await page.locator("#session-search").fill("");

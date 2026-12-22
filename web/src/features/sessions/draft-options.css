@@ -7,8 +7,8 @@
 }
 .draft-outgoing .event.user::before { border-radius: var(--radius); }
 .draft-outgoing img { display: block; max-width: min(100%, 240px); max-height: 160px; margin-top: 6px; }
-.selected-workspace[data-draft] .composer { margin-bottom: 0; }
-.selected-workspace[data-draft] .operation-grid[data-single-panel="true"] { grid-template-rows: minmax(0, 1fr) repeat(4, auto); }
+.selected-workspace[data-draft]:has(.draft-options) .composer { margin-bottom: 0; }
+.selected-workspace[data-draft]:has(.draft-options) .operation-grid[data-single-panel="true"] { grid-template-rows: minmax(0, 1fr) repeat(4, auto); }
 .draft-options {
   grid-area: 5 / 1;
   margin: 4px var(--reading-gutter) max(4px, var(--composer-inset) - var(--canvas-bottom));

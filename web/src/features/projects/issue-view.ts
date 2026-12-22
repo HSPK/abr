@@ -51,8 +51,11 @@ function completedAt(issue: ProjectIssue) {
 const priorities = [...issuePriorities.slice(1), "None"] as const;
 const rank = (item: ProjectIssue) => priorities.indexOf(item.priority);
 
-// Keep one full ordering per immutable snapshot. Filters and rolling cutoffs always run afresh.
-type IssueOrder = Pick<IssueDisplay, "ordering" | "reverseOrder" | "recent"> & { items: ProjectIssue[] };
+// Only the complete hierarchy is reusable. Filtering can promote a child to a root.
+type IssueOrder = Pick<IssueDisplay, "ordering" | "reverseOrder" | "recent"> & {
+  items: ProjectIssue[];
+  hierarchy: ReturnType<typeof buildHierarchy>;
+};
 const orders = new WeakMap<ProjectIssue[], IssueOrder>();
 
 function sortIssues(visible: ProjectIssue[], { ordering, reverseOrder, recent }: IssueDisplay) {
@@ -74,79 +77,98 @@ function sortIssues(visible: ProjectIssue[], { ordering, reverseOrder, recent }:
 }
 
 export function issueHierarchy(issues: ProjectIssue[], milestoneId: string | undefined, filters: IssueFilters, display: IssueDisplay) {
-  const { byId, hasChildren } = issueIndex(issues);
+  const { byId, hasChildren, orderedById } = issueIndex(issues);
   const milestone = (issue: ProjectIssue) => effectiveMilestone(issue, issue.parentId ? byId.get(issue.parentId) : undefined);
-  const days = display.completed === "Past week" ? 7 : display.completed === "Past month" ? 30 : 0;
-  const cutoff = Date.now() - days * 86400000;
-  const { ordering, reverseOrder, recent } = display;
+  const { ordering, reverseOrder, recent, children, completed } = display;
+  const { status, priority, label } = filters;
   const cached = orders.get(issues);
   const ordered = cached && cached.ordering === ordering && cached.reverseOrder === reverseOrder && cached.recent === recent;
-  const visible = (ordered ? cached.items : issues).filter(issue => {
-    if (!display.children && issue.parentId || milestoneId && milestone(issue) !== milestoneId ||
-        filters.status && filters.status !== issue.status || filters.priority && filters.priority !== issue.priority ||
-        filters.label && !issue.labels.includes(filters.label)) return false;
-    if (issue.status !== "Done") return true;
-    if (display.completed === "Hide") return false;
-    if (days && completedAt(issue) < cutoff) return false;
-    return true;
-  });
-  if (!ordered) {
-    sortIssues(visible, display);
-    if (visible.length === issues.length) orders.set(issues, { ordering, reverseOrder, recent, items: visible });
+  const all = (children || !hasChildren.size) && !milestoneId && !status && !priority && !label && completed === "All";
+  if (all && ordered) return { byId, ...cached.hierarchy, milestone, milestoneId, filters };
+  const needsSort = !ordered && !(orderedById && ordering === "Issue ID" && !reverseOrder && !recent);
+  const visible = all ? (needsSort ? issues.slice() : issues) : [];
+  if (!all) {
+    const days = completed === "Past week" ? 7 : completed === "Past month" ? 30 : 0;
+    const cutoff = days ? Date.now() - days * 86400000 : 0;
+    for (const issue of ordered ? cached.items : issues) {
+      if (!children && issue.parentId || status && status !== issue.status || priority && priority !== issue.priority ||
+          milestoneId && milestone(issue) !== milestoneId || label && !issue.labels.includes(label)) continue;
+      if (issue.status === "Done" && (completed === "Hide" || days && completedAt(issue) < cutoff)) continue;
+      visible.push(issue);
+    }
+    // Filters (including rolling cutoffs) can leave the complete ordering intact.
+    if (ordered && visible.length === issues.length) return { byId, ...cached.hierarchy, milestone, milestoneId, filters };
   }
+  if (needsSort) sortIssues(visible, display);
+  const hierarchy = buildHierarchy(visible, byId);
+  if (visible.length === issues.length) {
+    orders.set(issues, { ordering, reverseOrder, recent, items: visible, hierarchy });
+  }
+  return { byId, ...hierarchy, milestone, milestoneId, filters };
+}
+
+function buildHierarchy(visible: ProjectIssue[], byId: Map<number, ProjectIssue>) {
   const matching = new Set<number>();
   const children = new Map<number, number[]>();
   const roots: number[] = [];
-  const flat = !display.children || !hasChildren.size;
-  for (const issue of visible) {
-    matching.add(issue.id);
-    if (flat) roots.push(issue.id);
-  }
-  if (flat) return { byId, children, roots, matching, milestone, milestoneId, filters };
+  // A child can sort before its parent. Only filtered views need a separate membership pass.
+  const complete = visible.length === byId.size;
+  const parents = complete ? byId : matching;
+  if (!complete) for (const issue of visible) matching.add(issue.id);
   for (const { id, parentId } of visible) {
-    if (!parentId || !matching.has(parentId)) { roots.push(id); continue; }
+    if (complete) matching.add(id);
+    if (!parentId || !parents.has(parentId)) { roots.push(id); continue; }
     const nested = children.get(parentId);
     if (nested) nested.push(id);
     else children.set(parentId, [id]);
   }
-  return { byId, children, roots, matching, milestone, milestoneId, filters };
+  return { children, roots, matching };
 }
 
 type Bucket = { label: string; initial: Partial<ProjectIssue> };
-function buckets(field: IssueDisplay["grouping"], milestones: ProjectMilestone[]): Map<string, Bucket> {
+const statusBuckets = new Map<string, Bucket>(issueStatuses.map(status => [status, { label: status, initial: { status } }]));
+const priorityBuckets = new Map<string, Bucket>(priorities.map(priority => [priority,
+  { label: priority === "None" ? "No priority" : priority, initial: { priority } }]));
+const ungrouped = new Map<string, Bucket>([["", { label: "All issues", initial: {} }]]);
+
+function buckets(field: IssueDisplay["grouping"], milestones: ProjectMilestone[]): ReadonlyMap<string, Bucket> {
   switch (field) {
-    case "Status": return new Map(issueStatuses.map(status => [status, { label: status, initial: { status } }]));
-    case "Priority": return new Map(priorities.map(priority => [priority,
-      { label: priority === "None" ? "No priority" : priority, initial: { priority } }]));
+    case "Status": return statusBuckets;
+    case "Priority": return priorityBuckets;
     case "Milestone": {
       const result = new Map<string, Bucket>(milestones.map(({ id, title }) => [id, { label: title, initial: { milestoneId: id } }]));
       result.set("", { label: "No milestone", initial: { milestoneId: undefined } });
       return result;
     }
-    case "No grouping": return new Map([["", { label: "All issues", initial: {} }]]);
+    case "No grouping": return ungrouped;
   }
 }
 
-export function issueSections(tree: ReturnType<typeof issueHierarchy>, milestones: ProjectMilestone[], display: IssueDisplay,
-  collapsed: Set<number>) {
+export function issueSections(tree: ReturnType<typeof issueHierarchy>, milestones: ProjectMilestone[], display: IssueDisplay) {
   const group = (field: IssueDisplay["grouping"], item: ProjectIssue) => {
     if (field === "Status") return item.status;
     if (field === "Priority") return item.priority;
     if (field === "Milestone") return tree.milestone(item) ?? "";
     return "";
   };
-  const primary = [...buckets(display.grouping, milestones)].filter(([key]) => {
-    if (display.grouping === "Status") return (!tree.filters.status || key === tree.filters.status) &&
-      (display.completed !== "Hide" || key !== "Done");
-    if (display.grouping === "Priority") return !tree.filters.priority || key === tree.filters.priority;
-    if (display.grouping === "Milestone") return !tree.milestoneId || key === tree.milestoneId;
-    return true;
-  });
-  if (display.reverseGroups) primary.reverse();
+  const primary = buckets(display.grouping, milestones);
+  const filter = display.grouping === "Status" ? tree.filters.status : display.grouping === "Priority" ? tree.filters.priority :
+    display.grouping === "Milestone" ? tree.milestoneId : undefined;
+  const hideDone = display.grouping === "Status" && display.completed === "Hide";
   const secondary = buckets(display.subgroup, milestones);
-  const sections = new Map(primary.map(([key, bucket]) => [key, {
-    ...bucket, count: 0, hasChildren: false, rows: new Map<string, number[]>(),
-  }]));
+  const sections = new Map<string, Bucket & { count: number; hasChildren: boolean; rows: Map<string, number[]> }>();
+  for (const [key, bucket] of display.reverseGroups ? [...primary].reverse() : primary) {
+    if (filter && key !== filter || hideDone && key === "Done") continue;
+    sections.set(key, { ...bucket, count: 0, hasChildren: false, rows: new Map() });
+  }
+  // A matching filter or “No grouping” can leave one flat section already in display order.
+  if (sections.size === 1 && display.subgroup === "No grouping" && !tree.children.size) {
+    const section = sections.values().next().value!;
+    section.count = tree.roots.length;
+    if (section.count) section.rows.set("", tree.roots);
+    return { sections, secondary };
+  }
+  const nested = !display.board && tree.children.size ? tree.children : undefined;
   for (const id of display.board ? tree.matching : tree.roots) {
     const item = tree.byId.get(id)!;
     const section = sections.get(group(display.grouping, item))!;
@@ -158,11 +180,7 @@ export function issueSections(tree: ReturnType<typeof issueHierarchy>, milestone
     }
     section.count++;
     ids.push(id);
-    const children = !display.board && tree.children.get(id);
-    if (children) {
-      section.hasChildren = true;
-      if (!collapsed.has(id)) ids.push(...children);
-    }
+    if (nested?.has(id)) section.hasChildren = true;
   }
   return { sections, secondary };
 }

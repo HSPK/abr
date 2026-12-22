@@ -101,10 +101,22 @@ for (const width of [1920, 1440, 390, 320]) test.describe(`aligned panels at ${w
     expect(Math.abs(box.y + box.height - canvas.bottom)).toBeLessThan(1);
     await expect(page.locator(".machine-row")).toHaveCount(2);
     await openSidebar(page);
+    const list = page.locator("#machine-tree-scroll");
+    await expect(list).toBeInViewport({ ratio: 1 });
+    const before = await list.boundingBox();
     await sidebarAction(page, "machines", "Filter machines");
-    await page.locator("#machine-status-filter").click();
+    const popup = page.getByRole("dialog", { name: "Machine filters" });
+    await expect(popup).toBeVisible();
+    expect(await list.boundingBox()).toEqual(before);
+    await popup.getByLabel("Find a filter").fill("sta");
+    if (width > 820) await page.locator("#machine-status-filter").hover();
+    else await page.locator("#machine-status-filter").click();
     await expect(page.getByRole("option", { name: "Online", exact: true })).toBeVisible();
+    await page.screenshot({ path: info.outputPath("machine-filters.png"), animations: "disabled" });
     await page.keyboard.press("Escape");
+    await expect(popup).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(popup).toBeHidden();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath("machines-aligned.png"), animations: "disabled" });
     await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
@@ -119,16 +131,17 @@ test("the machine select supports keyboard navigation, page changes and refresh 
   await chooseMachineStatus(page, "offline");
   await page.reload();
   await expect(page.locator("#machines-tab")).toHaveAttribute("aria-expanded", "true");
-  await expect(page.locator("#machine-status-filter")).toHaveText("Offline");
+  await expect(page.getByLabel("Clear machine status filter")).toHaveText("Offline");
   await page.getByRole("button", { name: "Filter machines", exact: true }).click();
   await page.locator("#machine-status-filter").press("Enter");
   await expect(page.getByRole("listbox", { name: "Machine status", exact: true })).toBeVisible();
   await page.keyboard.press("Home");
   await page.keyboard.press("Enter");
-  await expect(page.locator("#machine-status-filter")).toHaveText("All states");
+  await expect(page.locator("#machine-status-filter")).toHaveAttribute("data-value", "all");
+  await page.locator("#machine-filter-toggle").click();
   await page.locator("#machine-status-filter").click();
   await page.locator("#sessions-tab").click();
-  await expect(page.locator(".select-control-content")).toHaveCount(0);
+  await expect(page.locator("#machine-options")).toBeHidden();
 });
 
 test("one sidebar divider stays centered for both machine and connection details", async ({ page }) => {

@@ -12,6 +12,13 @@ export type Selection = SessionTarget;
 export interface NamedSession extends DisplaySession { nativeTitle: string; tags: string[] }
 export interface Draft { text: string; mode?: InputMode | undefined }
 export function draftKey(target: SessionTarget) { return `${target.id}\0${target.generation}`; }
+export type PromptModel = NonNullable<Extract<Command, { kind: "prompt" }>["model"]>;
+export function selectPromptModel(state: RuntimeState, target: SessionTarget, model: PromptModel, name: string) {
+  const key = draftKey(target);
+  state.promptModels.delete(key);
+  state.promptModels.set(key, { model, name });
+  if (state.promptModels.size > 64) state.promptModels.delete(state.promptModels.keys().next().value!);
+}
 export function restoreDraft(drafts: Map<string, Draft>, target: SessionTarget, previous?: SessionTarget) {
   if (!drafts.size) return;
   const key = draftKey(target);
@@ -28,7 +35,7 @@ export function restoreDraft(drafts: Map<string, Draft>, target: SessionTarget, 
 }
 export type ComposerCommand = Exclude<Command, { kind: "respond" | "message" }>;
 export interface PendingCommand<T extends ComposerCommand = ComposerCommand> {
-  origin?: "message-edit" | "issue";
+  origin?: "message-edit";
   readonly command: Readonly<T>;
   readonly inputBytes: number;
   status: Result["status"] | "sending";
@@ -77,6 +84,7 @@ export function createRuntimeState() {
     syncPromise: null as Promise<void> | null, syncController: null as AbortController | null,
     manualRefresh: "" as "" | "queued" | "active", syncQueued: false, sending: null as PendingCommand | null,
     controllers: new Set<AbortController>(), pendingCommands: new Map<string, PendingCommand>(),
+    promptModels: new Map<string, { model: PromptModel; name: string }>(),
     feedbackCommandId: null as string | null, canSend: false, visibleSessions: SESSION_PAGE_SIZE, status: "all" as SessionFilter,
     starredOnly: false, machineFilter: "all", tagFilter: "", sessionAge: "all" as SessionAge, sessionSort: "manual" as SessionSort,
     inventory: new SessionInventory(), sidebarOpen: false, sidebarCollapsed: false,

@@ -244,11 +244,24 @@ for (const width of [1440, 390]) test(`independent terminal runs shell input and
   await terminalText(panel, "abr-reopened-terminal");
   await page.getByRole("button", { name: "Close Terminal", exact: true }).click();
   const close = page.getByRole("dialog", { name: "Close terminal?", exact: true });
-  await expect(close.getByRole("button", { name: "Keep open", exact: true })).toBeFocused();
-  await close.getByRole("button", { name: "Keep open", exact: true }).click();
+  const keep = close.getByRole("button", { name: "Keep open", exact: true });
+  const confirm = close.getByRole("button", { name: "Close terminal", exact: true });
+  await expect(keep).toBeFocused();
+  const height = await close.evaluate(el => getComputedStyle(el).getPropertyValue("--chip-height").trim());
+  for (const button of [keep, confirm]) {
+    await expect(button).toHaveCSS("height", height);
+    await expect(button).toHaveCSS("border-radius", "999px");
+  }
+  await expect(confirm).toHaveCSS("background-color", "rgb(179, 63, 56)");
+  if (width > 820) {
+    await confirm.hover();
+    await expect(confirm).toHaveCSS("background-color", "rgb(163, 58, 50)");
+  }
+  await page.screenshot({ path: info.outputPath("close-terminal.png"), animations: "disabled" });
+  await keep.click();
   await expect(panel).toHaveAttribute("data-terminal-ready", "true");
   await page.getByRole("button", { name: "Close Terminal", exact: true }).click();
-  await close.getByRole("button", { name: "Close terminal", exact: true }).click();
+  await confirm.click();
   await expect(panel).toHaveCount(0);
   await expect.poll(async () => {
     const response = await page.request.post(`/api/machines/${MACHINE}/workspace`, { data: { operation: "info" }, headers: { origin: new URL(page.url()).origin } });

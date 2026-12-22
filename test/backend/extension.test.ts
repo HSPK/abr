@@ -1969,6 +1969,115 @@ test("ordinary sends do not depend on background-processing lookup availability"
   assert.equal(reads, 0);
 });
 
+test("prompts with selected models keep queue order and never send before the requested model is confirmed", async context => {
+  let modelId = "first", processing = true, nativeItems = [{ id: "older", kind: "message", displayText: "" }];
+  const calls: string[] = [];
+  const f = await fixture(context, {}, session => {
+    session.rpc = {
+      metadata: { isProcessing: async () => ({ processing }) },
+      queue: { pendingItems: async () => ({ items: nativeItems }) },
+      model: {
+        getCurrent: async () => ({ modelId }),
+        switchTo: async options => {
+          calls.push(`switch ${options.modelId}`);
+          modelId = options.modelId;
+          return { modelId };
+        },
+      },
+    };
+    session.sendImpl = async () => {
+      calls.push(`send ${session.prompts.at(-1)?.prompt} as ${modelId}`);
+      processing = true;
+      return `message-${calls.length}`;
+    };
+  });
+  const same = { ...f.command("steer"), mode: "immediate", model: { id: "first" } };
+  f.send(same);
+  await until(() => f.results(same.id).at(-1)?.status, status => status === "accepted");
+  assert.deepEqual(calls, ["send steer as first"]);
+  const a = { ...f.command("one"), mode: "enqueue", model: { id: "second" } };
+  const b = { ...f.command("two"), mode: "enqueue", model: { id: "first" } };
+  f.send(a);
+  f.send(b);
+  await delay(280);
+  assert.deepEqual(calls, ["send steer as first"], "running turn is not interrupted");
+  processing = false;
+  await delay(280);
+  assert.deepEqual(calls, ["send steer as first"], "older native queue items are not bypassed");
+  nativeItems = [];
+  await until(() => f.results(a.id).at(-1)?.status, status => status === "accepted");
+  assert.deepEqual(calls, ["send steer as first", "switch second", "send one as second"]);
+  processing = false;
+  await until(() => f.results(b.id).at(-1)?.status, status => status === "accepted");
+  assert.deepEqual(calls, ["send steer as first", "switch second", "send one as second", "switch first", "send two as first"]);
+  assert.deepEqual(f.session.prompts.map(prompt => prompt.mode), ["immediate", "enqueue", "enqueue"]);
+  f.send({ ...b, model: { id: "second" } });
+  await until(() => f.results(b.id).length, count => count === 2);
+  assert.equal(f.results(b.id).at(-1)?.status, "rejected");
+  assert.equal(f.session.prompts.length, 3);
+  assert.equal(f.session.aborts, 0);
+});
+
+test("a model switch awaiting local confirmation rejects the prompt without sending it", async context => {
+  const f = await fixture(context, {}, session => {
+    session.rpc = {
+      metadata: { isProcessing: async () => ({ processing: false }) },
+      queue: { pendingItems: async () => ({ items: [] }) },
+      model: { getCurrent: async () => ({ modelId: "before" }),
+        switchTo: async () => ({ status: "confirmation_required", confirmation: {} }) },
+    };
+  });
+  const command = { ...f.command("do not send under the old model"), model: { id: "after" } };
+  f.send(command);
+  await until(() => f.results(command.id).length, count => count === 1);
+  assert.equal(f.results(command.id)[0]?.status, "rejected");
+  assert.equal(f.session.prompts.length, 0);
+});
+
+test("an expired model-bound prompt is never sent when the session later becomes idle", async context => {
+  let processing = true, switches = 0;
+  const f = await fixture(context, { modelWaitMs: 35 }, session => {
+    session.rpc = {
+      metadata: { isProcessing: async () => ({ processing }) },
+      queue: { pendingItems: async () => ({ items: [] }) },
+      model: { getCurrent: async () => ({ modelId: "before" }),
+        switchTo: async options => { switches++; return { modelId: options.modelId }; } },
+    };
+  });
+  const command = { ...f.command("never send this late"), mode: "enqueue", model: { id: "after" } };
+  f.send(command);
+  await until(() => f.results(command.id).length, count => count === 1);
+  assert.equal(f.results(command.id)[0]?.status, "rejected");
+  processing = false;
+  f.send(command);
+  await until(() => f.results(command.id).length, count => count === 2);
+  assert.equal(switches, 0);
+  assert.equal(f.session.prompts.length, 0);
+});
+
+test("model Apply switches during a running turn without waiting for idle or reverting on stale readback", async context => {
+  let switches = 0;
+  const f = await fixture(context, {}, session => {
+    session.rpc = { model: {
+      getCurrent: async () => ({ modelId: "before" }),
+      switchTo: async options => {
+        switches++;
+        return options.deferIfModelChangeQueued ? { deferred: true } : { modelId: options.modelId };
+      },
+    } };
+  });
+  f.session.emit("assistant.turn_start", { turnId: "active" });
+  const command = { ...f.command("/model next-model"), kind: "slash" };
+  f.send(command);
+  await until(() => f.results(command.id).length, count => count === 1);
+  assert.equal(f.results(command.id)[0]?.status, "completed");
+  assert.equal(f.bridge.registration.model, "next-model");
+  assert.equal(f.bridge.registration.activity, "running");
+  assert.equal(switches, 1);
+  assert.equal(f.session.aborts, 0);
+  assert.equal(f.session.prompts.length, 0);
+});
+
 test("model reasoning is validated against the catalogue and switched atomically", async context => {
   const switches: unknown[] = [];
   const f = await fixture(context, {}, session => {
@@ -1988,7 +2097,7 @@ test("model reasoning is validated against the catalogue and switched atomically
     assert.equal(f.results(command.id)[0]?.status, expected);
   }
   assert.deepEqual(switches, ["low", null].map(reasoningEffort => ({
-    modelId: "reasoning-model", reasoningEffort, requireAvailable: true, runCompactionPreflight: true, deferIfModelChangeQueued: true,
+    modelId: "reasoning-model", reasoningEffort, requireAvailable: true, runCompactionPreflight: true, deferIfModelChangeQueued: false,
   })));
   f.session.emit("session.model_change", { newModel: "reasoning-model", reasoningEffort: null });
   assert.equal(f.bridge.registration.reasoningEffort, undefined);
@@ -2058,7 +2167,7 @@ for (const format of ["sdk", "native"]) test(`${format} context tiers are valida
   }
   assert.deepEqual(switches, ["long_context", "default"].map(tier => ({
     modelId: "tiered", reasoningEffort: "high", contextTier: tier,
-    requireAvailable: true, runCompactionPreflight: true, deferIfModelChangeQueued: true,
+    requireAvailable: true, runCompactionPreflight: true, deferIfModelChangeQueued: false,
   })));
   f.session.emit("session.model_change", { newModel: "tiered", contextTier: "long_context" }, "child");
   assert.equal(f.bridge.registration.contextTier, "default");
@@ -2090,7 +2199,7 @@ for (const outcome of ["confirmation", "deferred", "unconfirmed"] as const) {
     f.send(command);
     await until(() => f.results(command.id).length, count => count === 2);
     assert.deepEqual(switches, [{
-      modelId: "tiered", contextTier: "long_context", requireAvailable: true, runCompactionPreflight: true, deferIfModelChangeQueued: true,
+      modelId: "tiered", contextTier: "long_context", requireAvailable: true, runCompactionPreflight: true, deferIfModelChangeQueued: false,
     }]);
     assert.equal(f.bridge.registration.contextTier, "default");
     assert.equal(f.session.prompts.length, 0);
@@ -2549,7 +2658,7 @@ test("supported slash commands use public model APIs, return bounded output, and
     }
   }
   assert.deepEqual(switches, [{
-    modelId: "next-model", requireAvailable: true, runCompactionPreflight: true, deferIfModelChangeQueued: true,
+    modelId: "next-model", requireAvailable: true, runCompactionPreflight: true, deferIfModelChangeQueued: false,
   }]);
   for (const command of [
     { ...f.command("/help") },

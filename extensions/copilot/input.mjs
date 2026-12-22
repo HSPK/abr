@@ -76,6 +76,8 @@ export function promptSyntaxError(text) {
   if (/(?:^|\s)@(?:\S|$)/u.test(text)) return "Native @ file/attachment expansion is not supported by abr input. Write paths as ordinary text or attach files in the local Copilot terminal.";
 }
 
+export const promptModelWaitMs = 120_000;
+
 export function messageControlError(command, capabilities) {
   if (!["edit", "withdraw", "rewind"].includes(command.action) ||
       typeof command.targetId !== "string" || !command.targetId || command.targetId.length > 256 ||
@@ -185,6 +187,8 @@ export async function inputCapabilities(session, timeoutMs = 3000, closeHost, me
     }
   }
   return { modes: [...modes], defaultMode: "immediate", slashCommands, ...(messageControls ? { messageControls } : {}),
+    ...(typeof session.rpc?.model?.getCurrent === "function" && typeof session.rpc.model.switchTo === "function" &&
+      typeof session.rpc.metadata?.isProcessing === "function" && typeof session.rpc.queue?.pendingItems === "function" ? { promptModel: true } : {}),
     ...(typeof session.send === "function" ? { images: true } : {}) };
 }
 
@@ -196,6 +200,15 @@ export function responseIdentity(command) {
 }
 
 export function validateInput(command, capabilities) {
+  if (command.model !== undefined) {
+    const model = command.model;
+    if (command.kind !== "prompt" || !capabilities.promptModel || !object(model) ||
+        typeof model.id !== "string" || !/^[a-z0-9][a-z0-9._:/-]{0,255}$/i.test(model.id) ||
+        model.effort != null && (typeof model.effort !== "string" || !/^[a-z0-9_-]{1,64}$/i.test(model.effort)) ||
+        model.tier !== undefined && !["default", "long_context"].includes(model.tier)) {
+      throw new InputRejected("Invalid or unsupported model selection for this message");
+    }
+  }
   if (command.kind === "message") {
     const error = messageControlError(command, capabilities.messageControls) || (command.action === "edit" && promptSyntaxError(command.text));
     if (error) throw new InputRejected(error);
@@ -513,7 +526,7 @@ export async function dispatchSlash(session, parsed, capabilities, activity, sig
   }
   signal?.throwIfAborted();
   const result = await model.switchTo({
-    modelId, requireAvailable: true, runCompactionPreflight: true, deferIfModelChangeQueued: true,
+    modelId, requireAvailable: true, runCompactionPreflight: true, deferIfModelChangeQueued: false,
     ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
     ...(contextTier === undefined ? {} : { contextTier }),
   });
@@ -532,6 +545,7 @@ export async function dispatchSlash(session, parsed, capabilities, activity, sig
   }
   return {
     status: "completed",
+    switchedModel: result.modelId,
     output: bounded([
       `Current model: ${result.modelId}`,
       ...(contextTier === undefined ? [] : [`Context tier: ${contextTier}`]),

@@ -34,7 +34,7 @@ export function bindSidebarGesture(ui: UIElements, setSidebar: (open: boolean) =
     suppressClick = false;
     if (start) { finish(); return; }
     if (event.pointerType !== "touch" || !event.isPrimary || !view.compact ||
-        view.contextOpen || view.filtersOpen || Object.values(view.dialogs).some(Boolean)) return;
+        view.contextOpen || view.filtersOpen || view.machine.filtersOpen || Object.values(view.dialogs).some(Boolean)) return;
     const target = event.target;
     if (!(target instanceof Element)) return;
     if (target === grip) {

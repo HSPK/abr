@@ -52,11 +52,9 @@
 }
 .project-insights .plan-section-body { padding-block: 4px; }
 .project-insights .plan-toggle {
-  gap: 8px;
   color: var(--nav-label);
   font: var(--weight-medium) var(--text-list)/var(--line-list) var(--ui-font);
 }
-.project-insights .plan-toggle .ui-icon { position: static; width: 10px; height: 10px; fill: currentColor; }
 .project-insights .inventory-list { margin-inline: -8px; }
 .milestone-filter { position: relative; padding-right: 8px; border-radius: var(--radius); }
 .milestone-filter:has([aria-pressed="true"]) { background: var(--hover); }

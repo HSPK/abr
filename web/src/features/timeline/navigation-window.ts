@@ -1,9 +1,21 @@
 import { NAVIGATION_PAGE_SIZE, type NavigationEntry, type UserWindow } from "./navigation-model.ts";
 import type { TimelineController } from "./controller.ts";
+import type { UserMessageItem } from "../../domain/model.ts";
 
 export const MAX_NAVIGATION_ENTRIES = NAVIGATION_PAGE_SIZE * 6;
 export type WindowMerge = "older" | "newer" | "refresh";
 type NavigationWindow = UserWindow & { historyEpoch?: string };
+
+// Merging adjacent pages preserves the immutable entries in the overlapping window.
+const items = new WeakMap<NavigationEntry, UserMessageItem>();
+export function navigationItem(entry: NavigationEntry): UserMessageItem {
+  let item = items.get(entry);
+  if (!item) {
+    item = { ...entry, key: `user:${entry.id}`, revision: JSON.stringify([entry.id, entry.ordinal, entry.preview, entry.imageIndices]) };
+    items.set(entry, item);
+  }
+  return item;
+}
 
 export function validateNavigationEntries(timeline: TimelineController, entries: NavigationEntry[], total: number, highWatermark: number, epoch: string) {
   if (epoch !== timeline.historyEpoch) throw Object.assign(new Error("Native history changed"), { code: "history_changed" });
@@ -31,7 +43,12 @@ export class NavigationPages {
     }
     return true;
   }
-  private key(offset: number, q: string) { return q ? `${offset}:${q}` : offset; }
+  private key(offset: number, q: string) {
+    if (!q) return offset;
+    // The daemon uses its own locale. Fold only locale-independent ASCII queries.
+    const term = /^[\x20-\x7e]+$/.test(q) && !q.includes("I") ? q.toLowerCase() : q;
+    return `${offset}:${term}`;
+  }
   clear() { this.pages.clear(); this.source = undefined; }
   *values() {
     if (!this.active()) return;
@@ -41,7 +58,21 @@ export class NavigationPages {
   }
   get(offset: number, q: string) {
     if (!this.active()) return;
-    const key = this.key(offset, q), page = this.pages.get(key);
+    let key = this.key(offset, q), page = this.pages.get(key);
+    // A longer literal cannot match after a complete miss. Only infer from prefixes
+    // unchanged by locale-sensitive lowercasing; previews themselves are truncated.
+    if (!page && !offset && q) {
+      for (const [candidate, previous] of this.pages) {
+        if (previous.matched || previous.entries.length || typeof candidate !== "string" ||
+            !candidate.startsWith("0:") || previous.highWatermark < this.timeline.latestUserSequence) continue;
+        const prefix = candidate.slice(2);
+        if (q.startsWith(prefix) && /^[a-z0-9 ._/\p{Script=Han}-]+$/u.test(prefix)) {
+          key = candidate;
+          page = previous;
+          break;
+        }
+      }
+    }
     if (!page || page.highWatermark < this.timeline.latestUserSequence) return;
     this.pages.delete(key);
     this.pages.set(key, page);
@@ -90,8 +121,10 @@ export function mergeNavigationWindow(current: NavigationWindow, incoming: Navig
         throw new Error("Message navigation order changed");
       }
     }
-    entries = current.entries.slice(0, Math.max(0, incoming.offset - current.offset))
-      .concat(incoming.entries, current.entries.slice(incomingEnd - current.offset));
+    const prefixEnd = Math.max(0, incoming.offset - current.offset), suffixStart = incomingEnd - current.offset;
+    entries = incoming.entries.length <= NAVIGATION_PAGE_SIZE && typeof current.entries.toSpliced === "function"
+      ? current.entries.toSpliced(prefixEnd, suffixStart - prefixEnd, ...incoming.entries)
+      : current.entries.slice(0, prefixEnd).concat(incoming.entries, current.entries.slice(suffixStart));
   }
   // Validate the full range, including entries about to be dropped on the opposite edge.
   const ids = new Set<string>();

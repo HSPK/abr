@@ -3,6 +3,7 @@ import { issueKey, issueStatuses, type ProjectPlan, type ProjectUpdate } from ".
 import { view } from "../../app/state.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { commandId } from "../../shared/command-id.ts";
+import { sameOrder } from "../../shared/inventory-reorder.ts";
 import { renderProjectMarkdown } from "./document-editor.tsx";
 import { HealthIcon, HealthPicker, PlanEditor } from "./plan-facts.tsx";
 import type { PlanningProps } from "./plan.ts";
@@ -31,6 +32,7 @@ function draftUpdate(props: PlanningProps) {
 function UpdateEditor(props: PlanningProps & { id: string; item?: ProjectUpdate; close(): void }) {
   const saved = props.item;
   const [text, setText] = createSignal(saved?.text ?? "");
+  const hasText = createMemo(() => /\S/.test(text()));
   const [chosenHealth, setHealth] = createSignal<ProjectPlan["health"] | null>(null);
   function health() {
     const chosen = chosenHealth();
@@ -46,7 +48,7 @@ function UpdateEditor(props: PlanningProps & { id: string; item?: ProjectUpdate;
   function remove() {
     return props.save({ ...props.plan, updates: props.plan.updates.filter(update => update.id !== props.id) });
   }
-  return <PlanEditor kind="update" disabled={props.disabled} invalid={!text().trim()} cancel={props.close}
+  return <PlanEditor kind="update" disabled={props.disabled} invalid={!hasText()} cancel={props.close}
     dirty={text() !== (saved?.text ?? "") || chosenHealth() !== null}
     changed={saved && (props.item?.text !== saved.text || props.item?.health !== saved.health)}
     save={save} remove={saved && remove}>
@@ -55,7 +57,7 @@ function UpdateEditor(props: PlanningProps & { id: string; item?: ProjectUpdate;
     <div class="plan-update-options chip-group">
       <HealthPicker id="update-health" label="Update health" value={health()} disabled={props.disabled} change={setHealth} />
       <Show when={!saved}>
-        <Button type="button" class="button text-button" disabled={!!text().trim() || !props.plan.issues.length}
+        <Button type="button" class="button text-button" disabled={hasText() || !props.plan.issues.length}
           onClick={() => { setText(draftUpdate(props)); body.focus(); }}>
           <Icon name="skills" />Generate draft
         </Button>
@@ -82,9 +84,13 @@ function sameUpdates(previous: ProjectUpdate[], next: ProjectUpdate[]) {
 export function Updates(props: PlanningProps & { latest?: boolean }) {
   const [editing, setEditing] = createSignal<string>();
   const updates = createMemo(() => props.plan.updates, [], { equals: sameUpdates });
-  const items = createMemo(() => new Map(updates().toSorted((a, b) => Date.parse(b.at) - Date.parse(a.at))
-    .map(update => [update.id, update])));
-  const visible = () => [...items().keys()].slice(0, props.latest ? 1 : undefined);
+  const items = createMemo(() => new Map(updates().map(update => [update.id, update])));
+  const visible = createMemo(() => {
+    const rows = updates().map(({ id, at }) => ({ id, time: Date.parse(at) }));
+    // Keep the first item on ties, matching Activity's stable sort.
+    if (props.latest && rows.length) return [rows.reduce((best, row) => row.time > best.time ? row : best).id];
+    return rows.sort((a, b) => b.time - a.time).map(row => row.id);
+  }, [], { equals: sameOrder });
   return <>
     <Show keyed when={editing()}>{id =>
       <UpdateEditor {...props} id={id} item={items().get(id)} close={() => setEditing(undefined)} />

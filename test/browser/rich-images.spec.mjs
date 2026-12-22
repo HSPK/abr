@@ -86,7 +86,7 @@ for (const width of [1440, 390, 320]) test(`native caret keeps its image boundar
   expect((await control(request, "commands")).commands).toEqual([]);
 });
 
-test("inline image typing skips measurement copies until the editor grows", async ({ page, request }) => {
+test("inline image typing and multiline growth skip measurement copies before the next frame", async ({ page, request }) => {
   await login(page, request);
   await page.locator("#message").focus();
   await choose(page);
@@ -104,14 +104,16 @@ test("inline image typing skips measurement copies until the editor grows", asyn
       document.execCommand("insertText", false, ch);
       await frame();
     }
+    document.execCommand("insertText", false, "\nsecond line");
+    await Promise.resolve();
+    const expanded = el.clientHeight;
+    for (const record of observer.takeRecords()) copies += record.addedNodes.length;
     observer.disconnect();
-    return { height, copies };
+    return { height, expanded, copies };
   });
-  await expect(page.locator("#message")).toHaveValue(/draft$/);
+  await expect(page.locator("#message")).toHaveValue(/draft\nsecond line$/);
   expect(result.copies).toBe(0);
-  await editor.press("Shift+Enter");
-  await page.keyboard.insertText("second line");
-  await expect.poll(() => editor.evaluate(el => el.clientHeight)).toBeGreaterThan(result.height);
+  expect(result.expanded).toBeGreaterThan(result.height);
   await expect(editor.locator(".rich-image")).toHaveCount(1);
 });
 

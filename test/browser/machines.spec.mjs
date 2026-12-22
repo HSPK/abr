@@ -35,7 +35,7 @@ for (const width of [1440, 390, 320]) {
       await sidebarAction(page, "sessions", "Search sessions");
       await page.locator("#session-search").fill("payments");
       await chooseSessionFilter(page, "machine", MACHINE);
-      await page.locator('[data-status="working"]').click();
+      await chooseSessionFilter(page, "status", "working");
       await expect(page.locator("#registry-options")).toBeHidden();
       await openMachine(page, OTHER_MACHINE);
       const browse = page.getByRole("button", { name: `View sessions on machine ${OTHER_MACHINE}`, exact: true });
@@ -54,7 +54,7 @@ for (const width of [1440, 390, 320]) {
       await expect(page.locator("#machine-scope")).not.toHaveAttribute("title");
       await expect(page.locator("#machine-scope-label")).toContainText("review-node");
       await expect(page.locator("#session-search")).toHaveValue("");
-      await expect(page.locator('[data-status="all"]')).toHaveAttribute("aria-pressed", "true");
+      await expect(page.locator("#status-filter")).toHaveAttribute("data-value", "all");
       await expect(page.locator(".session-card")).toHaveCount(1);
       await expect(page.locator("#message-form")).toHaveAttribute("aria-label", "Message Payments API");
       await expect(page.locator("#message")).toHaveValue("Keep this Payments draft.");
@@ -131,13 +131,13 @@ test("removing machine scope preserves other filters and sign-out clears the sco
   await login(page);
   await page.locator("#filter-toggle").click();
   await chooseSessionFilter(page, "machine", MACHINE);
-  await page.locator('[data-status="working"]').click();
+  await chooseSessionFilter(page, "status", "working");
   await page.keyboard.press("Escape");
   await page.locator("#session-search").fill("payments");
   await page.locator("#clear-machine-filter").click();
   await expect(page.locator("#machine-filter")).toHaveAttribute("data-value", "all");
   await expect(page.locator("#session-search")).toHaveValue("payments");
-  await expect(page.locator('[data-status="working"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#status-filter")).toHaveAttribute("data-value", "working");
   await expect(page.locator("#filter-toggle")).toHaveAttribute("aria-label", "Filter sessions (1 active)");
   await expect(page.locator(".session-card")).toHaveCount(1);
   await page.locator("#filter-toggle").click();

@@ -1,6 +1,5 @@
 #machines-page.machine-workspace { position: relative; overflow: hidden; }
 .machine-detail { height: 100%; display: flex; flex-direction: column; overflow: hidden; }
-.machine-filters { padding: 8px; border-bottom: 1px solid var(--line); }
 .machine-row { min-width: 0; border-radius: var(--radius); }
 .machine-empty { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; }
 .machine-tabbar { gap: 4px; min-width: 0; }

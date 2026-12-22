@@ -59,7 +59,7 @@ Use **Description** in **Overview** for formatted project notes, separate from t
 
 **New issue** opens a compact composer on desktop and a full-screen editor on phones. Type or paste Markdown directly into the formatted description. Choose status, priority, linked session, project, labels and milestone, or open **More properties** for due dates, parents and relations. **Create more** keeps the selected properties for the next issue without copying its title, description, images or relations.
 
-In an issue’s **Properties**, **Assign session** opens a project session without sending anything. Click the session pill to open a floating conversation over the issue. Maximize it to fill the workspace, restore it to a small window, or close it to return to the issue. The last linked session is assigned; use the chevron beside it to manage earlier links. **+** starts a new session with a draft to review, or **Create & dispatch** sends the task once the session connects and the link is confirmed. Closing the window before confirmation cancels dispatch, not the launch.
+In an issue’s **Properties**, **Assign session** opens a project session without sending anything. Click the session pill to open a floating conversation over the issue. Maximize it to fill the workspace, restore it to a small window, or close it to return to the issue. The last linked session is assigned; use the chevron beside it to manage earlier links. **New** opens an editable issue draft without starting a session. The first **Send** starts the session and delivers the message only after the session connects and the issue link is confirmed. Closing the window before sending leaves the draft local.
 
 Choose **Create issue from message** from a message's context menu to go the other way. **Session info** links back to the issues. Review and completion are manual; ending a session does not close an issue.
 
@@ -227,7 +227,9 @@ abr daemon run --server https://abr.example.com --token-file ~/.config/abr/serve
 Install the [abr skill](docs/skills/abr/SKILL.md) once from this checkout with
 `copilot skill add ./docs/skills/abr/SKILL.md`. It guides Copilot through abr
 project work and session handoffs across repositories. No per-project files
-are needed. It is not a background sync or a GitHub Issues integration.
+are needed. Agents hand verified work back as **In review**. They only mark
+an issue **Done** at the user's explicit request. The skill is not a background
+sync or a GitHub Issues integration.
 
 Resource commands support `--json`, `--server <url>` and `--token-file <path>`.
 `--local` targets the daemon for sessions and machines; project planning and Teams
@@ -249,7 +251,7 @@ abr issue list --milestone <id> --status Todo
 abr issue info <key> --json
 abr issue update <key> --status "In progress" --revision <revision>
 abr issue comment <key> "Verified retry behavior"
-abr issue update <key> --status Done
+abr issue update <key> --status "In review" --revision <revision>
 abr project note "Beta checks passed" --health "On track"
 abr project activity
 ```
@@ -319,7 +321,15 @@ Choose the machine, project and launcher below the message. **New project** lets
 you use another existing directory. Nothing starts until you send. If you leave
 during startup, review the draft in the new session before sending it. To launch
 an empty session or configure a manager target, use **… → Start session**.
-Choose the machine's default launcher under **Settings → Sessions**.
+Choose each machine's default launcher and model under **Settings → Sessions**.
+The model picker also sets reasoning effort and context length when supported.
+Those defaults apply to new sessions, not to resumes, forks or already open
+sessions. **Copilot default** leaves the choice to the local Copilot CLI.
+
+On an issue, **New session** opens its chat immediately and fills the composer
+with the issue title, description and any images. Edit or clear the draft as
+needed. Only the first **Send** starts a session. abr waits for it to connect
+and confirms the issue link before delivering the edited message.
 
 By default, Herdr Spaces and isolated tmux sessions use the project alias or
 directory name. New tabs and windows start with a short ID and adopt the first

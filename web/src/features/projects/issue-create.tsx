@@ -10,10 +10,11 @@ import { projectChoices } from "../sessions/project-choices.tsx";
 import { sessionChoice } from "../sessions/session-choice.tsx";
 import { sameOrder } from "../../shared/inventory-reorder.ts";
 import { failureMessage, RequestFailure } from "../../shared/request.ts";
+import { resolveId } from "../../shared/short-id.ts";
 import type { ProjectRequest } from "./client.ts";
-import { IssueDescription, IssueMenus, IssueMilestone } from "./issues-fields.tsx";
+import { issueChoice, IssueDescription, IssueLabelInput, IssueMenus, IssueMilestone } from "./issues-fields.tsx";
 import { IssueMore, type IssueDraft } from "./issue-more.tsx";
-import { recordActivity } from "./issues-model.ts";
+import { issueIndex, recordActivity } from "./issues-model.ts";
 import type { PlanningProps } from "./plan.ts";
 import "./issue-create.css";
 
@@ -22,6 +23,7 @@ const key = (target: ProjectTarget) => projectKey(target.machineId, target.cwd);
 export function CreateIssue(props: {
   target: ProjectTarget;
   initial: Partial<ProjectIssue>;
+  originRoute?: string;
   planning?: PlanningProps;
   request: ProjectRequest;
   notify?(message: string): void;
@@ -30,15 +32,26 @@ export function CreateIssue(props: {
   close(): void;
 }) {
   const inline = !!props.inline;
-  const prefix = inline ? "sub-issue" : "issue";
+  const prefix = inline ? "sub-issue" : !props.planning && !props.current ? "sidebar-issue" : "issue";
   const dialog = props.planning ? "project-issue-dialog" : "message-issue-dialog";
-  const heading = props.initial.parentId ? "New sub-issue" : "New issue";
+  const heading = inline ? "New sub-issue" : "New issue";
   const origin = key(props.target);
   const [destination, setDestination] = createSignal(origin);
   const local = () => destination() === origin ? props.planning : undefined;
   const [projectOpen, setProjectOpen] = createSignal(false);
   const [sessionOpen, setSessionOpen] = createSignal(false);
-  const findProject = (id: string) => view.inventorySessions.find(row => row.cwd && key(row) === id);
+  const [parentOpen, setParentOpen] = createSignal(false);
+  // Switching validates the destination before publishing it. Reuse that lookup until inventory changes.
+  let lookup: { revision: number; id: string; index: number } | undefined;
+  function findProject(id: string) {
+    const revision = view.inventoryRevision;
+    const rows = view.inventorySessions;
+    if (lookup?.revision !== revision || lookup.id !== id) {
+      const index = unwrap(rows).findIndex(row => row.cwd && key(row) === id);
+      lookup = { revision, id, index };
+    }
+    return lookup.index < 0 ? undefined : rows[lookup.index];
+  }
   const destinationProject = createMemo(() => findProject(destination()));
   const projects = createMemo(() => {
     if (projectOpen()) return projectChoices(view.inventorySessions);
@@ -54,6 +67,7 @@ export function CreateIssue(props: {
   });
   const empty = emptyProjectPlan();
   const plan = () => project()?.plan ?? empty;
+  const issues = createMemo(() => project() ? local()?.plan.issues ?? plan().issues : empty.issues);
   const [expanded, setExpanded] = createSignal(false);
   const [repeat, setRepeat] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
@@ -66,6 +80,7 @@ export function CreateIssue(props: {
     relations: [], activity: [], ...props.initial,
   };
   const [draft, setDraft] = createStore({ ...initial });
+  let originRoute = props.originRoute;
   let title!: HTMLTextAreaElement;
   let picker!: HTMLInputElement;
   let disposed = false;
@@ -87,18 +102,34 @@ export function CreateIssue(props: {
     const controller = new AbortController();
     onCleanup(() => controller.abort());
     void props.request(target, undefined, controller.signal).then(result => {
-      if (!controller.signal.aborted) setLoaded(result);
+      if (controller.signal.aborted) return;
+      batch(() => {
+        if (originRoute && id === origin && result.plan) {
+          const [, section, token] = originRoute.split("/");
+          const index = issueIndex(result.plan.issues).byId;
+          const issue = section === "i" ? index.get(Number(token)) : undefined;
+          const parent = issue?.parentId ? index.get(issue.parentId) : issue;
+          const context = {
+            parentId: parent?.id,
+            milestoneId: section === "m" && token ? resolveId(result.plan.milestones.map(item => item.id), token) :
+              issue?.parentId ? issue.milestoneId : undefined,
+          };
+          initial = { ...initial, ...context };
+          setDraft(context);
+          originRoute = undefined;
+        }
+        setLoaded(result);
+      });
     }).catch(reason => { if (!controller.signal.aborted) setError(failureMessage(reason)); });
   }));
-  const labels = createMemo(() => [...new Set([...draft.labels, ...labelText().split(",").map(s => s.trim()).filter(Boolean)])]);
-  const [labelProject, setLabelProject] = createSignal<string>();
-  const projectLabels = createMemo(() => new Set(labelProject() === destination() ? plan().issues.flatMap(item => item.labels) : []));
-  // Typing a partial label usually doesn't change the native datalist.
-  const excluded = createMemo(() => labels().filter(label => projectLabels().has(label)), [], { equals: sameOrder });
-  const suggestions = createMemo(() => {
-    const selected = new Set(excluded());
-    return [...projectLabels()].filter(label => !selected.has(label));
-  });
+  const labels = createMemo(() => {
+    const values = new Set(draft.labels);
+    for (const part of labelText().split(",")) {
+      const label = part.trim();
+      if (label) values.add(label);
+    }
+    return [...values];
+  }, [], { equals: sameOrder });
   const sessions = createMemo(() => {
     const id = destination();
     if (sessionOpen()) return view.inventorySessions.filter(row => key(row) === id).map(sessionChoice);
@@ -152,7 +183,8 @@ export function CreateIssue(props: {
     if (project()) setError("");
   }
   function switchProject(id?: string) {
-    if (!id || saving() || !findProject(id)) return;
+    if (!id || id === destination() || saving() || !findProject(id)) return;
+    originRoute = undefined;
     batch(() => {
       setDestination(id);
       edit({ parentId: undefined, milestoneId: undefined, relations: [], sessionIds: [] });
@@ -223,14 +255,20 @@ export function CreateIssue(props: {
       if (background) openDialog(dialog);
     } finally { setSaving(false); }
   }
-  const parent = createMemo(() => draft.parentId ? plan().issues.find(item => item.id === draft.parentId) : undefined);
+  const parent = createMemo(() => draft.parentId ? issueIndex(issues()).byId.get(draft.parentId) : undefined);
+  const parents = createMemo(() => {
+    const target = project() ?? props.target;
+    if (parentOpen()) return issues().filter(issue => !issue.parentId).map(issue => issueChoice(target, issue));
+    const selected = parent();
+    return selected ? [issueChoice(target, selected)] : [];
+  });
   const session = () =>
     <Picker id={`${prefix}-session`} label="Link session" icon={inline ? "unassigned" : "messages"}
       placeholder={inline ? "Assignee" : "Session"} search="Search sessions" clearable
       value={draft.sessionIds[0]} disabled={saving() || !!props.current} options={sessions()} onOpenChange={setSessionOpen}
       onChange={id => edit({ sessionIds: id ? [id] : [] })} />;
   const attach = () =>
-    <Button class="button icon-button" aria-label={inline ? "Add sub-issue images" : "Add issue images"} title="Add images"
+    <Button class="button chip icon-button" aria-label={inline ? "Add sub-issue images" : "Add issue images"} title="Add images"
       disabled={saving() || preparing()} onClick={() => picker.click()}><Icon name="paperclip" /></Button>;
   const confirmDiscard = () =>
     <Modal id={discardDialog} class="issue-discard" title="Discard unsaved edits?" hideCloseButton
@@ -257,6 +295,9 @@ export function CreateIssue(props: {
         preparing={preparing()} setPreparing={setPreparing} />
       <div class="issue-chips chip-group" aria-busy={!project() && !error()}>
         <IssueMenus issue={draft} disabled={saving()} change={edit} subIssue={inline} priorityPlaceholder={inline ? "Priority" : undefined} />
+        <Picker id={`${prefix}-parent`} label="Parent issue" icon="fork" search="Search parent issues"
+          value={parent()?.id.toString()} clearable disabled={inline || saving() || !project() || !issues().length}
+          options={parents()} onOpenChange={setParentOpen} onChange={id => edit({ parentId: id ? Number(id) : undefined })} />
         <Show when={!inline || plan().milestones.length}>
           <IssueMilestone subIssue={inline} plan={plan()} value={draft.milestoneId} parentMilestoneId={parent()?.milestoneId}
             placeholder="Milestone" disabled={saving()} change={milestoneId => edit({ milestoneId })} />
@@ -268,23 +309,13 @@ export function CreateIssue(props: {
             <span>{label}</span><Icon name="close" />
           </Button>
         }</For>
-        <label class="project-inline create-label">
-          <Icon name={inline ? "label" : "tag"} />
-          <input id={`${prefix}-labels`} class="inline-text" aria-label={inline ? "Sub-issue labels" : "Issue labels"} placeholder="Labels" autocomplete="off"
-            list="project-labels" maxLength={840} readOnly={saving()} value={labelText()} onInput={e => setLabelText(e.currentTarget.value)}
-            onFocus={() => setLabelProject(destination())}
-            onKeyDown={e => {
-              if (e.key !== "Enter" || e.isComposing) return;
-              e.preventDefault();
-              batch(() => {
-                edit({ labels: labels() });
-                setLabelText("");
-              });
-            }} />
-          <datalist id="project-labels"><For each={suggestions()}>{label => <option value={label} />}</For></datalist>
-        </label>
-        <IssueMore project={project() ?? props.target} issues={plan().issues} parent={parent()} draft={draft}
-          fixedParent={inline} disabled={saving() || !project()} edit={edit} />
+        <IssueLabelInput id={`${prefix}-labels`} creating subIssue={inline} issues={issues()} labels={draft.labels}
+          value={labelText()} disabled={saving()} input={setLabelText} commit={() => batch(() => {
+            edit({ labels: labels() });
+            setLabelText("");
+          })} />
+        <IssueMore project={project() ?? props.target} issues={issues()} draft={draft}
+          subIssue={inline} disabled={saving() || !project()} edit={edit} />
         {inline && <div class="sub-issue-actions">
           {attach()}
           <Button class="button text-button" disabled={saving()} onClick={close}>Cancel</Button>
@@ -307,9 +338,9 @@ export function CreateIssue(props: {
     {confirmDiscard()}
   </section>;
   return <Modal id={dialog} title={heading} class={`plan-dialog issue-create${expanded() ? " is-expanded" : ""}`}
-    initialFocus="issue-title" onRequestClose={close} header={<>
+    initialFocus={`${prefix}-title`} onRequestClose={close} header={<>
       <Picker id="issue-project" label="Issue project" search="Search projects" value={destination()}
-        disabled={discard() || saving() || !!props.current || !!props.initial.parentId}
+        disabled={discard() || saving() || !!props.current}
         options={projects()} onOpenChange={setProjectOpen} onChange={switchProject} />
       <Icon name="chevron" />
       <span class="issue-create-heading">{heading}</span>
@@ -318,8 +349,7 @@ export function CreateIssue(props: {
       onClick={() => setExpanded(!expanded())}><Icon name={expanded() ? "shrink" : "expand"} /></Button>}>
     {fields()}
     <footer class="issue-create-footer">
-      {attach()}
-      {session()}
+      <div class="chip-group">{attach()}{session()}</div>
       <label><input type="checkbox" role="switch" checked={repeat()} disabled={saving()}
         onChange={e => setRepeat(e.currentTarget.checked)} />Create more</label>
       <Button class="button primary" disabled={!canCreate()} onClick={() => void create()}>Create issue</Button>

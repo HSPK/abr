@@ -117,6 +117,7 @@ for (const width of [1440, 390]) {
     await page.locator("#filter-toggle").click();
     await expect(page.locator("#registry-options")).toBeVisible();
     expect(await page.locator("#session-list").evaluate((element) => element.getBoundingClientRect().top)).toBe(top);
+    await page.locator("#status-filter").click();
     await page.locator('[data-status="working"]').click();
     await expect(page.locator(".session-card")).toHaveCount(1);
     await expect(page.locator("#filter-toggle")).toHaveAttribute("data-active", "true");
@@ -124,7 +125,7 @@ for (const width of [1440, 390]) {
     await page.locator("#filter-toggle").click();
     await page.locator("#reset-filters").focus();
     await page.keyboard.press("Tab");
-    await expect(page.locator("#starred-filter")).toBeFocused();
+    await expect(page.locator("#registry-options").getByLabel("Find a filter")).toBeFocused();
     const popup = await page.locator("#registry-options").boundingBox();
     expect(popup.x).toBeGreaterThanOrEqual(0);
     expect(popup.x + popup.width).toBeLessThanOrEqual(width);

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { cleanText, filterSessions, filterMachines, summarize, primarySessions, SessionInventory, projectTimeline, messageText, isUserMessage, mergeToolView, sessionStatus, sessionIndicator, groupSessionProjects, reorderProjectIds, moveProjectId, reorderSessionIds, moveSessionId } from "../../web/src/domain/model.ts";
 import { projectChoices } from "../../web/src/domain/project-groups.ts";
+import { sortByHistory } from "../../web/src/domain/session-recency.ts";
 import { OrderedWindow } from "../../web/src/features/timeline/state.ts";
 
 const session = (id, changes = {}) => ({
@@ -22,6 +23,12 @@ test("history age partitions the seven-day boundary without treating heartbeats 
   assert.deepEqual(inventory.filter({ age: "recent" }).map(s => s.id), ["boundary"]);
   assert.deepEqual(inventory.filter({ age: "older" }).map(s => s.id), ["earlier"]);
   assert.equal(inventory.filter().length, 3);
+});
+
+test("recent sort ranks equivalent timestamps by ID and puts missing history last", () => {
+  const rows = [session("unknown"), session("b", { historyUpdatedAt: "2026-02-02T01:00:00+01:00" }),
+    session("new", { historyUpdatedAt: "2026-02-02T00:01:00Z" }), session("a", { historyUpdatedAt: "2026-02-02T00:00:00Z" })];
+  assert.deepEqual(sortByHistory(rows).map(s => s.id), ["new", "a", "b", "unknown"]);
 });
 
 test("starred-only filtering composes with status, machine and tags without including unstarred project peers", () => {
@@ -203,8 +210,8 @@ test("hidden sessions do not allocate search entries or read discarded search me
   const live = session("live"), archive = session("archive", { connected: false, nativeDirectory: "present" });
   const inventory = new SessionInventory([missing, live, gone, archive], [{ id: "hidden-machine", connected: true }]);
   assert.equal(titleReads, 0);
-  assert.equal(inventory.searchText.size, 2);
   assert.deepEqual(inventory.filter({ query: "Retained offline title" }), []);
+  assert.equal(titleReads, 0);
   assert.deepEqual(inventory.view(true).sessions, [archive, live]);
   assert.equal(inventory.machineById.get("hidden-machine").connected, true);
   assert.equal(inventory.machineById.get("hidden-machine").sessions, 0);
@@ -375,15 +382,17 @@ test("session inventory reuses projections and search text until its snapshot is
   const original = session("sdk");
   Object.defineProperty(original, "title", { enumerable: true, get() { titleReads++; return "Original title"; } });
   const inventory = new SessionInventory([original]);
-  const reads = titleReads;
   const view = inventory.view();
+  assert.deepEqual(inventory.filter({ query: "", status: "all" }), [original]);
+  assert.deepEqual(inventory.filter({ query: "original", machine: "other" }), []);
+  assert.equal(titleReads, 0);
   for (let iteration = 0; iteration < 10; iteration++) {
     assert.equal(inventory.view(), view);
     assert.deepEqual(inventory.filter({ query: "original payments" }), [original]);
     assert.deepEqual(inventory.filter({ query: "" }), [original]);
     assert.deepEqual(inventory.filter({ query: "missing" }), []);
   }
-  assert.equal(titleReads, reads);
+  assert.equal(titleReads, 1);
 
   const updated = session("sdk", { title: "Renamed title", machineId: "machine-b", activity: "waiting_permission", pid: 999 });
   const replacement = new SessionInventory([updated]);
@@ -406,7 +415,7 @@ test("native inventories reuse the full projection without repeating legacy PID 
   const archived = session("archived", { connected: false, nativeDirectory: "present" });
   const hidden = session("hidden", { connected: false, nativeDirectory: "missing" });
   const inventory = new SessionInventory([live, archived, child, hidden], [{ id: "empty", connected: true }]);
-  assert.equal(pidReads, 2, "Read each visible native PID only when building its cached search text");
+  assert.equal(pidReads, 0, "Native inventories do not need PID ranking or search text on refresh");
   assert.equal(inventory.view(), inventory.view(true));
   assert.deepEqual(inventory.view().sessions, [archived, child, live]);
   assert.equal(inventory.view().counts.total, 3);

@@ -163,14 +163,17 @@ export async function bootstrap(t: TimelineController, version: number, signal: 
       if (!t.active(version) || signal.aborted) return;
       if (prepared.position.revision !== t.reading.revision) { t.onHistoryReset?.(); return; }
       resetSourceData(t, epoch);
-      seedBootstrap(t, { epoch, events, users, highWatermark: source?.highWatermark });
+      seedBootstrap(t, source ?? { epoch, events, users, highWatermark: undefined });
       // The press may have read the journal before the socket subscribed to this session.
       if (preparedRead) t.moreSync = true;
       if (prepared.detail?.event) t.fullEvents.set(prepared.detail.event.id, prepared.detail);
+      // Overlap the overview read with first paint. Ranged reads must yield to viewport fill.
+      const earlyIndex = t.usersEarlier && !t.rangedHistory && !t.indexOpen;
+      if (earlyIndex) t.paintUsers();
       t.reading.commit(prepared.page, { follow: prepared.position.follow, anchor: prepared.position.anchor,
         anchorSequence: prepared.position.sequence, activeSequence: prepared.activeSequence });
       if (prepared.missing) t.notify("Your reading position is no longer available. Showing the latest messages.");
-      t.paintUsers();
+      if (!earlyIndex) t.paintUsers();
       t.stateChanged();
       t.scheduleOlderUsers();
       t.fillViewport();

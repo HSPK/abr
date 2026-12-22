@@ -44,14 +44,14 @@ export function applyLiveUpdate(t: TimelineController, source: BootstrapData, re
   if (messages.syncedThrough !== liveThrough) messages.syncedThrough = liveThrough;
   if (markers.syncedThrough !== userThrough) markers.syncedThrough = userThrough;
 
-  let lifecycle: TimelineEntry[] | undefined, detailUpdates: TimelineEntry[] | undefined;
+  let lifecycle = source.lifecycle, detailUpdates: TimelineEntry[] | undefined;
   let calls: Set<string> | undefined;
   let hasAgents = false, changed = false;
   for (const entry of entries) {
     const { event } = entry, { data, type } = event;
     // A subagent lifecycle event can identify its launch without an agent ID.
     hasAgents ||= data.agentId !== undefined || type.startsWith("subagent.");
-    if (data.agentId === undefined && data.parentToolCallId === undefined && lifecycleEvent(event)) {
+    if (!source.lifecycle && data.agentId === undefined && data.parentToolCallId === undefined && lifecycleEvent(event)) {
       (lifecycle ??= []).push(entry);
     }
     const detail = t.detailKey && (type === "tool.execution_start" || type === "tool.execution_complete");
@@ -64,7 +64,8 @@ export function applyLiveUpdate(t: TimelineController, source: BootstrapData, re
       changed = true;
     }
   }
-  if (lifecycle) t.lifecycle.merge(lifecycle);
+  if (lifecycle?.length) t.lifecycle.merge(lifecycle);
+  const previousLive = t.live.entries;
   if (entries.length) {
     const liveOldest = t.live.oldest;
     t.live.merge(entries);
@@ -75,9 +76,20 @@ export function applyLiveUpdate(t: TimelineController, source: BootstrapData, re
 
   if (append) {
     if (entries.length) {
-      const oldest = t.window.oldest;
-      changed = t.window.merge(entries, "newer", anchor);
-      t.hasEarlier ||= oldest !== null && t.window.oldest! > oldest;
+      const window = t.window, live = t.live;
+      // Full growth rules out replacements and trimming. With the same rows and
+      // room for the batch, even a paused reader's anchor cannot affect the merge.
+      if (live.entries.length === previousLive.length + entries.length &&
+          live.weigh === window.weigh && live.entries.length <= window.limit && live.weight <= window.maxWeight &&
+          (previousLive === window.entries || previousLive.length === window.entries.length &&
+            previousLive.every((entry, i) => entry === window.entries[i]))) {
+        window.restore(live);
+        changed = true;
+      } else {
+        const oldest = window.oldest;
+        changed = window.merge(entries, "newer", anchor);
+        t.hasEarlier ||= oldest !== null && window.oldest! > oldest;
+      }
     }
     t.historyAfter = { newest: t.window.newest,
       cursor: t.window.newest >= t.live.newest ? t.liveCursor : t.window.newest };

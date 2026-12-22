@@ -1,16 +1,17 @@
-import { For, Index, Show, batch, createEffect, createMemo, createSelector, createSignal, on, onCleanup, onMount, untrack } from "solid-js";
+import { For, Show, batch, createEffect, createMemo, createRenderEffect, createSelector, createSignal, indexArray, on, onCleanup, onMount, untrack } from "solid-js";
 import { Button, EmptyState, Icon, LoadingPlaceholder, Modal } from "../../components/index.ts";
 import { closeDialog, openDialog, setView, view } from "../../app/state.ts";
 import type { ApplicationActions, GlobalSessionResult } from "../../app/contracts.ts";
 import type { NavigationEntry } from "../../../../src/protocol/navigation-protocol.ts";
 import { filterMachines, sessionIndicator } from "../../domain/model.ts";
 import { formatSearchTime } from "../settings/search-time-zone.ts";
-import { messageSearchDelay } from "../timeline/navigation-model.ts";
+import { scheduleMessageSearch } from "../timeline/navigation-model.ts";
 import "./panel.css";
 
 const scopes = ["sessions", "messages", "machines", "connections"] as const;
 type Scope = typeof scopes[number];
-type Result = { title: string; detail?: string; session?: GlobalSessionResult; run(): void };
+type Result = { kind: "sessions"; session: GlobalSessionResult } |
+  { kind: "machines" | "connections"; id: string; title: string; detail: string };
 
 function sameRows(previous: readonly unknown[], next: readonly unknown[]) {
   return previous.length === next.length && previous.every((row, index) => row === next[index]);
@@ -19,14 +20,10 @@ function sameRows(previous: readonly unknown[], next: readonly unknown[]) {
 export function GlobalSearch(props: { actions: () => ApplicationActions }) {
   const [scope, setScope] = createSignal<Scope>("sessions");
   const [query, setQuery] = createSignal("");
+  const search = createMemo(() => query().trim());
+  const filter = createMemo(() => search().toLowerCase());
   const [composing, setComposing] = createSignal(false);
   const [messages, setMessages] = createSignal<NavigationEntry[]>([]);
-  // Reuse only the display data. Selection always reads the latest response, even for identical previews.
-  const messageRows = createMemo<Pick<NavigationEntry, "timestamp" | "preview">[]>(previous =>
-    messages().map((message, index) => {
-      const row = previous[index];
-      return row?.timestamp === message.timestamp && row.preview === message.preview ? row : message;
-    }), [], { equals: sameRows });
   const [messageLoading, setLoading] = createSignal(false);
   const [messageError, setError] = createSignal("");
   const [active, setActive] = createSignal(0);
@@ -40,52 +37,87 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
   createEffect(on(() => view.page === "connections" || view.sidebarGroups.connections && view.sidebarExpanded ? undefined : connections(),
     panel => { if (panel) void panel.refresh(); }));
   const results = createMemo<Result[]>((previous) => {
-    if (!view.signedIn || !view.dialogs["global-search-dialog"]) return [];
+    if (!view.signedIn || !view.dialogs["global-search-dialog"] || scope() === "messages") return [];
+    const visible = new Map(previous.map(row => [row.kind === "sessions" ? row.session.id : row.id, row]));
     if (scope() === "sessions") {
       view.inventoryRevision; view.target.generation;
-      const visible = new Map(previous.map(row => [row.session?.id, row]));
-      return props.actions().globalSessions(query()).map(session => sessionResult(session, visible.get(session.id)));
+      return props.actions().globalSessions(filter()).map((session): Result => {
+        const row = visible.get(session.id);
+        if (row?.kind === "sessions") {
+          const last = row.session;
+          if (last.title === session.title && last.project === session.project && last.machine === session.machine &&
+              last.historyUpdatedAt === session.historyUpdatedAt && last.status === session.status && last.statusTone === session.statusTone) return row;
+        }
+        return { kind: "sessions", session };
+      });
     }
-    if (scope() === "machines") return filterMachines(view.machine.all, { query: query() }).map(machine => ({
-      title: machine.alias || machine.hostname || machine.id, detail: machine.hostname || machine.id,
-      run: () => {
-        closeDialog("global-search-dialog");
-        setView("selectedMachine", machine.id);
-        props.actions().openWorkspace("machines");
-      },
-    }));
+    function workspaceRow(kind: "machines" | "connections", id: string, title: string, detail: string): Result {
+      const row = visible.get(id);
+      return row?.kind === kind && row.title === title && row.detail === detail ? row : { kind, id, title, detail };
+    }
+    if (scope() === "machines") return filterMachines(view.machine.all, { query: filter() }).map(machine =>
+      workspaceRow("machines", machine.id, machine.alias || machine.hostname || machine.id, machine.hostname || machine.id));
     const panel = connections();
-    if (panel) return panel.accountIds(query()).map(id => ({
-      title: panel.accountLabel(id), detail: "Teams",
-      run: () => {
-        closeDialog("global-search-dialog");
-        setView("selectedAccount", id);
-        props.actions().openWorkspace("connections");
-      },
-    }));
-    return [];
+    return panel ? panel.accountIds(filter()).map(id => workspaceRow("connections", id, panel.accountLabel(id), "Teams")) : [];
   }, [], { equals: sameRows });
-  function sessionResult(session: GlobalSessionResult, previous?: Result): Result {
-    const detail = [session.project, session.machine, session.historyUpdatedAt && formatSearchTime(session.historyUpdatedAt)].filter(Boolean).join(" · ");
-    if (previous?.session && previous.detail === detail && previous.session.title === session.title &&
-        previous.session.status === session.status && previous.session.statusTone === session.statusTone) return previous;
-    return {
-      title: session.title || "Untitled session",
-      detail,
-      session, run: () => {
-        closeDialog("global-search-dialog");
-        if (props.actions().openWorkspace("sessions")) props.actions().selectSession(session.id);
-      },
-    };
+  function openResult(result: Result) {
+    closeDialog("global-search-dialog");
+    if (result.kind === "sessions") {
+      if (props.actions().openWorkspace("sessions")) props.actions().selectSession(result.session.id);
+      return;
+    }
+    if (result.kind === "machines") setView("selectedMachine", result.id);
+    else setView("selectedAccount", result.id);
+    props.actions().openWorkspace(result.kind);
   }
   function chooseScope(next: Scope, focusInput = true) {
-    setScope(next); setActive(0); setError("");
+    batch(() => { setScope(next); setActive(0); setError(""); });
     queueMicrotask(() => document.getElementById(focusInput ? "global-search-input" : `global-search-tab-${next}`)?.focus({ preventScroll: true }));
+  }
+  function updateQuery(value: string) {
+    if (value === query()) return;
+    // Reconcile retained rows with the new selection, not the previous query's index.
+    batch(() => { setQuery(value); setActive(0); });
   }
   const resultCount = createMemo(() => scope() === "messages" ? messageLoading() ? 0 : messages().length : results().length);
   function openMessage(index: number) {
     const message = messages()[index];
     if (!messageLoading() && message && props.actions().openWorkspace("sessions")) props.actions().openGlobalMessage(message.sequence);
+  }
+  function MessageResults() {
+    // Keep up to one page of buttons while refining. Only the current prefix belongs in the listbox.
+    const count = createMemo(() => messages().length);
+    const rows = createMemo<Pick<NavigationEntry, "timestamp" | "preview">[]>(previous => {
+      let next = previous;
+      messages().forEach(({ timestamp, preview }, index) => {
+        const row = previous[index];
+        if (row && row.timestamp === timestamp && row.preview === preview) return;
+        if (next === previous) next = previous.slice();
+        next[index] = { timestamp, preview };
+      });
+      return next;
+    }, []);
+    const buttons = createMemo(indexArray(rows, (message, index) => {
+      const detail = createMemo(() => formatSearchTime(message().timestamp));
+      return <button id={`global-search-result-${index}`} role="option" aria-selected={isActive(index)}
+        class="inventory-row global-search-result" data-kind="messages" tabIndex={-1} title={detail()} aria-description={detail()}
+        onPointerMove={event => { if (event.pointerType !== "touch") setActive(index); }} onClick={() => openMessage(index)}>
+        <span class="global-search-result-title">{message().preview}</span>
+      </button> as HTMLButtonElement;
+    }), [], { equals: sameRows });
+    // Only the suffix changes length. Insert a new page together without moving retained options.
+    let mounted = 0;
+    createRenderEffect(() => {
+      const next = count(), options = buttons();
+      if (next > mounted) list!.append(...options.slice(mounted, next));
+      while (mounted > next) options[--mounted]!.remove();
+      mounted = next;
+    });
+    onCleanup(() => {
+      const options = buttons();
+      while (mounted) options[--mounted]!.remove();
+    });
+    return null;
   }
   createEffect(() => {
     const open = view.dialogs["global-search-dialog"] === true;
@@ -93,21 +125,23 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
     setScope("sessions"); setQuery(""); setComposing(false); setMessages([]); setError(""); setActive(0);
   });
   createEffect(() => {
-    const search = query().trim(), selected = scope(), open = view.dialogs["global-search-dialog"] === true;
-    if (!open || selected !== "messages" || !search || composing()) {
+    const open = view.dialogs["global-search-dialog"] === true;
+    const term = open && scope() === "messages" ? search() : "";
+    if (!term || composing()) {
       setMessages([]); setLoading(false); setError(""); return;
     }
     view.selectedId; view.target.generation;
-    const cached = props.actions().cachedGlobalMessages(search);
+    const cached = props.actions().cachedGlobalMessages(term);
     setError("");
     if (cached) { setMessages(cached); setLoading(false); return; }
-    const settled = !untrack(messageLoading) && untrack(messages).length > 0;
+    const pending = untrack(messageLoading);
     setLoading(true);
     const controller = new AbortController();
     const { signal } = controller;
     const read = async () => {
+      if (signal.aborted) return;
       try {
-        const result = await props.actions().globalMessages(search, signal);
+        const result = await props.actions().globalMessages(term, signal);
         if (!signal.aborted) batch(() => { setMessages(result); setLoading(false); });
       } catch (failure) {
         if (!signal.aborted) batch(() => {
@@ -115,15 +149,12 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
         });
       }
     };
-    const timer = committed ? undefined : setTimeout(read, messageSearchDelay(settled));
+    const timer = committed ? undefined : scheduleMessageSearch(pending, read);
     if (committed) void read();
     onCleanup(() => { clearTimeout(timer); controller.abort(); });
   });
-  createEffect(() => { query(); scope(); setActive(0); if (list) list.scrollTop = 0; });
-  createEffect(() => {
-    const index = active(), count = resultCount();
-    if (index >= count) setActive(0);
-  });
+  createEffect(() => { query(); scope(); if (list) list.scrollTop = 0; });
+  createEffect(on(resultCount, count => { if (active() >= count) setActive(0); }));
   onMount(() => {
     const shortcut = (event: KeyboardEvent) => {
       if (event.key.toLowerCase() !== "k" || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
@@ -137,11 +168,11 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
     onCleanup(() => window.removeEventListener("keydown", shortcut));
   });
   function keyDown(event: KeyboardEvent) {
-    if (event.isComposing || event.keyCode === 229) return;
+    if (composing() || event.isComposing || event.keyCode === 229) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const count = resultCount();
-      if (count) {
+      if (count > 1) {
         const index = (active() + (event.key === "ArrowDown" ? 1 : -1) + count) % count;
         setActive(index);
         list?.children[index]?.scrollIntoView({ block: "nearest", behavior: "instant" });
@@ -149,7 +180,7 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
     } else if (event.key === "Enter") {
       if (scope() === "messages") { event.preventDefault(); openMessage(active()); return; }
       const result = results()[active()];
-      if (result) { event.preventDefault(); result.run(); }
+      if (result) { event.preventDefault(); openResult(result); }
     }
   }
   return <Modal id="global-search-dialog" class="global-search-dialog" title="Search"
@@ -162,12 +193,12 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
         aria-label={`Search ${scope()}`} placeholder={`Search ${scope()}…`}
         value={query()} onInput={event => {
           committed = event.inputType === "insertFromPaste" || (event.data?.length ?? 0) > 1;
-          setQuery(event.currentTarget.value);
+          updateQuery(event.currentTarget.value);
         }} onKeyDown={keyDown}
         onCompositionStart={() => setComposing(true)}
         onCompositionEnd={event => batch(() => {
           committed = true;
-          setQuery(event.currentTarget.value); setComposing(false);
+          updateQuery(event.currentTarget.value); setComposing(false);
         })} />
     </div>
     <div class="global-search-scopes" role="tablist" aria-label="Search scope">
@@ -187,32 +218,30 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
     <div id="global-search-body" class="global-search-body" role="tabpanel" aria-labelledby={`global-search-tab-${scope()}`}>
       <div ref={list} id="global-search-results" class="global-search-results" role="listbox"
         aria-label={`${scope()} results`} aria-busy={loading()} inert={messageLoading()}>
-        <For each={results()}>{(result, index) =>
-          <button id={`global-search-result-${index()}`} role="option" aria-selected={isActive(index())}
-            class="inventory-row global-search-result" data-kind={scope()} tabIndex={-1} title={result.detail} aria-description={result.detail}
-            onPointerMove={event => { if (event.pointerType !== "touch") setActive(index()); }} onClick={result.run}>
-            <Show when={result.session && sessionIndicator(result.session)}>{indicator =>
+        <For each={results()}>{(result, index) => {
+          const session = result.kind === "sessions" ? result.session : undefined;
+          const detail = result.kind === "sessions" ? createMemo(() => {
+            const { project, machine, historyUpdatedAt } = result.session;
+            return [project, machine, historyUpdatedAt && formatSearchTime(historyUpdatedAt)].filter(Boolean).join(" · ");
+          }) : () => result.detail;
+          return <button id={`global-search-result-${index()}`} role="option" aria-selected={isActive(index())}
+            class="inventory-row global-search-result" data-kind={result.kind} tabIndex={-1} title={detail()} aria-description={detail()}
+            onPointerMove={event => { if (event.pointerType !== "touch") setActive(index()); }} onClick={() => openResult(result)}>
+            <Show when={session && sessionIndicator(session)}>{indicator =>
               <span class="session-indicator" role="img" aria-label={indicator().label} title={indicator().label} data-state={indicator().state} />
             }</Show>
-            <span class="global-search-result-title">{result.title}</span>
-          </button>}</For>
-        <Index each={messageRows()}>{(message, index) => {
-          const detail = createMemo(() => formatSearchTime(message().timestamp));
-          return <button id={`global-search-result-${index}`} role="option" aria-selected={isActive(index)}
-            class="inventory-row global-search-result" data-kind="messages" tabIndex={-1} title={detail()} aria-description={detail()}
-            onPointerMove={event => { if (event.pointerType !== "touch") setActive(index); }} onClick={() => openMessage(index)}>
-            <span class="global-search-result-title">{message().preview}</span>
+            <span class="global-search-result-title">{result.kind === "sessions" ? result.session.title || "Untitled session" : result.title}</span>
           </button>;
-        }}</Index>
+        }}</For>
+        <Show when={scope() === "messages"}><MessageResults /></Show>
       </div>
-      <Show when={loading() && !error()}>
+      <div hidden={!loading() || !!error()}>
         <LoadingPlaceholder variant="overlay" class="global-search-loading" label={`Searching ${scope()}`} />
-      </Show>
-      <Show when={(!resultCount() && !loading()) || error()}>
-        <EmptyState layout="overlay" class="global-search-empty" role={error() ? "alert" : "status"}
-          title={error() || (scope() === "messages" && !view.selected ? "Select a session to search its messages." : query().trim() ? "No results"
-            : scope() === "messages" ? "Search this conversation" : `No ${scope()} available`)} />
-      </Show>
+      </div>
+      <EmptyState layout="overlay" class="global-search-empty" role={error() ? "alert" : "status"}
+        hidden={!error() && (loading() || resultCount() > 0)}
+        title={error() || (scope() === "messages" && !view.selected ? "Select a session to search its messages." : search() ? "No results"
+          : scope() === "messages" ? "Search this conversation" : `No ${scope()} available`)} />
     </div>
   </Modal>;
 }

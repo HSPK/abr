@@ -97,6 +97,14 @@ test("reading metadata preserves another tab's expanded projects, project order,
   assert.deepEqual(reordered.sessionOrder, ["s3", "s1", "s2"]);
   assert.deepEqual(mergeReadingState(incoming, merged, incoming), merged);
 });
+test("a passive tab cannot undo a sidebar mode change, but switching back to Projects can", () => {
+  const legacy = { version: 1, scope: "a".repeat(64), selection: null, reading: null };
+  const issues = { ...legacy, issueSidebarActive: true };
+  const projects = { ...legacy, issueSidebarActive: false };
+  assert.deepEqual(mergeReadingState(legacy, issues, projects), issues);
+  assert.deepEqual(mergeReadingState(issues, issues, projects), projects);
+  assert.deepEqual(mergeReadingState(issues, projects, issues), projects);
+});
 test("a passive tab preserves the floating issue window size and an explicit reset clears it", () => {
   const base = { version: 1, scope: "a".repeat(64), selection: null, reading: null };
   const resized = { ...base, issueWindow: { width: 530, height: 600 } };

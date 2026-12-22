@@ -4,7 +4,7 @@ import type { BridgeStore, StoreChange } from "../storage/store.js";
 import { WebAuth, WebAuthError } from "./web-auth.js";
 
 const COALESCE_MS = 50;
-const FIRST_EVENT_MS = 8;
+const FIRST_CHANGE_MS = 8;
 const MAX_BUFFERED_BYTES = 64 * 1024;
 const CLOSE_TIMEOUT_MS = 1000;
 const CHANGE_FLAGS = { sessions: 1, events: 2, commands: 4, projects: 8 } as const;
@@ -131,8 +131,12 @@ export class BrowserSync {
       this.dirty.add(socket);
     }
     if (this.dirty.size && !this.timer) {
-      const idle = performance.now() - this.lastFlush >= COALESCE_MS;
-      this.timer = setTimeout(() => this.flush(), change.type === "events" && idle ? FIRST_EVENT_MS : COALESCE_MS);
+      // Count time since the last flush toward the burst window, not a fresh
+      // 50 ms after each arriving edit. Still batch adjacent commits when idle.
+      const delay = change.type === "events" || change.type === "projects"
+        ? Math.max(FIRST_CHANGE_MS, Math.ceil(COALESCE_MS - (performance.now() - this.lastFlush)))
+        : COALESCE_MS;
+      this.timer = setTimeout(() => this.flush(), delay);
       this.timer.unref();
     }
   }

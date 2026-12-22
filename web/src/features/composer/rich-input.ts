@@ -7,7 +7,7 @@ import type { Draft } from "../../app/runtime-state.ts";
 import "./rich-input.css";
 
 type Image = typeof imageView.items[number] & { token: string };
-type Edit = { present: Set<string>; caret: Node | null; caretBase?: number };
+type Edit = { present: Set<string>; caret: Node | null; boundaryOffset?: number; caretBase?: number };
 export function dropImageDraftMarkers(drafts: Map<string, Draft>, key: string, names: string[],
   selectedId?: string, input?: HTMLTextAreaElement) {
   const sessionId = key.slice(0, key.lastIndexOf("\0"));
@@ -15,13 +15,15 @@ export function dropImageDraftMarkers(drafts: Map<string, Draft>, key: string, n
     for (const name of names) draft.text = draft.text.split(imageToken(name)).join("");
   }
   if (input && selectedId === sessionId) {
-    let text = input.value;
+    const original = input.value;
+    let text = original;
     for (const name of names) text = text.split(imageToken(name)).join("");
-    if (text !== input.value) input.value = text;
+    if (text !== original) input.value = text;
   }
 }
 export class RichInput {
   private items: Image[] = [];
+  private itemsById = new Map<string, Image>();
   private binding = "";
   private writing = false;
   private composing = false;
@@ -32,6 +34,8 @@ export class RichInput {
   private readonly setRange: HTMLTextAreaElement["setSelectionRange"];
   private readonly nativeFocus: HTMLTextAreaElement["focus"];
   private lastValue = "";
+  private lastEdit: Edit | undefined;
+  private readonly mutations = new MutationObserver(() => { this.lastEdit = undefined; });
   private preview: ImagePreview;
   constructor(private input: HTMLTextAreaElement, private editor: HTMLElement, private images: ImageDrafts,
     private layout: WorkspaceLayout, private notify: (message: string) => void) {
@@ -55,10 +59,20 @@ export class RichInput {
       if (this.items.length) this.place(start ?? 0, end ?? 0);
     };
     createEffect(() => {
-      const binding = imageView.binding, items = imageView.items.map(item => ({ ...item, token: imageToken(item.name) }));
+      const binding = imageView.binding;
+      const items = imageView.items.map(({ id, name, url }) => {
+        const old = this.itemsById.get(id);
+        return { id, name, url, token: old?.name === name ? old.token : imageToken(name) };
+      });
       untrack(() => this.sync(binding, items));
     });
-    editor.addEventListener("input", () => this.changed());
+    this.mutations.observe(editor, { subtree: true, childList: true, characterData: true,
+      attributeFilter: ["data-draft-image", "data-editor-tail"] });
+    onCleanup(() => this.mutations.disconnect());
+    editor.addEventListener("input", event => {
+      this.changed();
+      if (!this.composing && input.hidden) layout.resizeAfterEdit(event);
+    });
     editor.addEventListener("keydown", event => {
       if (event.isComposing || this.composing || event.keyCode === 229) return;
       if ((event.ctrlKey || event.metaKey) && ["b", "i", "u"].includes(event.key.toLowerCase())) { event.preventDefault(); return; }
@@ -120,9 +134,10 @@ export class RichInput {
   private sync(binding: string, items: Image[]) {
     const changedBinding = binding !== this.binding;
     const sameSession = binding.slice(0, binding.lastIndexOf("\0")) === this.binding.slice(0, this.binding.lastIndexOf("\0"));
-    const previous = this.items;
-    if (changedBinding || previous.some(old => !items.some(item => item.id === old.id))) this.preview.hide();
-    this.binding = binding; this.items = items;
+    const previous = this.items, previousById = this.itemsById;
+    const byId = new Map(items.map(item => [item.id, item]));
+    if (changedBinding || previous.some(old => !byId.has(old.id))) this.preview.hide();
+    this.binding = binding; this.items = items; this.itemsById = byId;
     const original = this.getValue();
     // Preparing a thumbnail changes neither the chip's dimensions nor the draft.
     if (!changedBinding && !this.pendingRender && original === this.lastValue && previous.length === items.length &&
@@ -132,7 +147,7 @@ export class RichInput {
     }
     let value = original, caret = this.input.selectionStart, selectionEnd = this.input.selectionEnd;
     if (!changedBinding || sameSession) {
-      for (const old of previous) if (!items.some(item => item.id === old.id)) {
+      for (const old of previous) if (!byId.has(old.id)) {
         const token = old.token;
         for (let at = value.indexOf(token); at >= 0; at = value.indexOf(token)) {
           value = value.slice(0, at) + value.slice(at + token.length);
@@ -140,7 +155,7 @@ export class RichInput {
           if (at < selectionEnd) selectionEnd -= Math.min(token.length, selectionEnd - at);
         }
       }
-      for (const image of items) if (!previous.some(old => old.id === image.id) && !value.includes(image.token)) {
+      for (const image of items) if (!previousById.has(image.id) && !value.includes(image.token)) {
         const token = image.token;
         if (value.length - (selectionEnd - caret) + token.length > 65536) {
           queueMicrotask(() => { this.images.remove(image.id); });
@@ -199,15 +214,21 @@ export class RichInput {
   }
   private updatePictures() {
     for (const node of this.editor.querySelectorAll<HTMLElement>("[data-draft-image]")) {
-      const item = this.items.find(image => image.id === node.dataset.draftImage);
+      const item = this.itemsById.get(node.dataset.draftImage!);
       if (!item) continue;
       this.updatePicture(node, item);
     }
   }
   private render(text: string) {
+    this.lastEdit = undefined;
     if (this.composing) { this.pendingRender = true; return; }
     this.pendingRender = false;
     this.preview.hide();
+    if (!this.items.length) {
+      if (this.editor.firstChild) this.editor.replaceChildren();
+      this.lastValue = text;
+      return;
+    }
     const fragment = document.createDocumentFragment();
     for (const part of splitImageText(text, this.items.map(image => image.name))) {
       if (part.type === "text") fragment.append(document.createTextNode(part.text));
@@ -237,7 +258,7 @@ export class RichInput {
     if (!(node instanceof Element) && !(node instanceof DocumentFragment)) return "";
     const imageId = node instanceof HTMLElement && node.dataset.draftImage;
     if (imageId) {
-      const image = this.items.find(item => item.id === imageId);
+      const image = this.itemsById.get(imageId);
       if (image) edit?.present.add(image.id);
       return image?.token ?? "";
     }
@@ -251,13 +272,24 @@ export class RichInput {
     if (node instanceof HTMLElement && node.dataset.editorTail !== undefined) return "";
     if (node.nodeName === "BR") return "\n";
     const stopBefore = end?.node === node ? node.childNodes[end.offset] : undefined;
-    let result = "";
-    for (const child of node.childNodes) {
+    // A paste or native line break can leave the caret between children, not in text.
+    const boundary = edit?.caret === node ? edit.boundaryOffset : undefined;
+    let index = 0;
+    // Checking the full prefix for each block can repeatedly flatten a growing string.
+    let result = "", last = "";
+    for (let child = node.firstChild; child; child = child.nextSibling) {
       if (child === stopBefore) break;
-      if (child instanceof HTMLElement && ["DIV", "P"].includes(child.tagName) && result && !result.endsWith("\n")) result += "\n";
+      if (index++ === boundary && edit) edit.caretBase = base + result.length;
+      if (child instanceof HTMLElement && ["DIV", "P"].includes(child.tagName) && last && !last.endsWith("\n")) {
+        result += "\n";
+        last = "\n";
+      }
       if (end && child.contains(end.node)) return result + this.text(child, undefined, end);
-      result += this.text(child, edit, undefined, base + result.length);
+      const part = this.text(child, edit, undefined, base + result.length);
+      if (part) last = part;
+      result += part;
     }
+    if (index === boundary && edit) edit.caretBase = base + result.length;
     return result;
   }
   private selectionOffset(node: Node, offset: number): number {
@@ -279,8 +311,13 @@ export class RichInput {
     const range = selection.getRangeAt(0);
     const { startContainer, endContainer, startOffset } = range;
     if (!this.editor.contains(startContainer) || startContainer !== endContainer && !this.editor.contains(endContainer)) return;
-    const start = edit?.caretBase !== undefined && edit.caret === startContainer
-      ? edit.caretBase + startOffset : this.selectionOffset(startContainer, startOffset);
+    // Undo and IME may mutate the prefix before the observer callback runs.
+    if (!edit && this.lastEdit && this.mutations.takeRecords().length) this.lastEdit = undefined;
+    edit ??= this.lastEdit;
+    const start = edit?.caretBase !== undefined && edit.caret === startContainer &&
+      (edit.boundaryOffset === undefined || edit.boundaryOffset === startOffset)
+      ? edit.caretBase + (edit.boundaryOffset === undefined ? startOffset : 0)
+      : this.selectionOffset(startContainer, startOffset);
     let end = start;
     if (!range.collapsed) {
       end = startContainer === endContainer && startContainer instanceof Text && startContainer.parentNode === this.editor
@@ -292,7 +329,7 @@ export class RichInput {
   }
   private point(offset: number): { node: Node; offset: number } {
     let remaining = offset;
-    const walk = (node: Node): { node: Node; offset: number } | undefined => {
+    const walk = (node: Node, index: number): { node: Node; offset: number } | undefined => {
       if (node instanceof Text) {
         const size = node.length;
         if (remaining <= size) return { node, offset: remaining };
@@ -301,18 +338,17 @@ export class RichInput {
       if (node instanceof HTMLElement && (node.dataset.draftImage || node.tagName === "BR")) {
         const size = this.text(node).length;
         if (remaining <= size) {
-          const parent = node.parentNode!;
-          const index = [...parent.childNodes].indexOf(node);
-          return { node: parent, offset: index + (remaining > 0 ? 1 : 0) };
+          return { node: node.parentNode!, offset: index + (remaining > 0 ? 1 : 0) };
         }
         remaining -= size; return;
       }
-      for (const child of node.childNodes) {
-        const found = walk(child);
+      let childIndex = 0;
+      for (let child = node.firstChild; child; child = child.nextSibling) {
+        const found = walk(child, childIndex++);
         if (found) return found;
       }
     };
-    return walk(this.editor) ?? { node: this.editor, offset: this.editor.childNodes.length };
+    return walk(this.editor, 0) ?? { node: this.editor, offset: this.editor.childNodes.length };
   }
   private place(start: number, end: number) {
     if (!this.items.length || this.composing) return;
@@ -325,11 +361,14 @@ export class RichInput {
     if (this.composing && this.pendingRender) return;
     this.preview.hide();
     this.alignFirstImage();
-    // Reuse the serialized prefix only for this edit; native undo and IME can replace nodes.
     const selection = getSelection();
     const edit: Edit = { present: new Set(), caret: selection?.isCollapsed ? selection.anchorNode : null };
+    if (selection && edit.caret instanceof Element) edit.boundaryOffset = selection.anchorOffset;
     const value = this.text(this.editor, edit);
     if (value.length > 65536) { this.render(this.lastValue); return; }
+    // Reuse this prefix across selectionchange and key events until the next DOM mutation.
+    this.mutations.takeRecords();
+    this.lastEdit = edit.caretBase === undefined ? undefined : edit;
     this.writing = true;
     try {
       if (value !== this.lastValue) { this.setValue(value); this.lastValue = value; }

@@ -29,7 +29,20 @@ export function DraftActions(props: { settings(): void }) {
   </DropdownMenu>;
 }
 
-export function DraftOptions(props: { draft: NonNullable<ReturnType<typeof activeDraft>>; actions: ApplicationActions }) {
+type DraftProps = { draft: NonNullable<ReturnType<typeof activeDraft>>; actions: ApplicationActions };
+
+export function DraftFeedback(props: DraftProps) {
+  const offline = () => !view.machine.all.some(machine => machine.connected && machine.id === props.draft.machineId);
+  return <Show when={props.draft.error || (offline() && (props.draft.issue ? "Machine is offline." : "Choose an online machine."))}>
+    {message => <div class="field-help" role="alert">{message()}
+      <Show when={props.draft.uncertain}>
+        <Button class="button text-button" onClick={() => props.actions.conversations.change({})}>Allow another launch</Button>
+      </Show>
+    </div>}
+  </Show>;
+}
+
+export function DraftOptions(props: DraftProps) {
   const machines = createMemo(() => view.machine.all.map(m => ({
     value: m.id, label: m.alias || m.hostname || m.id, disabled: !m.connected, icon: () => <Icon name="machines" />,
   })));
@@ -37,15 +50,8 @@ export function DraftOptions(props: { draft: NonNullable<ReturnType<typeof activ
   const change = (patch: Parameters<ApplicationActions["conversations"]["change"]>[0]) => props.actions.conversations.change(patch);
   const [directory, setDirectory] = createSignal("");
   const destination = createSelectGroup();
-  const offline = () => !machines().some(option => !option.disabled && option.value === props.draft.machineId);
   return <div class="draft-options">
-    <Show when={props.draft.error || (offline() && "Choose an online machine.")}>{message =>
-      <div class="field-help" role="alert">{message()}
-        <Show when={props.draft.uncertain}>
-          <Button class="button text-button" onClick={() => change({})}>Allow another launch</Button>
-        </Show>
-      </div>
-    }</Show>
+    <DraftFeedback {...props} />
     <div class="draft-destination" role="group" aria-label="Session destination">
       <SelectControl {...destination("draft-machine")} label="Machine" value={props.draft.machineId} options={machines()}
         placeholder="Machine" sameWidth={false} disabled={props.draft.busy}

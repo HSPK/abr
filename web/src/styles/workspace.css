@@ -63,10 +63,33 @@
   width: var(--nav-icon);
   height: var(--nav-icon);
 }
-.workspace-navigation .project-heading .project-toggle {
-  flex-basis: calc(var(--nav-padding) + var(--nav-icon) + var(--nav-gap));
-  padding-inline: var(--nav-padding) var(--nav-gap);
+.project-heading { padding-inline-start: calc(var(--nav-padding) + var(--nav-icon) + var(--nav-gap)); }
+.project-heading .project-open { flex: 0 1 auto; width: auto; padding-inline: 0; }
+.project-heading .project-open::after { content: ""; position: absolute; inset: 0; }
+.project-heading .project-toggle, .row-fold {
+  order: 1;
+  flex: 0 0 26px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 0 0 0 4px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  z-index: 1;
 }
+.project-heading .project-leading {
+  position: absolute;
+  left: var(--nav-padding);
+}
+.project-heading .project-toggle::before {
+  content: "";
+  position: absolute;
+  inset: 0 calc(100% - var(--nav-padding) - var(--nav-icon) - var(--nav-gap)) 0 0;
+}
+.project-heading:has(.project-rename) .icon-caret { visibility: hidden; }
+.row-fold { height: var(--sidebar-row-height); }
+.row-fold:is(:hover, :focus-visible) { color: var(--text); }
 .session-panel :is(.session-leading, .sidebar-destination) > .ui-icon {
   width: var(--nav-icon);
   height: var(--nav-icon);
@@ -76,8 +99,8 @@
 .sidebar-destination:not([aria-current="page"], [aria-pressed="true"]) .ui-icon,
 .workspace-navigation .project-toggle { color: var(--muted); }
 @media (hover: hover) and (pointer: fine) {
-  .project-heading:hover .project-open { color: var(--text); }
-  .session-panel :is(.sidebar-destination, .group-toggle, .inventory-row):hover { color: var(--text); }
+  .session-panel .inventory-row-shell:hover > :is(.project-open, [data-issue-key]),
+  .session-panel :is(.sidebar-destination, .group-toggle, .inventory-row):hover:where(:not([aria-disabled="true"])) { color: var(--text); }
   .session-panel :is(.sidebar-destination, .group-toggle, .inventory-row):hover:not([aria-pressed="true"], [aria-current="page"], :active) {
     transition: background-color var(--motion-hover) var(--ease-out), color var(--motion-hover) var(--ease-out);
   }
@@ -120,20 +143,9 @@
 .navigation-group:has(.sidebar-toolbar > .icon-button) .group-toggle[aria-expanded="true"] {
   margin-right: calc(var(--panel-header-action-size) + var(--toolbar-end));
 }
-.group-toggle .icon-caret {
-  width: 12px;
-  height: 12px;
-  fill: currentColor;
-  stroke: none;
-  opacity: .6;
-  transition: transform var(--motion-hover) var(--ease-out);
-}
-.group-toggle[aria-expanded="false"] .icon-caret { transform: rotate(-90deg); }
-.group-toggle:is(:hover, :focus-visible) .icon-caret { opacity: 1; }
 .group-body:not([inert]) { margin-top: var(--body-gap); }
 /* Keep a layout box for both scrollports so page restoration works while collapsed. */
 .group-body[inert]:not([data-folding]) { height: 0; overflow: clip; visibility: hidden; }
-.workspace-navigation [data-folding] { overflow: clip; }
 .group-body > div, .machine-browser, .connection-browser {
   display: flex;
   flex-direction: column;

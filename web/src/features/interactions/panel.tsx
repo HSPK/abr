@@ -172,7 +172,8 @@ export function InteractionPanel(props: InteractionPanelProps) {
     <Show when={request().kind === "permission" || hasForm(request())}>
       <div class="interaction-actions">
         <Show when={request().kind === "permission"} fallback={<>
-          <Button type="submit" form={`${id}-form`} class="button secondary compact" aria-label={submitting() ? undefined : "Send response"}
+          <Button type="submit" form={`${id}-form`} class={request().kind === "form" ? "button primary" : "button secondary compact"}
+            aria-label={submitting() ? undefined : "Send response"}
             disabled={disabled(request())}>{submitting() ? "Submitting…" : "Send"}</Button>
           <Button type="button" class="button compact" disabled={disabled(request())}
             onClick={() => void send(request(), { action: request().kind === "question" ? "decline" : "cancel" })}>
@@ -315,8 +316,8 @@ function InteractionFieldInput(props: {
     ...choices().map((option, index) => ({ value: `choice:${index}`, label: option.label })),
     ...(freeform() ? [{ value: "other", label: "Other…" }] : []),
   ]);
-  return <fieldset class="interaction-field" disabled={props.disabled}>
-    <legend>{label()}{props.field.required ? " (required)" : " (optional)"}</legend>
+  return <fieldset class="interaction-field form-field" disabled={props.disabled}>
+    <legend>{label()} <span>{props.field.required ? "(required)" : "(optional)"}</span></legend>
     <Show when={props.field.description}><p id={`${props.id}-help`} class="interaction-note">{props.field.description}</p></Show>
     <Show when={props.field.type === "multiselect"} fallback={
       <Show when={props.field.type === "boolean" || props.field.type === "select"} fallback={
@@ -328,7 +329,7 @@ function InteractionFieldInput(props: {
         <Show when={shortOptions(choices().map(option => option.label))} fallback={
           <SelectControl id={props.id} label={label()} required={props.field.required}
             invalid={Boolean(props.error)} describedBy={description()} disabled={props.disabled} clearable
-            contentClass="interaction-select-menu"
+            contentClass="form-select-menu interaction-select-menu"
             options={selectOptions()} value={choice()} onChange={choose} />
         }>
           <div class="interaction-options-inline" role="radiogroup" aria-label={label()} aria-required={props.field.required}>

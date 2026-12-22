@@ -3,6 +3,7 @@ import type { Session } from "../domain/model.ts";
 import type { SessionAge, SessionSort } from "../domain/session-recency.ts";
 import type { ProjectColor } from "../../../src/protocol/project-colors.ts";
 import type { AgentMode } from "../../../src/protocol.ts";
+import type { IssueSidebarState } from "./page-state-storage.ts";
 
 export type WorkspacePage = "sessions" | "project" | "machines" | "connections" | "settings";
 export type SidebarGroup = Exclude<WorkspacePage, "settings" | "project">;
@@ -16,8 +17,7 @@ export interface IssueWindow {
   maximized: boolean;
 }
 export interface IssueAgent extends IssueWindow {
-  status: "starting" | "linking" | "ready" | "sending" | "queued" | "accepted" | "delivery_unknown" | "rejected";
-  commandId: string;
+  status: "draft" | "starting" | "linking" | "ready";
 }
 type InventorySession = Pick<Session, "id" | "generation" | "cwd" | "machineId" | "connected" | "updatedAt" | "historyUpdatedAt"> & {
   title: string; projectAlias: string; machineName: string; machineConnected: boolean;
@@ -77,6 +77,7 @@ export interface ControlsView {
   agentMode?: AgentMode;
   model?: string;
   modelId?: string;
+  nextModel?: { id: string; name: string; effort?: string | null; tier?: "default" | "long_context" };
   reasoningEffort?: string;
   contextTier?: "default" | "long_context";
   ready?: boolean;
@@ -114,6 +115,7 @@ export interface UIState {
   projectRefresh: number;
   projectSessions: SessionRow[];
   issueAgent: IssueAgent | null;
+  pendingIssueWindow: IssueWindow | null;
   openIssueWindows: IssueWindow[];
   issueWindow: { width: number | null; height: number | null };
   sidebar: boolean;
@@ -135,6 +137,9 @@ export interface UIState {
   favoriteBusy: string[];
   contextOpen: boolean;
   filtersOpen: boolean;
+  sessionQuery: string;
+  sessionScroll: number;
+  issueSidebar: IssueSidebarState;
   composerPanel: "" | "mode" | "model" | "usage";
   usagePage: "summary" | "context";
   sessionPanel: SessionPanelKind;
@@ -183,6 +188,10 @@ function initialView(): UIState { return {
   favoriteBusy: [],
   contextOpen: false,
   filtersOpen: false,
+  sessionQuery: "",
+  sessionScroll: 0,
+  issueSidebar: { active: false, query: "", scroll: 0, collapsed: [], expandedIssues: [],
+    status: "Open", priority: "All", label: "", machine: "all", sort: "Priority" },
   composerPanel: "",
   usagePage: "summary",
   sessionPanel: "",
@@ -208,6 +217,7 @@ function initialView(): UIState { return {
   projectRefresh: 0,
   projectSessions: [],
   issueAgent: null,
+  pendingIssueWindow: null,
   openIssueWindows: [],
   issueWindow: { width: null, height: null },
   machine: { rows: [], all: [], total: 0, online: 0, matches: 0, filtered: false, filtersOpen: false, status: "all" },
@@ -268,6 +278,13 @@ export function closeDialog(id: string) {
 export function issueAgentOpen() {
   const agent = view.issueAgent;
   return !!agent && view.page === "project" && view.projectId === agent.projectId && view.projectRoute === `/i/${agent.issueId}`;
+}
+export function pendingIssueWindow() {
+  const target = view.pendingIssueWindow;
+  if (!target || view.page !== "project" || view.projectId !== target.projectId ||
+      view.projectRoute !== `/i/${target.issueId}` || issueAgentOpen()) return;
+  const session = view.projectSessions.find(row => row.id === target.id && row.generation === target.generation);
+  if (session) return { target, session };
 }
 export function isConversationPage(page: string) {
   if (page === "sessions") return true;

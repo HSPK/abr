@@ -50,7 +50,7 @@ for (const width of [1440, 390, 320]) {
       await expect(page.locator("#machines-tab")).toHaveAttribute("aria-expanded", "true");
       await expect(page.locator("#machine-overview")).toBeVisible();
       await expect(page.locator("#machine-search")).toHaveValue("22222222");
-      await expect(page.locator("#machine-status-filter")).toHaveText("Online");
+      await expect(page.getByLabel("Clear machine status filter")).toHaveText("Online");
       await expect(page.locator("#message")).toHaveValue("Keep this draft when copying an ID.");
       await expect(page.locator("#input-mode")).toHaveAttribute("aria-pressed", "true");
       await expect(page.locator("#message-form")).toHaveAttribute("aria-label", "Message Payments API");

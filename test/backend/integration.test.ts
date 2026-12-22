@@ -291,6 +291,42 @@ test("pending requests cross both authenticated hops and responses unblock SDK a
   }
 });
 
+test("a model-bound queue crosses both durable delivery hops without changing the model on replay", async context => {
+  const home = await mkdtemp(join(tmpdir(), "abr-prompt-model-"));
+  const config = await initialize(home);
+  const server = await startServer({ host: "127.0.0.1", port: 0, token: config.server.token, home });
+  const daemon = await startDaemon({ host: "127.0.0.1", port: 0, token: config.daemon.token, home,
+    machineId: config.machineId, upstream: { url: origin(server.server), token: config.server.token } });
+  config.daemon.port = Number(new URL(origin(daemon.server)).port);
+  await writeFile(join(home, "config.json"), JSON.stringify(config), { mode: 0o600 });
+  let processing = true, modelId = "before";
+  const dispatched: string[] = [];
+  const bridge = await startBridge({ home, shutdownGraceMs: 0, session: {
+    sessionId: randomUUID(), on() { return () => {}; }, async abort() {},
+    async send(options) { dispatched.push(`${options.mode}:${modelId}:${options.prompt}`); return "native-message"; },
+    rpc: {
+      metadata: { isProcessing: async () => ({ processing }) },
+      queue: { pendingItems: async () => ({ items: [] }) },
+      model: { getCurrent: async () => ({ modelId }), switchTo: async options => ({ modelId: modelId = options.modelId }) },
+    },
+  } });
+  context.after(async () => { await bridge.stop(); await daemon.close(); await server.close(); await rm(home, { recursive: true, force: true }); });
+  const client = new AbrClient(origin(server.server), config.server.token);
+  const [session] = await until(() => client.sessions(), rows => Boolean(rows[0]?.capabilities.input?.promptModel));
+  const command = { id: randomUUID(), sessionId: session!.id, generation: session!.generation,
+    kind: "prompt" as const, mode: "enqueue" as const, text: "model-bound fixture", model: { id: "after" } };
+  assert.equal((await client.submit(command)).status, "queued");
+  assert.equal((await client.submit(command)).status, "queued");
+  await assert.rejects(() => client.submit({ ...command, model: { id: "different" } }), /409/);
+  assert.deepEqual(dispatched, []);
+  processing = false;
+  const receipt = await until(() => client.command(command.id), row => row.result.status === "accepted");
+  assert.equal(receipt.result.messageId, "native-message");
+  assert.equal("model" in receipt.command, false, "settled receipts retain only command metadata");
+  assert.equal((await client.submit(command)).status, "accepted");
+  assert.deepEqual(dispatched, ["enqueue:after:model-bound fixture"]);
+});
+
 test("authenticated extension -> daemon -> server -> client round trip, deduplication and lifecycle safety", async (context) => {
   const home = await mkdtemp(join(tmpdir(), "abr-integration-"));
   const token = "b".repeat(64);

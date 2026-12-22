@@ -8,7 +8,7 @@ import { RuntimeStore } from "./storage/runtime-store.js";
 import { createHttpService } from "./http/http.js";
 import { InteractionProxy, InspectionProxy, type InspectionRead } from "./sessions/session-read-rpc.js";
 import type { InteractionReadRequest } from "./protocol/interaction-protocol.js";
-import { commandResult, existingCommandAsync as existingCommand, validateTarget } from "./sessions/commands.js";
+import { commandReceiptTimeout, commandResult, existingCommandAsync as existingCommand, validateTarget } from "./sessions/commands.js";
 import { loadExtensionSettings, requirePrivate } from "./shared/config.js";
 import { PersistenceError } from "./storage/store-persistence.js";
 import { NativeHistoryReader } from "./history/native-history.js";
@@ -328,10 +328,10 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
       deliveryTimers.delete(timer);
       void (async () => {
         if ((await store.commandReceipt(command.id))?.result.status === "queued") {
-          await publishResult(commandResult(command, "delivery_unknown", "No delivery receipt arrived within 30 seconds; command was not retried"));
+          await publishResult(commandResult(command, "delivery_unknown", "No delivery receipt arrived before the deadline; command was not retried"));
         }
       })().catch(error => console.error(`[abr-daemon] receipt timeout: ${errorMessage(error)}`));
-    }, 30000);
+    }, commandReceiptTimeout(command));
     deliveryTimers.add(timer);
     if (!sendWire(extension, { type: "command", command })) {
       const rejected = commandResult(command, "rejected", "Extension disconnected before submission");

@@ -3,10 +3,16 @@ export { recordActivity, removeIssue } from "../../../../src/protocol/projects.t
 
 const emptyProgress = { total: 0, done: 0, started: 0, percent: 0 };
 
+export function countSubIssue(progress: { total: number; done: number }, issue: Pick<ProjectIssue, "status">) {
+  if (issue.status !== "Canceled") progress.total++;
+  if (issue.status === "Done") progress.done++;
+}
+
 // Overview, Insights and the issue list share an immutable issue snapshot.
 type IssueIndex = {
   byId: Map<number, ProjectIssue>;
   hasChildren: Set<number>;
+  orderedById: boolean;
   progress?: ReturnType<typeof indexProgress>;
 };
 const indexes = new WeakMap<ProjectIssue[], IssueIndex>();
@@ -16,35 +22,45 @@ export function issueIndex(issues: ProjectIssue[]): IssueIndex {
   if (cached) return cached;
   const byId = new Map<number, ProjectIssue>();
   const hasChildren = new Set<number>();
+  let orderedById = true;
+  let previousId = 0;
   for (const issue of issues) {
-    byId.set(issue.id, issue);
+    const { id, parentId } = issue;
+    if (id < previousId) orderedById = false;
+    previousId = id;
+    byId.set(id, issue);
     // Even canceled children make their parent a non-leaf, as in issueScope.
-    if (issue.parentId !== undefined) hasChildren.add(issue.parentId);
+    if (parentId !== undefined) hasChildren.add(parentId);
   }
-  const index = { byId, hasChildren };
+  const index = { byId, hasChildren, orderedById };
   indexes.set(issues, index);
   return index;
 }
 
 function indexProgress(byId: Map<number, ProjectIssue>, hasChildren: Set<number>) {
   const progress = new Map<string | undefined, typeof emptyProgress>();
-  function count(id: string | undefined, issue: ProjectIssue) {
+  const overall = { ...emptyProgress };
+  function count(stats: typeof emptyProgress, status: ProjectIssue["status"]) {
+    stats.total++;
+    if (status === "Done") stats.done++;
+    else if (status === "In progress" || status === "In review") stats.started++;
+  }
+  for (const issue of byId.values()) {
+    if (hasChildren.has(issue.id)) continue;
+    const status = issue.status;
+    if (status === "Canceled") continue;
+    count(overall, status);
+    const parentId = issue.parentId;
+    const id = effectiveMilestone(issue, parentId ? byId.get(parentId) : undefined);
+    if (!id) continue;
     let stats = progress.get(id);
     if (!stats) {
       stats = { ...emptyProgress };
       progress.set(id, stats);
     }
-    stats.total++;
-    if (issue.status === "Done") stats.done++;
-    if (issue.status === "In progress" || issue.status === "In review") stats.started++;
+    count(stats, status);
   }
-  for (const issue of byId.values()) {
-    if (hasChildren.has(issue.id) || issue.status === "Canceled") continue;
-    count(undefined, issue);
-    const parent = issue.parentId ? byId.get(issue.parentId) : undefined;
-    const id = effectiveMilestone(issue, parent);
-    if (id) count(id, issue);
-  }
+  if (overall.total) progress.set(undefined, overall);
   for (const stats of progress.values()) stats.percent = Math.round(stats.done / stats.total * 100);
   return progress;
 }

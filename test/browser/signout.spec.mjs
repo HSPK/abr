@@ -136,8 +136,9 @@ for (const width of [1440, 390, 320]) {
       await page.getByLabel("Close settings").click();
       await openSidebar(page);
       await page.locator("#filter-toggle").click();
+      await page.locator("#status-filter").click();
       await page.locator('[data-status="working"]').click();
-      await expect(page.locator('[data-status="working"]')).toHaveAttribute("aria-pressed", "true");
+      await expect(page.locator("#status-filter")).toHaveAttribute("data-value", "working");
       await page.screenshot({ path: info.outputPath("filters-above-notice.png"), fullPage: true });
       await page.locator("#session-pin").click();
       await openUserIndex(page);

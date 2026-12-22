@@ -6,6 +6,15 @@ const maximumLength = 1_000_000;
 const target = z.object({ id: z.string().min(1).max(512), generation: z.string().min(1).max(128) });
 // Safari's rubber-band scrolling can report a negative scrollTop for ordinary lists.
 const position = z.number().finite().max(100_000_000).transform(value => Math.max(0, value));
+const issueSidebar = z.object({
+  active: z.boolean(), query: z.string().max(65536), scroll: position,
+  collapsed: z.array(z.string().max(26000)).max(1000),
+  expandedIssues: z.array(z.string().max(26016)).max(1000).default([]),
+  status: z.enum(["Open", "All", "Backlog", "Todo", "In progress", "In review", "Done", "Canceled"]),
+  priority: z.enum(["All", "None", "Urgent", "High", "Medium", "Low"]),
+  label: z.string().max(40), machine: z.string().max(128), sort: z.enum(["Priority", "Issue ID", "Title"]),
+}).strict();
+export type IssueSidebarState = z.infer<typeof issueSidebar>;
 const panelKind = z.enum(["", "files", "todos", "schedules", "tasks", "agents", "mcp", "lsp", "memory", "skills"]);
 const panelWidth = z.number().finite().min(220).nullable();
 const panelSide = z.enum(["left", "right"]);
@@ -44,6 +53,7 @@ export const pageStateSchema = z.object({
     projectId: z.string().min(1).max(26000), issueId: z.number().int().positive(), maximized: z.boolean(),
   }).strict()).max(24).optional(),
   sidebarOpen: z.boolean(), sidebarCollapsed: z.boolean(), filtersOpen: z.boolean(),
+  issueSidebar: issueSidebar.optional(),
   navigationCollapsed: z.boolean().optional(),
   sidebarGroups: z.object({ sessions: z.boolean(), machines: z.boolean(), connections: z.boolean() }).optional(),
   selectedMachine: z.string().max(512).nullable().optional(),
@@ -79,6 +89,7 @@ export const readingStateSchema = pageStateSchema.pick({
   version: true, scope: true, selection: true, reading: true, expandedProjects: true, projectOrder: true, sessionOrder: true,
   sessionFileStates: true, sessionPanelStates: true, sessionPanel: true, sessionPanelWidth: true, sessionPanelSide: true,
 }).extend({
+  issueSidebarActive: z.boolean().optional(),
   issueWindow: z.object({ width: z.number().int().positive().nullable(), height: z.number().int().positive().nullable() }).strict().optional(),
 });
 export type SavedReadingState = z.infer<typeof readingStateSchema>;
@@ -111,9 +122,12 @@ export function mergeReadingState(previous: SavedReadingState | null, stored: Sa
   const sessionOrder = mergeOrder(previous?.sessionOrder, stored.sessionOrder, incoming.sessionOrder);
   const sessionFileStates = mergeSessionStates(previous?.sessionFileStates, stored.sessionFileStates, incoming.sessionFileStates);
   const sessionPanelStates = mergeSessionStates(previous?.sessionPanelStates, stored.sessionPanelStates, incoming.sessionPanelStates);
+  const issueSidebarActive = (previous?.issueSidebarActive ?? false) === incoming.issueSidebarActive
+    ? stored.issueSidebarActive ?? incoming.issueSidebarActive : incoming.issueSidebarActive;
   const issueWindow = previous?.issueWindow?.width === incoming.issueWindow?.width && previous?.issueWindow?.height === incoming.issueWindow?.height
     ? stored.issueWindow ?? incoming.issueWindow : incoming.issueWindow;
   return { ...incoming,
+    ...(issueSidebarActive === undefined ? {} : { issueSidebarActive }),
     ...(issueWindow === undefined ? {} : { issueWindow }),
     ...(expandedProjects === undefined ? {} : { expandedProjects }),
     ...(projectOrder === undefined ? {} : { projectOrder }),

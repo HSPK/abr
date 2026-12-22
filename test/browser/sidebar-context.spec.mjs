@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, expandSessionProjects } from "./fixtures.mjs";
-import { openSidebar } from "./panels.mjs";
+import { expectDisclosure, openSidebar } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -289,24 +289,11 @@ test("pointer toggles animate sidebar groups and folders in both directions unle
     const button = page.locator(toggle).first(), list = page.locator(body).first();
     for (const reducedMotion of ["no-preference", "reduce"]) {
       await page.emulateMedia({ reducedMotion });
-      for (let i = 0; i < 2; i++) {
-        await list.evaluate(element => {
-          window.addEventListener("click", () => {
-            const animation = element.getAnimations().find(item => item.effect.getKeyframes().some(frame => frame.height));
-            window.foldHeights = animation?.effect.getKeyframes().map(frame => parseFloat(frame.height)) ?? [];
-          }, { once: true });
-        });
-        await button.click();
-        const open = await button.getAttribute("aria-expanded") === "true";
-        const heights = await page.evaluate(() => window.foldHeights);
-        if (reducedMotion === "reduce") expect(heights).toEqual([]);
-        else {
-          expect(heights[open ? 0 : 1]).toBe(0);
-          expect(heights[open ? 1 : 0]).toBeGreaterThan(0);
-        }
+      const expanded = await button.getAttribute("aria-expanded") === "true";
+      for (const open of [!expanded, expanded]) {
+        await expectDisclosure(button, list, open, { reduced: reducedMotion === "reduce" });
         await expect(list).not.toHaveAttribute("data-folding");
-        if (open) await expect(list).toBeVisible();
-        else await expect(list).toBeHidden();
+        await expect(button).toHaveAttribute("aria-expanded", String(open));
       }
     }
   }

@@ -24,6 +24,7 @@ export interface VirtualListOptions<T extends VirtualItem> {
   prepare?: (item: T) => boolean;
   dispose?: (element: HTMLElement) => void;
   estimate?: (item: T) => number;
+  fixedRowHeight?: number;
   inlineWidth?: (item: T, element: HTMLElement | null | undefined, open: boolean) => number | null;
   inlineInsets?: (style: CSSStyleDeclaration) => RowInsets;
   rowGap?: (item: T, previous: T | undefined) => number;

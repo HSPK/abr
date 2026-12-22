@@ -1,4 +1,5 @@
 .select-control { min-width: 0; width: 100%; }
+.select-free-text { display: contents; }
 .select-control-trigger { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: start; }
 .select-control-trigger > span:first-child { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .select-control-trigger .ui-icon, .select-control-option .ui-icon { width: 14px; height: 14px; flex: 0 0 auto; }
@@ -24,6 +25,8 @@
 .picker-popup .select-control-option { min-height: 32px; }
 .picker-popup .select-control-option .ui-icon, .picker-search .ui-icon { width: 16px; height: 16px; flex: none; }
 .picker-popup .select-control-options { max-height: min(260px, calc(var(--kb-popper-content-available-height, 100dvh) - 60px)); }
+.virtual-options { position: relative; overflow-anchor: none; }
+.virtual-options .select-control-option { position: absolute; inset: 0 0 auto; }
 .picker-search { display: flex; align-items: center; padding: 0 9px; color: var(--muted); margin-bottom: 4px; border-bottom: 1px solid var(--line); }
 .picker-search button { display: grid; place-items: center; flex: none; width: var(--menu-row-height); height: var(--menu-row-height); margin-left: -8px; border: 0; border-radius: var(--radius); background: transparent; color: inherit; }
 .picker-search button:is(:hover, :focus-visible) { background: var(--hover); }

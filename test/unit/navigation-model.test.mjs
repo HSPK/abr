@@ -22,6 +22,8 @@ test("shared search pages exclude partial scans, stale results and other session
   assert.throws(() => pages.accept(page, 48, "question"), /Invalid message range/);
   pages.accept(page, 0, "question");
   assert.equal(pages.get(0, "question"), page);
+  assert.equal(pages.get(0, "Question"), page);
+  assert.equal(pages.get(0, "QUESTION"), undefined, "uppercase I depends on the daemon locale");
   timeline.session.generation = "b";
   assert.deepEqual([...pages.values()], []);
   assert.equal(pages.get(0, "question"), undefined);
@@ -29,6 +31,22 @@ test("shared search pages exclude partial scans, stale results and other session
   timeline.latestUserSequence = page.highWatermark + 1;
   assert.equal(pages.get(0, "question"), undefined);
   assert.deepEqual([...pages.values()], []);
+});
+
+test("only a current complete miss can answer a longer literal search without a read", () => {
+  const timeline = { historyEpoch: "epoch", session: { id: "session", generation: "a" }, latestUserSequence: 90 };
+  const pages = new NavigationPages(timeline);
+  const miss = { ...window(0, 0, 0), total: 100, highWatermark: 100, historyEpoch: "epoch" };
+  pages.accept({ ...miss, complete: false }, 0, "找不到");
+  assert.equal(pages.get(0, "找不到了"), undefined);
+  pages.accept(miss, 0, "找不到");
+  assert.equal(pages.get(0, "找不到了"), miss);
+  assert.equal(pages.get(0, "找不"), undefined);
+  assert.equal(pages.get(48, "找不到了"), undefined);
+  pages.accept(miss, 0, "ΟΣ");
+  assert.equal(pages.get(0, "ΟΣΑ"), undefined);
+  timeline.latestUserSequence = 101;
+  assert.equal(pages.get(0, "找不到了"), undefined);
 });
 
 test("a reply highlights only a known question, not a gap in filtered results", () => {

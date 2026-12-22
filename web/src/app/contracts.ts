@@ -4,6 +4,8 @@ import type { PendingInteraction, InteractionResponse } from "../../../src/proto
 import type { UserNavigationActions } from "../features/timeline/navigation-model.ts";
 import type { WorkspaceQuery, WorkspaceReply } from "../../../src/protocol/machine-workspace-protocol.ts";
 import type { NavigationEntry } from "../../../src/protocol/navigation-protocol.ts";
+import type { ModelOption } from "./state.ts";
+import type { machineModelSource } from "../features/composer/model-catalog.ts";
 
 export interface GlobalSessionResult {
   id: string; title: string; project: string; machine: string; status: string; statusTone: string; historyUpdatedAt?: string | undefined;
@@ -25,7 +27,7 @@ export interface ApplicationActions {
   toggleSessionPin(): void;
   openWorkspace(page: import("./state.ts").WorkspacePage): boolean;
   showSidebar(): void;
-  setSessionFilter(kind: "machine" | "tag" | "sort" | "age", value: string | undefined): void;
+  setSessionFilter(kind: "machine" | "tag" | "sort" | "age" | "status" | "starred" | "reset", value?: string): void;
   toggleFavorite(target: import("../../../src/protocol/favorites.ts").FavoriteTarget): Promise<void>;
   teamsConnection: import("../features/sessions/teams.tsx").TeamsConnection;
   sessionUserSwitch: import("../features/sessions/user-switch.tsx").SessionUserSwitch;
@@ -38,6 +40,8 @@ export interface ApplicationActions {
   browseMachine(id: string): void;
   setMachineStatus(status: string | undefined): void;
   machineRequest(id: string, query: WorkspaceQuery, signal?: AbortSignal): Promise<WorkspaceReply>;
+  machineModelSource(id: string): ReturnType<typeof machineModelSource>;
+  machineModels(source: ReturnType<typeof machineModelSource>["source"], cached: ModelOption[], signal: AbortSignal): Promise<ModelOption[]>;
   showSessions(): void;
   contextFor(target: Element | null): ContextTarget | null;
   contextAction(action: ContextAction, context: ContextTarget): void;

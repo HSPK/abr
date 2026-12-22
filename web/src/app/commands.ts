@@ -55,28 +55,48 @@ export function createCommands(context: CommandContext) {
     return record.status === "queued" || record.status === "sending" || record.status === "delivery_unknown";
   }
 
+  let deferredModel: { commandId: string; modelId: string; effort?: string; tier?: string } | undefined;
+  function settleDeferredModel(session: NamedSession | null) {
+    if (!deferredModel) return;
+    if (state.feedbackCommandId !== deferredModel.commandId) deferredModel = undefined;
+    else if (session?.connected && session.activity === "idle" && session.model === deferredModel.modelId &&
+      (!deferredModel.effort || session.reasoningEffort === deferredModel.effort) &&
+      (!deferredModel.tier || session.contextTier === deferredModel.tier)) {
+      deferredModel = undefined;
+      notice("command-feedback");
+    }
+  }
+
   function updateCommand(record: PendingCommand, status: PendingCommand["status"], result: Partial<Result> = {}) {
     const previousStatus = record.status;
     record.status = status;
-    timeline.outbox.update(record.command.id, status, result);
+    const selected = state.selection?.id === record.command.sessionId && state.selection.generation === record.command.generation;
+    const restoreInput = status === "rejected" && !record.preserveDraft && record.clearedVersion === state.inputVersion && record.command.kind !== "interrupt" &&
+      selected && !ui.message.value && !images.has({ id: record.command.sessionId, generation: record.command.generation });
+    timeline.outbox.update(record.command.id, status, result, !restoreInput && record.command.kind === "prompt" && Boolean(record.command.model));
     context.onCommand?.(record, result);
-    if (record.origin === "issue" && view.issueAgent?.commandId === record.command.id) {
-      setView("issueAgent", "status", status === "completed" ? "accepted" : status);
-    }
     if (record.origin === "message-edit" && previousStatus !== status && status === "rejected") {
       notify(`Edited message was not delivered: ${safe(result.error ?? "Copilot rejected it.")}. Nothing was resent.`);
     }
-    const selected = state.selection?.id === record.command.sessionId && state.selection.generation === record.command.generation;
     if (selected && state.feedbackCommandId === record.command.id) {
+      const modelApply = record.preserveDraft && record.command.kind === "slash" && slashName(record.command.text) === "model";
+      if (modelApply && status === "accepted" && record.command.kind === "slash") {
+        const text = record.command.text;
+        const modelId = text.trim().split(/\s+/)[1];
+        if (modelId) {
+          deferredModel = { commandId: record.command.id, modelId,
+            effort: /\s--reasoning\s+(\S+)/.exec(text)?.[1], tier: /\s--context\s+(\S+)/.exec(text)?.[1] };
+        }
+      }
       const message = status === "delivery_unknown" ? ""
         : status === "rejected" ? safe(result.error ?? "The instruction was rejected. No retry was sent.")
-        : record.preserveDraft && record.command.kind === "slash" && slashName(record.command.text) === "model" ? ""
+        : status === "queued" && record.command.kind === "prompt" && record.command.model ? "Waiting to send with the selected model."
+        : modelApply ? status === "accepted" ? "Waiting for the current turn to finish before switching models." : ""
         : safe(result.output ?? "");
       notice("command-feedback", message);
       if (status === "delivery_unknown" && previousStatus !== status && record.command.kind !== "prompt") notify("Delivery unconfirmed");
     }
-    if (status === "rejected" && !record.preserveDraft && record.clearedVersion === state.inputVersion && record.command.kind !== "interrupt" &&
-        selected && !ui.message.value && !images.has({ id: record.command.sessionId, generation: record.command.generation })) {
+    if (restoreInput) {
       ui.message.value = record.command.text;
       if (record.command.kind === "prompt") images.restore({ id: record.command.sessionId, generation: record.command.generation }, record.command.attachments);
       input.update();
@@ -156,9 +176,8 @@ export function createCommands(context: CommandContext) {
 
   async function sendCommand(kind: ComposerCommand["kind"], expected?: SessionTarget, modelCommand?: string) {
     const session = confirmedTarget();
-    const text = modelCommand ?? ui.message.value;
+    const text = modelCommand ?? (kind === "interrupt" ? "" : ui.message.value);
     const preserveDraft = modelCommand !== undefined;
-    const attachments = session && !preserveDraft && kind !== "interrupt" ? images.attachments(session, text) : undefined;
     if (kind === "prompt" && slashName(text) !== null) kind = "slash";
     const capability = kind === "slash" ? "prompt" : kind;
     if (!state.viewVisible || !isConversationPage(state.page) || !session?.connected || session.restarting || !state.online || state.socketStatus.state !== "connected" || state.authBusy || state.sending || !session.capabilities[capability] || state.pendingCommands.size >= MAX_PENDING_COMMANDS ||
@@ -166,20 +185,23 @@ export function createCommands(context: CommandContext) {
         (expected && (expected.id !== session.id || expected.generation !== session.generation))) {
       notice("action-error", "Submission is unavailable. Check the connection, generation, capabilities and pending requests."); return;
     }
+    const attachments = !preserveDraft && kind !== "interrupt" ? images.attachments(session, text) : undefined;
     if (attachments?.length && kind !== "prompt") { notice("action-error", "Remove images before sending a slash command."); return; }
     if (kind !== "interrupt" && !preserveDraft && !images.canSend) { notice("action-error", "Wait for images to finish preparing, or choose an image-capable model."); return; }
-    if (kind !== "interrupt" && (!text.trim() && !attachments?.length || text.length > 65536)) { notice("action-error", "Enter a message or attach an image."); return; }
+    if (kind !== "interrupt" && (text.length > 65536 || !attachments?.length && !text.trim())) { notice("action-error", "Enter a message or attach an image."); return; }
     if (kind !== "interrupt" && !preserveDraft && !input.valid) {
       input.update();
       if (input.incomplete) input.complete(true);
       return;
     }
     if (!supportsSecureIds()) { notice("action-error", "Secure randomness is unavailable in this browser."); return; }
+    const model = kind === "prompt" ? state.promptModels.get(draftKey(session))?.model : undefined;
+    if (model && !session.capabilities.input?.promptModel) { notice("action-error", "Reload the extension before sending with the selected model."); return; }
     if (kind === "prompt" && !timeline.outbox.canAdd(text)) { notice("action-error", "Too many messages are awaiting native history. Wait for synchronization before sending more."); return; }
     const target = { id: commandId(), sessionId: session.id, generation: session.generation };
     const command: Command = kind === "interrupt" ? { ...target, kind }
       : kind === "slash" ? { ...target, kind, text }
-      : { ...target, kind, text, ...(attachments?.length ? { attachments } : {}), ...(session.capabilities.input ? { mode: input.mode } : {}) };
+      : { ...target, kind, text, ...(model ? { model } : {}), ...(attachments?.length ? { attachments } : {}), ...(session.capabilities.input ? { mode: input.mode } : {}) };
     const prepared = pendingCommand(command, preserveDraft ? { preserveDraft: true } : {});
     if (pendingInputBytes(state.pendingCommands, prepared) > MAX_PENDING_INPUT_BYTES) { notice("action-error", "Too much input is awaiting delivery. Wait before sending more."); return; }
     const epoch = state.epoch;
@@ -244,6 +266,6 @@ export function createCommands(context: CommandContext) {
     }
   }
 
-  return { updateCommand, refreshCommands, dismissCommand, sendCommand,
+  return { updateCommand, refreshCommands, dismissCommand, sendCommand, settleDeferredModel,
     submitModel: (text: string, target: SessionTarget) => sendCommand("slash", target, text) };
 }

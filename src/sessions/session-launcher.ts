@@ -281,7 +281,8 @@ export class SessionLauncher {
     const herdrTarget = parsedHerdr?.data;
     let nativeSessionId = resume?.nativeSessionId ?? id.toLowerCase();
     const operation = resume ? "session-resume" : source ? "session-fork" : "session-open";
-    const tmux = tmuxTargetSchema.parse(target ?? (launcher === "tmux" ? (await this.settings.read()).tmux : { mode: "isolated" }));
+    const settings = launcher === "tmux" && !target ? await this.settings.read() : undefined;
+    const tmux = tmuxTargetSchema.parse(target ?? settings?.tmux ?? { mode: "isolated" });
     const identity: unknown[] = [cwd, launcher, launcher === "tmux" ? tmux : herdrTarget ?? null];
     if (source) identity.push([source.sessionId, source.generation]);
     if (resume) identity.push(["resume", resume.nativeSessionId, resume.modifiedAt]);
@@ -298,6 +299,7 @@ export class SessionLauncher {
     } catch (error) {
       if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
     }
+    const defaults = operation === "session-open" ? settings ?? await this.settings.read() : undefined;
     if (!resume) try {
       await lstat(join(this.nativeHome, "session-state", nativeSessionId));
       throw new HttpError(409, "That session already exists. Open it from the session list.");
@@ -360,8 +362,16 @@ export class SessionLauncher {
       }
     }
     const launchId = resume ? id.toLowerCase() : nativeSessionId;
+    const modelArgs: string[] = [];
+    if (defaults?.defaultModel) {
+      modelArgs.push(`--model=${defaults.defaultModel}`);
+      if (defaults.defaultModel !== "auto") {
+        if (defaults.defaultReasoningEffort) modelArgs.push(`--reasoning-effort=${defaults.defaultReasoningEffort}`);
+        if (defaults.defaultContextTier) modelArgs.push(`--context=${defaults.defaultContextTier}`);
+      }
+    }
     const wrapper = await launchWrapper(directory, launchId, cwd, executable,
-      [source || resume ? `--resume=${nativeSessionId}` : `--session-id=${nativeSessionId}`, "--yolo"], bridgeEnv);
+      [source || resume ? `--resume=${nativeSessionId}` : `--session-id=${nativeSessionId}`, ...modelArgs, "--yolo"], bridgeEnv);
     const namespace = sessionManagerName(launchId);
     const project = launchProject(cwd, names?.project);
     const title = launchLabel(names?.title ?? resumedTitle ?? "") ||

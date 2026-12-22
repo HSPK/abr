@@ -1,9 +1,27 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { AgentDirectory, projectTimeline, projectSubagentTimeline, presentTimeline } from "../../web/src/domain/model.ts";
+import { TimelinePublication } from "../../web/src/features/timeline/publication.ts";
 
 const entry = (sequence, type, data) => ({
   sequence, event: { id: `agent-event-${sequence}`, sessionId: "session", generation: "g", type, timestamp: new Date(sequence * 1000).toISOString(), data },
+});
+
+test("a hidden agent panel observes unlinked activity without losing visible rows or late launch tools", () => {
+  const publication = new TimelinePublication(() => {});
+  const options = { agents: new AgentDirectory(), mergeConnectionGenerations: true, sessionIdle: false };
+  const events = [
+    entry(1, "subagent.started", { agentId: "child", agentDisplayName: "Reviewer" }),
+    entry(2, "assistant.message", { agentId: "child", content: "Reviewing" }),
+  ];
+  assert.deepEqual(publication.project(events, options, true), []);
+  assert.equal([...options.agents.records.values()][0].currentActivity, "Reviewing");
+  assert.equal(publication.project(events, options).find(item => item.agentTask).agentTask.label, "Reviewer");
+  const linked = publication.project([...events,
+    entry(3, "tool.execution_start", { toolCallId: "launch", toolName: "task" }),
+    entry(4, "subagent.started", { agentId: "other", toolCallId: "launch" }),
+  ], options, true);
+  assert.equal(linked.find(item => item.agentTask?.id === "other").launchTool.tool.toolCallId, "launch");
 });
 
 test("subagent lifecycle metadata is distinct from launch receipts and parent idle state", () => {
@@ -71,6 +89,21 @@ test("reprojecting a swarm reuses lifecycle metadata but respects eviction and g
   agents.clear();
   agents.observe([events[1]], false);
   assert.equal(agents.lifecycle(events[1].event, false).state, "Working");
+});
+
+test("replaying old starts skips consumed metadata but fills it after eviction", () => {
+  const agents = new AgentDirectory(1);
+  let reads = 0;
+  const start = entry(1, "subagent.started", { agentId: "child", get agentDescription() { reads++; return "Review"; } });
+  const end = entry(2, "subagent.completed", { agentId: "child" });
+  agents.observe([start, end]);
+  reads = 0;
+  agents.observe([start, end]);
+  assert.equal(reads, 0);
+  agents.observe([entry(3, "subagent.started", { agentId: "other" }), end, start]);
+  const restored = agents.lifecycle(start.event);
+  assert.equal(restored.description, "Review");
+  assert.equal(restored.state, "Completed");
 });
 
 test("a child named main stays distinct from the foreground across user turns", () => {

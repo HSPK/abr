@@ -56,6 +56,27 @@ type SlashCommand = NonNullable<Session["capabilities"]["input"]>["slashCommands
 type EntryProps = { entry: TimelineItem };
 export type Renderer = ReturnType<typeof createRenderer>;
 
+function retainMessageBlocks(previous: ChildNode[], next: ChildNode[]) {
+  retainPreviewBlocks(previous, next);
+  if (previous.length !== next.length || !next.length) return;
+
+  // Marked usually follows the last paragraph with a newline. Keep both nodes
+  // when the sanitized paragraph has only gained plain text.
+  let index = next.length - 1;
+  if (previous[index] instanceof Text && previous[index].isEqualNode(next[index])) {
+    next[index] = previous[index];
+    index--;
+  }
+  const before = previous[index], after = next[index];
+  if (before === after || !(before instanceof HTMLParagraphElement) || !(after instanceof HTMLParagraphElement) ||
+      before.hasAttributes() || after.hasAttributes()) return;
+  const text = before.firstChild, updated = after.firstChild;
+  if (!(text instanceof Text) || text !== before.lastChild || !(updated instanceof Text) || updated !== after.lastChild ||
+      !updated.data.startsWith(text.data)) return;
+  if (updated.length > text.length) text.appendData(updated.data.slice(text.length));
+  next[index] = before;
+}
+
 export function createRenderer(notify: (message: string) => void, { onAgentOpen, onToolOpen, onToolRead, onToolClose, onMessageRetry, onDismissUnconfirmed, readImage, localLink, running = () => false, reconnecting, liveProgress }: RendererOptions = {}) {
   const detailId = "tool-dialog";
   const roots = new WeakMap<HTMLElement, RowRoot<TimelineItem>>();
@@ -77,7 +98,8 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
   const [query, setQuery] = createSignal("");
   const [matchIndex, setMatchIndex] = createSignal(0);
   let detailOpener: HTMLElement | null = null;
-  let detailOriginKey: string | null = null;
+  const [detailOriginKey, setDetailOriginKey] = createSignal<string | null>(null);
+  const isExpandedTool = createSelector(() => detailOpen() ? detailOriginKey() : null);
   let restoreToolFocus = true;
   let toolDialog: HTMLElement | null = null;
   let findInput: HTMLInputElement | undefined;
@@ -100,7 +122,9 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
     await copy(value);
   }
   function plainMessage(text: string) {
-    return plainMathParts(text).map(part => typeof part === "string" ? part : <MathFormula formula={part} cache={formulaCache} />);
+    const parts = plainMathParts(text);
+    if (parts.length === 1 && typeof parts[0] === "string") return parts[0];
+    return parts.map(part => typeof part === "string" ? part : <MathFormula formula={part} cache={formulaCache} />);
   }
   function prepareMarkdown(item: TimelineItem) {
     if (item.speakerHeader || item.tool || item.agentTask || item.event.type !== "assistant.message") return false;
@@ -167,21 +191,21 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
           class="local-message-error"
           role="status"
           data-state={props.entry.localDeliveryState ?? "confirming"}
-          title={props.entry.localDeliveryState === "unconfirmed"
+          title={props.entry.localDeliveryState === "rejected" ? safe(props.entry.localDeliveryError ?? "No message was sent.") : props.entry.localDeliveryState === "unconfirmed"
             ? (props.entry.localDeliveryError
               ? `${safe(props.entry.localDeliveryError)} Check native history before retrying.`
               : "Delivery was not confirmed. Check native history before retrying.")
             : "Delivery is not yet confirmed. Your message is kept here while its receipt is checked automatically. Do not send it again."}
           data-command-id={props.entry.localCommandId}
         >
-          {props.entry.localDeliveryState === "unconfirmed" ? "Delivery unconfirmed" : "Confirming delivery"}
+          {props.entry.localDeliveryState === "rejected" ? "Not sent" : props.entry.localDeliveryState === "unconfirmed" ? "Delivery unconfirmed" : "Confirming delivery"}
         </span>
-        <Show when={props.entry.localDeliveryState === "unconfirmed" && props.entry.localCommandId && onDismissUnconfirmed}>
+        <Show when={(props.entry.localDeliveryState === "unconfirmed" || props.entry.localDeliveryState === "rejected") && props.entry.localCommandId && onDismissUnconfirmed}>
           <button
             type="button"
             class="local-message-dismiss"
             data-command-id={props.entry.localCommandId}
-            aria-label="Dismiss unconfirmed message"
+            aria-label={props.entry.localDeliveryState === "rejected" ? "Dismiss unsent message" : "Dismiss unconfirmed message"}
             onClick={() => onDismissUnconfirmed?.(props.entry.localCommandId!)}
           >
             Dismiss
@@ -214,7 +238,7 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
     const rendered = () => {
       const blocks = markdown(props.text, citations(), sessionId());
       // Preserve unchanged inert blocks across both live updates and preview hydration.
-      if (previous) retainPreviewBlocks(previous, blocks);
+      if (previous) retainMessageBlocks(previous, blocks);
       previous = blocks;
       return blocks;
     };
@@ -252,7 +276,7 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
   function openToolDialog(item: TimelineItem, opener?: HTMLElement | null, originKey = item.key) {
     detailOpener = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     restoreToolFocus = true;
-    detailOriginKey = originKey;
+    setDetailOriginKey(originKey);
     setSearchField(null); setDetailTab("details"); setQuery(""); setMatchIndex(0);
     setDetail(item);
     openDialog(detailId);
@@ -270,7 +294,7 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
       <button class="activity-row activity-action tool-badge" classList={{ "tool-group-member": props.entry.toolGroupMember }}
         type="button" aria-haspopup="dialog" aria-controls={detailId} data-detail-trigger="true"
         aria-label={[label(), ...(label() === name() ? [] : [safe(name())]), safe(status()), safe(props.entry.ownerAgent?.label)].filter(Boolean).join(", ")}
-        aria-expanded={detailOpen() && detailOriginKey === props.entry.key}
+        aria-expanded={isExpandedTool(props.entry.key)}
         onClick={event => openToolDialog(props.entry, event.currentTarget, props.entry.key)}>
         <ActivityMarker icon={toolIcon(name())} /><span class="tool-caption"><span class="tool-name">{label()}</span>
           <Show when={status() === "Failed"}><span class="tool-failure">Failed</span></Show>
@@ -402,7 +426,15 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
         onPointerLeave={handlers.hide} onFocus={() => handlers.preview(button, current())} onBlur={handlers.hide}>
         <time class="marker-time" dateTime={current().time.dateTime}>{current().time.label}</time>
         <span class="marker-body">
-          <Show when={readImage && current().imageIndices?.length}><MarkerImages entry={current()} read={readImage!} /></Show>
+          <Show when={current().imageIndices?.length ? readImage : undefined}>{read => {
+            // Preview or ordinal changes shouldn't restart thumbnail loads.
+            const source = createMemo(current, current(), {
+              equals: (a, b) => a.sessionId === b.sessionId && a.generation === b.generation &&
+                a.id === b.id && a.sequence === b.sequence && a.imageIndices?.length === b.imageIndices?.length &&
+                a.imageIndices?.every((index, i) => index === b.imageIndices?.[i]) === true,
+            });
+            return <MarkerImages entry={source()} read={read()} />;
+          }}</Show>
           <span class="marker-preview">{preview()}</span>
         </span>
       </button>;
@@ -590,10 +622,10 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
     </DetailSurface>
   </Tabs>, host);
   function finishClose() {
-    const key = detailOriginKey;
+    const key = detailOriginKey();
     const target = key ? document.querySelector<HTMLElement>(`[data-entry-key="${CSS.escape(key)}"] [data-detail-trigger]`) : null;
     setDetail(null); setSearchField(null); setQuery(""); setMatchIndex(0);
-    detailOriginKey = null;
+    setDetailOriginKey(null);
     onToolClose?.();
     if (restoreToolFocus) {
       if (detailOpener?.isConnected && detailOpener.getClientRects().length) detailOpener.focus({ preventScroll: true });

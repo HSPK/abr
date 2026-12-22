@@ -32,11 +32,12 @@ export function applySidebarState(ui: UIElements, state: { sidebarOpen: boolean;
 export function bindSidebarPreview(ui: UIElements, update: () => void) {
   const trigger = ui["sidebar-trigger"], panel = ui["session-panel"];
   const enabled = () => view.signedIn && !view.compact && view.sidebarCollapsed && !Object.values(view.dialogs).some(Boolean);
-  const blocked = () => view.contextOpen || view.filtersOpen;
+  const blocked = () => view.contextOpen || view.filtersOpen || view.machine.filtersOpen;
   const hover = matchMedia("(hover: hover) and (pointer: fine)");
   let timer: ReturnType<typeof setTimeout> | undefined;
   const inside = (target: EventTarget | null) => target instanceof Node &&
-    (trigger.contains(target) || panel.contains(target) || view.filtersOpen && popupContains(ui["registry-options"], target));
+    (trigger.contains(target) || panel.contains(target) || view.filtersOpen && popupContains(ui["registry-options"], target) ||
+      view.machine.filtersOpen && popupContains(ui["machine-options"], target));
   function cancel() { clearTimeout(timer); timer = undefined; }
   function close() {
     cancel();

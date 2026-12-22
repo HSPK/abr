@@ -70,7 +70,10 @@ export function syncIssueImages(tr: Transaction) {
     const src = reference(index);
     if (src !== node.attrs.src) tr.setNodeAttribute(pos, "src", src);
   });
-  const result = images.length ? images : undefined;
+  // Formatting and multi-step edits can require a scan without changing the list.
+  const previous = attachments.get(tr.before);
+  const unchanged = previous?.length === images.length && images.every((image, index) => image === previous[index]);
+  const result = unchanged ? previous : images.length ? images : undefined;
   attachments.set(tr.doc, result);
   return result;
 }
@@ -91,10 +94,11 @@ export const issueImageView: NodeViewConstructor = (node, view, getPos) => {
   }
   dom.className = "issue-inline-image";
   const [src, setSrc] = createSignal<string>(node.attrs.src);
+  const [alt, setAlt] = createSignal<string>(node.attrs.alt);
   const url = URL.createObjectURL(new Blob([binaryBytes(atob(image.data))], { type: image.mimeType }));
   const dispose = render(() => <span>
     <a href={url} target="_blank" rel="noopener noreferrer" draggable={false}>
-      <img src={url} alt={node.attrs.alt || image.name || "Issue image"} draggable={false} />
+      <img src={url} alt={alt() || image.name || "Issue image"} draggable={false} />
     </a>
     <Button class="button icon-button" aria-label={`Remove image ${src().slice("abr-image:".length)}`}
       title="Remove image" onClick={event => {
@@ -108,8 +112,9 @@ export const issueImageView: NodeViewConstructor = (node, view, getPos) => {
   return {
     dom,
     update(next) {
-      if (next.attrs.attachment !== image || next.attrs.alt !== node.attrs.alt) return false;
+      if (next.attrs.attachment !== image) return false;
       setSrc(next.attrs.src);
+      setAlt(next.attrs.alt);
       return true;
     },
     stopEvent: event => event.type === "click" || (event.target instanceof Element && !!event.target.closest("button")),

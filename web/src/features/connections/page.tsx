@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { textHint } from "../../shared/text-hint.ts";
 import { Button, EmptyState, Icon } from "../../components/index.ts";
-import { InventoryRow, InventoryToolbar, inventoryScrollEdges } from "../../components/inventory.tsx";
+import { InventoryRow, InventoryToolbar, inventoryScrollEdges, toggleInventorySection } from "../../components/inventory.tsx";
 import { SelectControl } from "../../components/select-control.tsx";
 import { sessionChoice, SessionDot } from "../sessions/session-choice.tsx";
 import type { ApplicationActions } from "../../app/contracts.ts";
@@ -99,6 +99,7 @@ function TeamsAccount(props: { controller: ConnectionsController; id: string; co
   const error = () => row()?.error || (changed() ? "Connection changed. Reload connections before continuing." : status()?.error);
   const label = () => props.controller.accountLabel(props.id);
   const [showDetails, setShowDetails] = createSignal(false);
+  let details!: HTMLDListElement;
   const identifiers = createMemo(() => [
     { name: "Account ID", value: props.id },
     { name: "Tenant", value: account()?.tenant },
@@ -145,12 +146,12 @@ function TeamsAccount(props: { controller: ConnectionsController; id: string; co
         </div>
         <div class="connection-footer">
           <Button class="button text-button" aria-expanded={showDetails()} aria-controls="connection-identifiers"
-            onClick={() => setShowDetails(!showDetails())}>Details<Icon name="chevron" /></Button>
+            onClick={event => toggleInventorySection(details, event, () => setShowDetails(!showDetails()))}>Details<Icon name="caret" /></Button>
           <a class="button text-button" href={TEAMS_BOT_PACKAGE} target="_blank" rel="noopener noreferrer">
             <Icon name="download" />Download Teams app
           </a>
         </div>
-        <dl id="connection-identifiers" class="connection-metadata" hidden={!showDetails()}>
+        <dl ref={details} id="connection-identifiers" class="connection-metadata fold-body" inert={!showDetails()}>
           <div><dt>Provider</dt><dd>Teams<Show when={account()?.current}><span class="teams-account-current">Current account</span></Show></dd></div>
           <For each={identifiers()}>{item => <div>
             <dt>{item.name}</dt>

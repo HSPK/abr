@@ -51,7 +51,7 @@ for (const width of [1440, 390, 320]) {
       await page.locator("#session-search").fill("");
       await page.locator("#filter-toggle").click();
       await chooseSessionFilter(page, "machine", OTHER_MACHINE);
-      await expect(page.locator(".session-filter-select-menu")).toHaveCount(0);
+      await expect(page.locator("#registry-options .filter-choices")).toHaveCount(0);
       await expect(page.locator("#machine-filter")).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(page.locator("#registry-options")).toBeHidden();

@@ -10,6 +10,7 @@ export function readWithTimeout<T>(read: () => T | PromiseLike<T>, timeoutMs: nu
 export function modelReasoningOptions(model: unknown): { supportedReasoningEfforts?: string[]; defaultReasoningEffort?: string };
 export function modelContextOptions(model: unknown): { contextWindowTokens?: number; contextTiers?: { id: "default" | "long_context"; maxPromptTokens?: number; contextWindowTokens?: number }[] };
 export function promptSyntaxError(text: string): string | undefined;
+export const promptModelWaitMs: number;
 export function messageControlError(command: Extract<Command, { kind: "message" }>, capabilities: InputCapabilities["messageControls"]): string | undefined;
 export function visibleSlashCommands<T extends { name: string }>(commands: T[]): T[];
 export function responseIdentity(command: Extract<Command, { kind: "respond" }>): unknown[];

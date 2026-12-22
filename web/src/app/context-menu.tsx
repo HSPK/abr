@@ -189,7 +189,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
           setContext(null);
         }}>
         <Show when={group()}>
-          <ContextMenu.Item class="context-item" onSelect={() => run("search-group")}><Icon name="search" />Search {group()}</ContextMenu.Item>
+          <ContextMenu.Item class="context-item" onSelect={() => run("search-group")}><Icon name="search" />Search {group() === "sessions" && view.issueSidebar.active ? "issues" : group()}</ContextMenu.Item>
           <Show when={group() === "machines"}>
             <ContextMenu.Item class="context-item" onSelect={() => run("filter-machines")}><Icon name="filter-lines" />Filter machines</ContextMenu.Item>
           </Show>

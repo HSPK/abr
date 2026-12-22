@@ -232,7 +232,8 @@ const serviceOptions = { host: "127.0.0.1", port: Number(new URL(fixtureOrigin).
     const workspace = machineWorkspaces.get(id);
     if (!workspace) throw new HttpError(409, "Machine workspace is not enabled");
     if (query.operation === "session-capabilities") return { operation: query.operation, available: true, background: true, fork: true, resume: true, herdrTargets: true, herdrSessionSelection: true, launchNames: true, root: workspace.root,
-      settings: launchSettings.get(id) ?? { revision: 0, tmux: { mode: "isolated" }, defaultLauncher: "tmux" },
+      settings: launchSettings.get(id) ?? { revision: 0, tmux: { mode: "isolated" }, defaultLauncher: "tmux",
+        defaultModel: null, defaultReasoningEffort: null, defaultContextTier: null },
       launchers: ["tmux", "herdr"].map(id => ({ id, available: true })) };
     if (query.operation === "herdr-sessions") return { operation: query.operation, sessions: [
       { name: "", running: true }, { name: "dev", running: true }, { name: "slow", running: true }, { name: "saved", running: false },
@@ -243,7 +244,8 @@ const serviceOptions = { host: "127.0.0.1", port: Number(new URL(fixtureOrigin).
       ] };
     if (query.operation === "session-launch-settings") {
       if (query.settings.revision !== (launchSettings.get(id)?.revision ?? 0)) throw new HttpError(409, "Launch settings changed");
-      const settings = { ...launchSettings.get(id), ...query.settings, revision: query.settings.revision + 1 };
+      const settings = { defaultModel: null, defaultReasoningEffort: null, defaultContextTier: null,
+        ...launchSettings.get(id), ...query.settings, revision: query.settings.revision + 1 };
       launchSettings.set(id, settings);
       return { operation: query.operation, settings };
     }

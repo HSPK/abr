@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { CONTROL_URL, DOCS, MACHINE, PAYMENTS, TEST_TOKEN } from "./fixtures.mjs";
-import { expectMenuSpacing, openSidebar } from "./panels.mjs";
+import { expectDisclosure, expectMenuSpacing, openSidebar } from "./panels.mjs";
 
 const cwd = "/workspace/services/payments-api";
 const target = { machineId: MACHINE, cwd };
@@ -29,6 +29,96 @@ async function openProject(page) {
   await expect(project.locator("#project-status")).toBeVisible();
   return project;
 }
+
+test("clearing a sparse issue filter retains matching rows and restores distant controls", async ({ page, request }) => {
+  const data = await (await request.get(projectUrl, { headers })).json();
+  const issues = Array.from({ length: 150 }, (_, i) => ({
+    id: i + 1, title: `Task ${i + 1}`, status: "Todo", priority: "None",
+    description: "", labels: i % 5 === 0 ? ["UI"] : [], sessionIds: [], relations: [], activity: [],
+    dueDate: i ? "2028-01-01" : undefined,
+  }));
+  data.plan = { nextIssue: 151, milestones: [], issues, resources: [], updates: [] };
+  expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+  const project = await openProject(page);
+  await project.getByRole("tab", { name: "Issues" }).click();
+  const rows = project.locator(".issue-row");
+  await expect(rows).toHaveCount(150);
+  await project.getByRole("button", { name: "Filter issues" }).click();
+  await page.locator("#issue-filter-label").click();
+  await page.getByRole("option", { name: "UI", exact: true }).click();
+  await expect(rows).toHaveCount(30);
+  const retained = await rows.nth(1).elementHandle();
+  await retained.evaluate(row => {
+    window.removedMatch = false;
+    const observer = new MutationObserver(records => {
+      if (records.some(record => [...record.removedNodes].includes(row))) window.removedMatch = true;
+    });
+    observer.observe(row.parentElement, { childList: true });
+  });
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(rows).toHaveCount(150);
+  expect(await rows.nth(5).evaluate((row, match) => row === match && !window.removedMatch, retained)).toBe(true);
+  await project.getByRole("button", { name: "Filter issues" }).click();
+  await project.getByRole("button", { name: "Display options" }).click();
+  await page.locator("#issue-view-ordering").click();
+  await page.getByRole("option", { name: "Due date", exact: true }).click();
+  await expect(rows.last()).toHaveAttribute("data-issue-id", "1");
+  expect(await rows.nth(4).evaluate((row, match) => row === match && !window.removedMatch, retained)).toBe(true);
+  await page.locator("#issue-view-ordering").click();
+  await page.getByRole("option", { name: "Issue ID", exact: true }).click();
+  await page.locator("#issue-view-grouping").click();
+  await page.getByRole("option", { name: "Priority", exact: true }).click();
+  await expect(project.locator('.issue-group[aria-label="No priority"] .issue-row')).toHaveCount(150);
+  expect(await rows.nth(5).evaluate((row, match) => row === match, retained)).toBe(true);
+  await project.getByRole("button", { name: "Display options" }).click();
+  await rows.last().scrollIntoViewIfNeeded();
+  await project.locator("#issue-priority-150").click();
+  await page.getByRole("option", { name: "High", exact: true }).click();
+  await expect(project.locator('.issue-group[aria-label="High"] #issue-priority-150 [data-priority=High]')).toBeVisible();
+  await project.getByRole("button", { name: "Open issue Task 150", exact: true }).click();
+  await page.locator("#issue-detail #issue-priority").click();
+  await page.getByRole("option", { name: "Low", exact: true }).click();
+  await expect(page.locator("#issue-detail #issue-priority")).toHaveText("Low");
+  await expect(project.locator('.issue-group[aria-label="High"] [data-issue-id="150"]')).toHaveCount(1);
+  await issueAction(page, "Back to issues");
+  await expect(project.locator('.issue-group[aria-label="Low"] [data-issue-id="150"] .issue-open')).toBeFocused();
+});
+
+for (const width of [1440, 390]) test(`large parent picker scrolls, filters and selects offscreen issues at ${width}px`, async ({ page, request }) => {
+  await page.setViewportSize({ width, height: 844 });
+  const data = await (await request.get(projectUrl, { headers })).json();
+  const issues = Array.from({ length: 150 }, (_, i) => ({
+    id: i + 1, title: `Task ${i + 1}`, status: "Todo", priority: "None",
+    description: "", labels: [], sessionIds: [], relations: [], activity: [],
+  }));
+  issues[2].title = "A long title that wraps across several lines in the picker";
+  data.plan = { nextIssue: 151, milestones: [], issues, resources: [], updates: [] };
+  expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+  const project = await openProject(page);
+  await project.getByRole("tab", { name: "Issues" }).click();
+  await project.locator('.issue-row[data-issue-id="1"] .issue-open').click();
+  await page.locator("#issue-parent").click();
+  const input = page.getByRole("combobox", { name: "Search parent issues" });
+  const list = page.locator(".picker-popup [role=listbox]");
+  const options = list.getByRole("option");
+  await expect(input).toBeFocused();
+  await expect(options.first()).toHaveAttribute("aria-setsize", "149");
+  expect(await options.count()).toBeLessThan(30);
+  await list.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await expect(list.getByRole("option", { name: "Task 150", exact: true })).toBeInViewport();
+  await input.fill("missing");
+  await expect(page.getByText("No matches", { exact: true })).toBeVisible();
+  await input.clear();
+  await input.press("End");
+  const last = list.locator('[aria-posinset="149"]');
+  await expect(last).toBeInViewport();
+  await expect(input).toHaveAttribute("aria-activedescendant", await last.getAttribute("id"));
+  await input.fill("Task 137");
+  await expect(options).toHaveCount(1);
+  await input.press("ArrowDown");
+  await input.press("Enter");
+  await expect(project.locator(".issue-parent-line")).toContainText("Task 137");
+});
 
 test("Overview only shows the scrollbar while scrolling, even under the pointer", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 480 });
@@ -114,7 +204,6 @@ async function expectWorkspaceEditor(page) {
   const bar = page.locator("#project-page > .project-header");
   await expect(bar.locator("#project-issue-dialog-title")).toBeVisible();
   await expect(bar.getByRole("button", { name: "Issue actions", exact: true })).toBeVisible();
-  await expect(bar.locator(".issue-copy-id")).toBeVisible();
   await expect(bar.locator("#project-issue-dialog-title button")).toHaveAccessibleDescription("Back to issues");
   await expect(bar.locator("#project-issue-dialog-title button")).not.toHaveAttribute("aria-haspopup");
   expect(await bar.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
@@ -144,8 +233,9 @@ for (const colorScheme of ["light", "dark"]) test(`project tab hover leaves the 
   await activity.hover();
   const hovered = await style(activity);
   const brightness = state => state.background.match(/\d+/g).slice(0, 3).reduce((sum, channel) => sum + Number(channel), 0);
-  expect(brightness(idle)).toBeGreaterThan(brightness(hovered));
-  expect(brightness(hovered)).toBeGreaterThan(brightness(selected));
+  const [darker, lighter] = colorScheme === "dark" ? [idle, selected] : [selected, idle];
+  expect(brightness(darker)).toBeLessThan(brightness(hovered));
+  expect(brightness(hovered)).toBeLessThan(brightness(lighter));
   expect(idle.color).not.toBe(selected.color);
   expect(hovered.border).not.toBe(idle.border);
   expect(hovered.box).toEqual(idle.box);
@@ -171,7 +261,10 @@ for (const colorScheme of ["light", "dark"]) test(`project tab hover leaves the 
     expect(surface(await style(draft.locator(selector)))).toEqual(surface(idle));
   }
   await page.keyboard.press("Escape");
-  await activity.click();
+  await activity.hover();
+  await page.mouse.down();
+  expect(surface(await style(activity))).toEqual(surface(selected));
+  await page.mouse.up();
   await page.mouse.move(0, 0);
   const active = await style(activity);
   await activity.hover();
@@ -239,12 +332,18 @@ for (const width of [1440, 390]) test(`project resource links restore tabs, mile
   await page.route("**/api/project?*", async route => { await held.promise; await route.continue(); }, { times: 1 });
   await page.reload();
   await expect(project.getByRole("status", { name: "Loading issue" })).toBeVisible();
-  await expect(project.locator("#project-issue-dialog-title")).toHaveText("PAYMENTS-1");
+  await expect(project.locator("#project-issue-dialog-title")).toHaveText("Issue");
   await expect(project.locator(".project-view-bar")).toBeHidden();
   await expect(project.locator("#missing-issue")).toHaveCount(0);
   held.resolve();
   await expect(page.getByLabel("Issue title")).toHaveValue("Rollout");
+  // A fresh permalink doesn't mount the covered list until it is opened.
+  await expect(rows).toHaveCount(0);
+  await issueAction(page, "Back to issues");
+  await expect(page).toHaveURL(`${base}/i`);
   await expect(rows).toHaveCount(2);
+  await rollout.locator(".issue-open").click();
+  await expect(page.getByLabel("Issue title")).toHaveValue("Rollout");
   await project.locator("#project-heading button").click();
   await expect(page).toHaveURL(base);
   await expect(page.locator("#project-issue-dialog")).toBeHidden();
@@ -282,7 +381,7 @@ for (const width of [1440, 390]) test(`returning from a session or another proje
     const icon = el.querySelector(".project-emblem").getBoundingClientRect();
     const name = el.querySelector(".project-crumb > span:last-child").getBoundingClientRect();
     const arrow = el.querySelector(".icon-forward").getBoundingClientRect();
-    const title = el.querySelector(".session-panel-title, #project-issue-dialog-title").getBoundingClientRect();
+    const title = el.querySelector(".session-panel-title, .issue-crumb").getBoundingClientRect();
     return { icon: icon.x, name: name.x, before: arrow.x - name.right, after: title.x - arrow.right };
   });
   async function visitSession(viaCrumb = false) {
@@ -317,7 +416,7 @@ for (const width of [1440, 390]) test(`returning from a session or another proje
   await page.getByRole("option", { name: "Todo", exact: true }).click();
   await filter.click();
   const rowToggle = project.getByRole("button", { name: "Sub-issues of Work 15", exact: true });
-  await rowToggle.click();
+  await expectDisclosure(rowToggle, project.locator(".issue-branch").first(), false);
   await expect(project.locator(".issue-row")).toHaveCount(30);
   const pane = project.locator(width > 720 ? ".issue-browser" : "#project-content");
   await pane.evaluate(el => { el.scrollTop = 240; });
@@ -349,7 +448,7 @@ for (const width of [1440, 390]) test(`returning from a session or another proje
   await rowToggle.click();
   await expect(project.locator(".issue-row")).toHaveCount(31);
   const todo = project.getByRole("button", { name: "Toggle Todo issues" });
-  await todo.click();
+  await expectDisclosure(todo, project.locator('.issue-group[data-status="Todo"] .issue-list'), false);
   await visitSession();
   await expect(todo).toHaveAttribute("aria-expanded", "false");
   await expect(project.locator(".issue-row")).toHaveCount(0);
@@ -687,6 +786,7 @@ test("issue Markdown places pasted images at the caret, preserves legacy images 
   const after = (await read()).plan.issues[0];
   expect(after.description).toBe("## Results\n\nBeforeAfter\n\n![old.png](abr-image:1)");
   expect(after.images).toEqual(issue.images);
+  expect(after.activity).toEqual(issue.activity);
   const drop = await body.locator("p").first().boundingBox();
   await body.evaluate((el, { png, drop }) => {
     const dataTransfer = new DataTransfer();
@@ -722,6 +822,7 @@ test("issue property highlights hug their values without moving adjacent control
   const idle = await priority.evaluate(el => getComputedStyle(el).backgroundColor);
   await priority.hover();
   await expect(priority).not.toHaveCSS("background-color", idle);
+  const hover = await priority.evaluate(el => getComputedStyle(el).backgroundColor);
   expect(await priority.boundingBox()).toEqual(before);
   await page.screenshot({ path: info.outputPath("property-hover.png"), animations: "disabled" });
   await page.mouse.move(column.x + column.width - 5, before.y + before.height / 2);
@@ -745,10 +846,28 @@ test("issue property highlights hug their values without moving adjacent control
   await expect(status).toBeFocused();
   await expect(status).toHaveCSS("outline-style", "none");
   await priority.click();
+  const expanded = await priority.evaluate(el => getComputedStyle(el).backgroundColor);
   await page.getByRole("option", { name: "High", exact: true }).click();
   await expect(priority).toHaveText("High");
   expect((await priority.boundingBox()).width).toBeLessThan(before.width);
-  expect((await properties.locator(".select-search-control").boundingBox()).x).toBe(before.x);
+  const assign = properties.getByRole("combobox", { name: "Assign session" });
+  const pill = assign.locator("..");
+  const start = properties.getByRole("button", { name: "Start session" });
+  await expect(start).toHaveText("New");
+  await expect(start).toHaveCSS("background-color", idle);
+  await start.hover();
+  await expect(start).toHaveCSS("background-color", hover);
+  await page.mouse.down();
+  await expect(start).toHaveCSS("background-color", expanded);
+  await page.mouse.move(column.x + column.width - 5, before.y);
+  await page.mouse.up();
+  expect((await pill.boundingBox()).x).toBe(before.x);
+  await expect(pill).toHaveCSS("background-color", idle);
+  await assign.hover();
+  await expect(pill).toHaveCSS("background-color", hover);
+  await assign.click();
+  await expect(assign).toHaveAttribute("aria-expanded", "true");
+  await expect(pill).toHaveCSS("background-color", expanded);
 });
 
 test("issue autosave keeps fields interactive, queues newer edits and retries failed writes", async ({ page, request }) => {
@@ -781,6 +900,7 @@ test("issue autosave keeps fields interactive, queues newer edits and retries fa
     expect((await read()).title).toBe("Build");
   } finally { held.resolve(); }
   await expect.poll(read).toMatchObject({ title: "Latest draft", priority: "High", description: "Still typing" });
+  expect((await read()).activity.map(entry => entry.text)).toEqual(["Updated title", "Updated title, priority to High"]);
   await expect(body).toBeFocused();
   await page.route("**/api/project", route => route.fulfill({ status: 503, json: { error: "Unavailable" } }), { times: 1 });
   await title.fill("Keep me");
@@ -976,7 +1096,20 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await activate(button("Board"));
     await activate(button("Display options"));
     await activate(button("Filter issues"));
-    await select("filter-status", "Todo");
+    const filters = page.getByRole("dialog", { name: "Filter issues" });
+    await expectMenuSpacing(filters.locator(".filter-fields .context-item"));
+    const status = filters.locator("#issue-filter-status");
+    if (phone) await status.tap();
+    else await status.hover();
+    const options = filters.locator(".filter-choices");
+    await expectMenuSpacing(options.getByRole("option"));
+    const boundsFilter = await filters.boundingBox(), choices = await options.boundingBox();
+    if (!phone) expect(choices.x + choices.width).toBeLessThanOrEqual(boundsFilter.x + 1);
+    expect(choices.x).toBeGreaterThanOrEqual(0);
+    expect(choices.x + choices.width).toBeLessThanOrEqual(width);
+    await page.screenshot({ path: info.outputPath("project-issue-filter.png"), animations: "disabled" });
+    await options.getByRole("combobox").fill("tod");
+    await activate(options.getByRole("option", { name: "Todo", exact: true }));
     await select("filter-milestone", "Beta");
     await expect(page.locator("#issue-filter-milestone .milestone-mark")).toBeVisible();
     await expect(names).toHaveText(["Parent"]);
@@ -1304,6 +1437,10 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await expect(toggle).toHaveAttribute("aria-expanded", String(!phone));
     if (phone) await toggle.tap();
     await expect(panel.locator("dd")).toHaveText(["3", "1", "1"]);
+    const progress = panel.getByRole("button", { name: "Toggle progress" });
+    const stats = panel.locator(".plan-section-body:has(.issue-stats)");
+    await expectDisclosure(progress, stats, false);
+    await expectDisclosure(progress, stats, true);
     await panel.getByRole("button", { name: /Project priority/ }).click();
     await page.getByRole("option", { name: "High", exact: true }).click();
     await expect(project.locator(".project-details")).toHaveAttribute("aria-busy", "false");
@@ -1337,7 +1474,7 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     const parent = { id: 1, title: "Rollout", status: "Done", priority: "None", description: "", labels: [],
       milestoneId: milestones[0].id, sessionIds: [], relations: [], activity: [] };
     const child = { ...parent, id: 2, parentId: 1, title: "Smoke test", status: "Todo", milestoneId: undefined };
-    data.plan = { nextIssue: 5, milestones, resources: [], updates: [], issues: [parent, child,
+    data.plan = { nextIssue: 5, milestones, resources: [], updates: [], issues: [parent, { ...child, description: "Check rollout.\n\n".repeat(60) },
       { ...child, id: 3, title: "Design", status: "Done" }, { ...child, id: 4, title: "Old plan", status: "Canceled" }] };
     expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
     const project = await openProject(page);
@@ -1349,19 +1486,77 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await expect(toggle).toContainText("1/2");
     const row = detail.getByLabel("Open issue Smoke test");
     await expect(row).toHaveText("Smoke test");
-    await activate(toggle);
+    await expectDisclosure(toggle, detail.locator(".sub-issue-list"), false);
     await expect(row).toBeHidden();
-    await activate(toggle);
+    await expectDisclosure(toggle, detail.locator(".sub-issue-list"), true);
     await page.screenshot({ path: info.outputPath("sub-issues.png"), animations: "disabled" });
+    const status = detail.getByRole("button", { name: "Status of Smoke test" });
+    await activate(status.locator(".issue-symbol"));
+    const menu = page.getByRole("listbox", { name: "Status of Smoke test" });
+    await expect(menu.getByRole("option", { name: "Todo" })).toHaveAttribute("aria-selected", "true");
+    await page.screenshot({ path: info.outputPath("sub-issue-status.png"), animations: "disabled", fullPage: true });
+    await activate(menu.getByRole("option", { name: "Done" }));
+    await expect(toggle).toContainText("2/2");
+    await expect(detail.locator("#issue-title")).toHaveValue("Rollout");
+    await expect.poll(async () => (await (await request.get(projectUrl, { headers })).json()).plan.issues[1]).toMatchObject({
+      status: "Done", parentId: 1, activity: [{ text: "Changed status from Todo to Done" }],
+    });
     await activate(row);
     const line = detail.locator(".issue-parent-line");
+    const header = project.locator("#project-issue-header");
+    const parentCrumb = header.getByRole("button", { name: "Rollout", exact: true });
+    await expect(parentCrumb).toBeVisible();
+    await expect(header.locator(".icon-forward")).toHaveCount(2);
+    await expect(header.locator(".issue-crumb .project-crumb")).toHaveText(["Rollout", "Smoke test"]);
+    await expect(header).not.toContainText("PAYMENTS-");
+    await expect(header.locator(".issue-symbol")).toHaveCount(2);
+    await page.screenshot({ path: info.outputPath("sub-issue-header.png"), fullPage: true, animations: "disabled" });
+    const currentTitle = header.locator("#project-issue-dialog-title .project-crumb");
+    await expect(header.getByRole("button", { name: "Smoke test", exact: true })).toHaveCount(0);
+    const scroll = phone ? detail : detail.locator(".issue-main");
+    await expect.poll(() => scroll.evaluate(el => { el.scrollTop = 160; return el.scrollTop; })).toBe(160);
+    await activate(currentTitle);
+    await expect(detail).toHaveAttribute("data-issue-id", "2");
+    expect(await scroll.evaluate(el => el.scrollTop)).toBe(160);
+    if (phone) {
+      const copy = header.locator(".issue-crumb:not(.issue-parent-crumb) .issue-copy-id");
+      await copy.tap();
+      await expect(copy).toHaveAccessibleName("Issue ID copied");
+      expect(await scroll.evaluate(el => el.scrollTop)).toBe(160);
+    }
+    if (!phone) {
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+      for (const [index, key] of ["PAYMENTS-1", "PAYMENTS-2"].entries()) {
+        const crumb = header.locator(".issue-crumb").nth(index);
+        const title = crumb.locator(".project-crumb");
+        const copy = crumb.locator(".issue-copy-id");
+        const box = await title.boundingBox();
+        await expect(copy).toHaveCSS("opacity", "0");
+        await title.hover({ position: { x: 8, y: 14 } });
+        await expect(title.locator("span")).toHaveCSS("cursor", "default");
+        await expect(copy).toHaveCSS("opacity", "1");
+        expect(await title.boundingBox()).toEqual(box);
+        const overlay = await copy.boundingBox();
+        expect(overlay.x + overlay.width).toBeCloseTo(box.x + box.width, 0);
+        await copy.click();
+        await expect(copy).toHaveAccessibleName("Issue ID copied");
+        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(key);
+        await expect(detail.locator("#issue-title")).toHaveValue("Smoke test");
+        await detail.hover();
+        await expect(copy).toHaveCSS("opacity", "0");
+      }
+    }
+    await activate(parentCrumb);
+    await expect(detail.locator("#issue-title")).toHaveValue("Rollout");
+    await expect(header.locator(".icon-forward")).toHaveCount(1);
+    await activate(row);
     await activate(line.getByText("Sub-issue of", { exact: true }));
     await expect(page.getByRole("combobox", { name: "Search parent issues" })).toHaveCount(0);
     await expect(line.getByRole("button")).toHaveCount(1);
     await expect(line.locator(".issue-key")).toHaveText("PAYMENTS-1");
     expect(await line.locator(".issue-key").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await expect(line.locator(".issue-symbol")).toHaveAttribute("data-status", "Done");
-    await expect(line.locator(".sub-issue-progress")).toHaveText("1/2");
+    await expect(line.locator(".sub-issue-progress")).toHaveText("2/2");
     await expect(detail.locator(".issue-properties #issue-parent")).toHaveCount(0);
     const field = detail.locator("#issue-milestone");
     await expect(field).toHaveText("Release");
@@ -1382,7 +1577,94 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await activate(detail.locator("#issue-parent"));
     await activate(page.getByRole("option", { name: "None", exact: true }));
     await expect(line).toBeHidden();
+    await expect(parentCrumb).toHaveCount(0);
     await expect(field).toHaveText("Set milestone");
+  });
+
+  test("long issue activity scrolls with the issue and keeps the comment editor reachable", async ({ page, request }, info) => {
+    const data = await (await request.get(projectUrl, { headers })).json();
+    const activity = Array.from({ length: 100 }, (_, i) => ({
+      kind: i % 4 === 1 ? "comment" : "change",
+      text: i === 1 ? `Checked the preview\n${"A".repeat(240)}` : i % 4 === 1 ? "Ready for review" : "Updated status to In progress",
+      at: new Date(Date.UTC(2026, 0, 1, 10, i)).toISOString(),
+    }));
+    const labels = phone ? [] : Array.from({ length: 20 }, (_, i) => `Release candidate review ${i}`);
+    const issue = { id: 1, title: "Review the preview", status: "Todo", priority: "None", description: "",
+      sessionIds: [], relations: [], labels, activity };
+    data.plan = { nextIssue: 2, milestones: [], issues: [issue], resources: [], updates: [] };
+    expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+    const project = await openProject(page);
+    await project.getByRole("tab", { name: "Issues" }).click();
+    await project.getByRole("button", { name: `Open issue ${issue.title}` }).click();
+    const detail = project.locator("#issue-detail");
+    const entries = detail.locator("#issue-entries");
+    const input = detail.getByLabel("Issue comment");
+    const submit = detail.getByRole("button", { name: "Comment", exact: true });
+    await expect(entries.locator("li")).toHaveCount(100);
+    await expect(entries.locator("li").first()).toBeInViewport();
+    await expect(input).not.toBeInViewport();
+    expect(await entries.evaluate(el => el.clientHeight > innerHeight && el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+    expect(await detail.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath("activity-start.png"), animations: "disabled" });
+    const properties = detail.locator(".issue-properties");
+    const main = detail.locator(".issue-main");
+    if (!phone) {
+      const status = detail.locator("#issue-status");
+      const initial = await status.boundingBox();
+      await entries.locator("li").first().hover();
+      await page.mouse.wheel(0, 120);
+      await expect.poll(() => main.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+      expect(await status.boundingBox()).toEqual(initial);
+      const offset = await main.evaluate(el => el.scrollTop);
+      await properties.hover();
+      await page.mouse.wheel(0, 160);
+      await expect.poll(() => properties.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+      await expect(main).toHaveJSProperty("scrollTop", offset);
+    }
+    const propertyOffset = await properties.evaluate(el => el.scrollTop);
+    const jump = detail.getByRole("button", { name: "Jump to comment" });
+    if (phone) await jump.tap(); else await jump.click();
+    await expect(properties).toHaveJSProperty("scrollTop", propertyOffset);
+    if (phone) await expect(properties).not.toBeInViewport();
+    await expect(input).toBeFocused();
+    await expect(submit).toBeInViewport({ ratio: 1 });
+    await expect(submit).toBeDisabled();
+    const bar = detail.locator(".issue-comment");
+    const compact = await bar.boundingBox();
+    const empty = await input.boundingBox();
+    const arrow = await submit.boundingBox();
+    expect(compact.height).toBeLessThanOrEqual(50);
+    expect(arrow.width).toBe(arrow.height);
+    expect(arrow.x).toBeGreaterThan(empty.x + empty.width);
+    expect(arrow.y + arrow.height / 2).toBeCloseTo(empty.y + empty.height / 2, 0);
+    await expect(submit).toHaveText("");
+    await expect(submit.locator(".icon-arrow-up")).toBeVisible();
+    await page.screenshot({ path: info.outputPath("comment-empty.png"), animations: "disabled" });
+    await input.fill("Verified on desktop");
+    await expect(submit).toBeEnabled();
+    await input.press("Enter");
+    await input.pressSequentially("and mobile.");
+    const editor = await input.boundingBox();
+    expect(editor.height).toBeGreaterThan(empty.height);
+    const send = await submit.boundingBox();
+    expect(send.y + send.height).toBeCloseTo(editor.y + editor.height, 0);
+    if (!phone) await submit.hover();
+    expect((await submit.boundingBox()).width).toBe(arrow.width);
+    await page.screenshot({ path: info.outputPath("comment-ready.png"), animations: "disabled" });
+    if (phone) {
+      const box = await submit.boundingBox();
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height + 6);
+    } else await input.press("Control+Enter");
+    await expect(input).toHaveValue("");
+    expect((await bar.boundingBox()).height).toBe(compact.height);
+    await expect(submit).toBeDisabled();
+    await expect(entries.locator("li").last()).toHaveText(/Verified on desktop\s+and mobile\./);
+    await expect(entries.locator("li").last()).toBeInViewport({ ratio: 1 });
+    await expect(submit).toBeInViewport({ ratio: 1 });
+    await expect(properties).toHaveJSProperty("scrollTop", propertyOffset);
+    await expect(entries.locator("li").first()).toContainText("Checked the preview");
+    expect(await detail.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath("activity-comment.png"), animations: "disabled" });
   });
 
   test("issue detail fits short descriptions and groups consecutive changes by minute", async ({ page, request }, info) => {
@@ -1416,7 +1698,7 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await expect(projectHeader.locator(".project-emblem")).toBeVisible();
     expect(await headerPositions()).toEqual(beforeIssue);
     if (!phone) {
-      const crumb = projectHeader.locator(".issue-crumb-summary");
+      const crumb = projectHeader.locator("#project-issue-dialog-title");
       await crumb.hover();
       await expect(crumb).not.toHaveAttribute("title");
       const projectCrumb = projectHeader.locator("#project-heading .project-crumb");
@@ -1444,20 +1726,8 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await checkLabelSizing(dialog.getByLabel("Issue labels", { exact: true }), activate);
     await activate(dialog.locator("#issue-title"));
     await page.evaluate(() => document.fonts.ready);
-    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-    const copy = projectHeader.locator(".issue-copy-id");
-    const checkCopy = async () => {
-      const heading = projectHeader.getByRole("heading", { name: "PAYMENTS-1" });
-      expect(await heading.locator(".project-crumb > span").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-      const key = await heading.boundingBox();
-      const box = await copy.boundingBox();
-      expect(box.x - key.x - key.width).toBeCloseTo(4, 0);
-      expect(box.y + box.height / 2).toBeCloseTo(key.y + key.height / 2, 0);
-      await page.evaluate(() => navigator.clipboard.writeText(""));
-      await activate(copy);
-      await expect(copy).toHaveAccessibleName("Issue ID copied");
-      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("PAYMENTS-1");
-    };
+    const heading = projectHeader.getByRole("heading", { name: issue.title });
+    expect(await heading.locator(".project-crumb > span").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     const description = await dialog.locator(".project-markdown p").boundingBox();
     const status = await dialog.locator("#issue-status").boundingBox();
     await expect(dialog.getByRole("button", { name: "Properties", exact: true })).toHaveCount(0);
@@ -1471,19 +1741,20 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     const milestoneField = dialog.locator("#issue-milestone");
     await expect(milestoneField).toHaveText("Frontend");
     await expect(milestoneField).toBeVisible();
-    if (!phone) await milestoneField.hover();
-    await expect(milestoneField).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-    await expect(milestoneField).toHaveCSS("border-width", "0px");
-    await expect(milestoneField).toHaveCSS("box-shadow", "none");
     await expect(dialog.locator("#issue-due-date")).toBeVisible();
     const addChild = dialog.getByLabel("Add sub-issue", { exact: true });
-    await expect(addChild).toHaveCSS("font-weight", "400");
-    await expect(addChild).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    const chipStyle = el => {
+      const { backgroundColor, border, borderRadius, height } = getComputedStyle(el);
+      return { backgroundColor, border, borderRadius, height };
+    };
+    const chip = await dialog.locator("#issue-status").evaluate(chipStyle);
+    for (const control of [milestoneField, addChild, dialog.getByLabel("Add issue images"), dialog.getByLabel("Start session")]) {
+      expect(await control.evaluate(chipStyle)).toEqual(chip);
+    }
     if (!phone) {
       const idle = await addChild.boundingBox();
       await addChild.hover();
-      await expect(addChild).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-      await expect(addChild).toHaveCSS("border-color", "rgba(0, 0, 0, 0)");
+      await expect(addChild).not.toHaveCSS("background-color", chip.backgroundColor);
       expect(await addChild.boundingBox()).toEqual(idle);
     }
     await activate(addChild);
@@ -1491,10 +1762,9 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await expect(child.getByLabel("Sub-issue title")).toBeFocused();
     await expect(child.getByLabel("Issue milestone")).toBeDisabled();
     if (!phone) await child.getByLabel("Sub-issue title").hover();
-    for (const control of [addChild, child.locator("#sub-issue-status")]) {
-      await expect(control).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-      await expect(control).toHaveCSS("box-shadow", "none");
-    }
+    await expect(addChild).not.toHaveCSS("background-color", chip.backgroundColor);
+    await expect(child.locator("#sub-issue-status")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(child.locator("#sub-issue-status")).toHaveCSS("box-shadow", "none");
     await expect(child).toHaveCSS("background-color", "rgb(255, 255, 255)");
     await page.screenshot({ path: info.outputPath("inline-sub-issue-light.png"), animations: "disabled" });
     await page.emulateMedia({ colorScheme: "dark" });
@@ -1518,7 +1788,29 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await page.emulateMedia({ colorScheme: "light" });
     await expect(dialog.locator(".issue-activity li span")).toHaveText(issue.activity.map(entry => entry.text));
     await expect(dialog.locator(".issue-activity time")).toHaveCount(1);
-    await checkCopy();
+    const headerStatus = projectHeader.getByRole("button", { name: `Status of ${issue.title}` });
+    await expect(headerStatus.locator(".issue-symbol")).toHaveAttribute("data-status", "In progress");
+    if (!phone) {
+      await headerStatus.hover();
+      const icon = await headerStatus.boundingBox();
+      const highlight = await headerStatus.evaluate(el => {
+        const style = getComputedStyle(el, "::before");
+        return [parseFloat(style.width), parseFloat(style.height)];
+      });
+      expect(highlight[0]).toEqual(highlight[1]);
+      expect(highlight[0]).toBeLessThan(icon.width);
+      expect(icon.width).toBeGreaterThanOrEqual(28);
+      const summary = await heading.boundingBox();
+      expect(summary.x).toBeCloseTo(icon.x + icon.width, 0);
+    }
+    await activate(headerStatus.locator(".issue-symbol"));
+    const statusMenu = page.getByRole("listbox", { name: `Status of ${issue.title}` });
+    await expect(statusMenu).toBeVisible();
+    await page.screenshot({ path: info.outputPath("header-status.png"), fullPage: true, animations: "disabled" });
+    await activate(statusMenu.getByRole("option", { name: "In review" }));
+    await expect(dialog.locator("#issue-status")).toHaveAttribute("data-value", "In review");
+    await expect(headerStatus.locator(".issue-symbol")).toHaveAttribute("data-status", "In review");
+    await expect.poll(async () => (await (await request.get(projectUrl, { headers })).json()).plan.issues[0].status).toBe("In review");
     const picker = page.waitForEvent("filechooser");
     await activate(dialog.getByLabel("Add issue images"));
     expect((await picker).isMultiple()).toBe(true);
@@ -1745,6 +2037,52 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     }
   });
 
+  test("issue labels allow project suggestions and new comma-separated values", async ({ page, request }, info) => {
+    const data = await (await request.get(projectUrl, { headers })).json();
+    data.plan = { nextIssue: 2, milestones: [], resources: [], updates: [], issues: [
+      { id: 1, title: "Existing", status: "Todo", priority: "None", description: "",
+        labels: ["Frontend", "Backend", "Design"], sessionIds: [], relations: [], activity: [] },
+    ] };
+    expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+    const project = await openProject(page);
+    const activate = locator => phone ? locator.tap() : locator.click();
+    await activate(project.getByRole("tab", { name: "Issues" }));
+    await activate(project.getByLabel("New issue", { exact: true }));
+    const dialog = page.locator("#project-issue-dialog");
+    const input = dialog.getByRole("combobox", { name: "Issue labels" });
+    const options = page.getByRole("option");
+    await dialog.getByLabel("Issue title").fill("Check labels");
+    await activate(input);
+    await expect(input).not.toHaveAttribute("list");
+    await expect(input).toHaveAttribute("autocomplete", "off");
+    await expect(options).toHaveText(["Backend", "Design", "Frontend"]);
+    await expectMenuSpacing(options);
+    await page.screenshot({ fullPage: true, path: info.outputPath("label-choices.png"), animations: "disabled" });
+    await input.fill("发布, end");
+    await expect(options).toHaveText(["Backend", "Frontend"]);
+    await activate(options.last());
+    await expect(input).toHaveValue("");
+    await expect(dialog.getByLabel("Remove label 发布")).toBeVisible();
+    await expect(dialog.getByLabel("Remove label Frontend")).toBeVisible();
+    await activate(input);
+    await expect(options).toHaveText(["Backend", "Design"]);
+    await input.fill("des");
+    await input.press("ArrowDown");
+    await input.press("Enter");
+    await expect(dialog.getByLabel("Remove label Design")).toBeVisible();
+    await input.fill("New label");
+    await input.press("Enter");
+    await expect(dialog.getByLabel("Remove label New label")).toBeVisible();
+    await activate(dialog.getByRole("button", { name: "Create issue", exact: true }));
+    await activate(project.getByLabel("Open issue Check labels"));
+    await activate(input);
+    await expect(options).toHaveText(["Backend"]);
+    await input.fill("ba");
+    await activate(options.first());
+    await expect.poll(async () => (await (await request.get(projectUrl, { headers })).json()).plan.issues[1]?.labels)
+      .toEqual(["发布", "Frontend", "Design", "New label", "Backend"]);
+  });
+
   test("new issue pickers keep optional properties compact and persist both dependency directions", async ({ page, request }, info) => {
     const data = await (await request.get(projectUrl, { headers })).json();
     const milestone = { id: crypto.randomUUID(), title: "First release" };
@@ -1776,45 +2114,43 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await activate(dialog.locator("#issue-milestone"));
     await expect(dialog.getByRole("option", { name: "First release" }).locator(".icon-check")).toBeVisible();
     await search.press("Escape");
-    for (const [type, title] of [["Parent issue", "Roadmap"], ["Blocked by", "Design"], ["Blocks", "Publish"]]) {
+    const parent = button("Parent issue");
+    await expect(parent).toBeVisible();
+    expect(await dialog.getByLabel("Issue labels").evaluate(input => {
+      const chips = input.closest(".issue-chips");
+      const parent = chips.querySelector("#issue-parent");
+      const more = chips.querySelector('button[aria-label="More properties"]');
+      return !!(parent.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING) && chips.lastElementChild === more;
+    })).toBe(true);
+    await activate(parent);
+    await expect(search).toHaveAccessibleName("Search parent issues");
+    await search.fill("Roadmap");
+    const option = dialog.getByRole("option", { name: /^Roadmap/ });
+    const text = option.locator(".select-icon-label > span");
+    await expect(text).toHaveCSS("text-overflow", "ellipsis");
+    expect(await text.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+    await search.fill(await option.getAttribute("title"));
+    await expect(option).toBeVisible();
+    await page.screenshot({ path: info.outputPath("issue-picker.png"), animations: "disabled" });
+    await activate(option);
+    for (const [type, title] of [["Blocked by", "Design"], ["Blocks", "Publish"]]) {
       const before = await dialog.boundingBox();
       await activate(button("More properties"));
       await expect(button(type)).toBeVisible();
+      await expect(dialog.locator(".picker-popup").getByRole("button", { name: "Parent issue" })).toHaveCount(0);
       expect(await dialog.boundingBox()).toEqual(before);
-      if (type === "Parent issue") {
-        const due = dialog.locator(".project-due");
-        const parent = button(type);
-        await expectMenuSpacing(dialog.locator(".picker-popup .context-item"));
-        await expect(dialog.getByLabel("Due date")).not.toBeFocused();
-        if (!phone) {
-          await due.hover();
-          await parent.hover();
-          await expect(due).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-          await expect(parent).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-        }
-        await page.screenshot({ path: info.outputPath("issue-more.png"), animations: "disabled" });
-        await activate(button("Related issue"));
-        await activate(button("Back"));
-      }
+      await expectMenuSpacing(dialog.locator(".picker-popup .context-item"));
+      await expect(dialog.getByLabel("Due date")).not.toBeFocused();
       await activate(button(type));
       await expect(search).toBeFocused();
       await search.fill(title);
       const option = dialog.getByRole("option", { name: new RegExp(`^${title}`) });
       await expect(option.locator(".issue-symbol")).toHaveAttribute("data-status", "Todo");
-      if (type === "Parent issue") {
-        const text = option.locator(".select-icon-label > span");
-        await expect(text).toHaveCSS("text-overflow", "ellipsis");
-        expect(await text.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
-        const key = await option.getAttribute("title");
-        await search.fill(key);
-        await expect(option).toBeVisible();
-        await page.screenshot({ path: info.outputPath("issue-picker.png"), animations: "disabled" });
-      }
       await activate(option);
     }
     await activate(dialog.locator("#issue-parent"));
     await activate(dialog.getByRole("option", { name: "None", exact: true }));
-    await expect(dialog.locator("#issue-parent")).toHaveCount(0);
+    await expect(parent).toHaveText("Parent issue");
     await activate(button("Create issue"));
     await expect(dialog).toBeHidden();
     await expect(project.locator(".project-details")).toHaveAttribute("aria-busy", "false");
@@ -2059,6 +2395,7 @@ test("planning retains failed edits, counts inherited work once and generates an
   await expect(button("Filter by Release")).toHaveAttribute("aria-pressed", "true");
   await button("New issue").click();
   const dialog = page.locator("#project-issue-dialog");
+  await expect(dialog.getByLabel("Issue milestone")).toHaveText("Release");
   await dialog.getByLabel("Issue title").fill("Rollout");
   await dialog.getByLabel("Issue labels").fill("release, api");
   await dialog.getByRole("button", { name: "Create issue" }).click();
@@ -2067,6 +2404,7 @@ test("planning retains failed edits, counts inherited work once and generates an
   await dialog.getByLabel("Issue comment").fill("Unposted parent comment");
   await button("Add sub-issue").click();
   const child = dialog.getByRole("region", { name: "New sub-issue" });
+  await expect(child.getByLabel("Parent issue")).toHaveText("Rollout");
   await expect(child.getByLabel("Issue milestone")).toHaveText("Release");
   await expect(child.getByLabel("Issue milestone")).toBeDisabled();
   await expect(child.getByLabel("Issue milestone").locator(".milestone-mark")).toBeVisible();
@@ -2867,6 +3205,45 @@ test("return and Escape protect untitled edits and restore the document opener",
   await expect(dialog).toBeHidden();
 });
 
+test.describe("Home Screen tablet", () => {
+  test.use({ viewport: { width: 1180, height: 820 }, isMobile: true, hasTouch: true, colorScheme: "dark" });
+
+  test("issue header keeps a solid status bar edge across rotation", async ({ page, request }, info) => {
+    await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
+    const data = await (await request.get(projectUrl, { headers })).json();
+    const issue = { id: 1, title: "Project UI", status: "In progress", priority: "None", description: "",
+      labels: [], sessionIds: [], relations: [], activity: [] };
+    data.plan = { nextIssue: 2, milestones: [], issues: [issue], resources: [], updates: [] };
+    expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+    const project = await openProject(page);
+    await project.getByRole("tab", { name: "Issues" }).tap();
+    await project.getByLabel("Open issue Project UI").tap();
+    await expect(project.locator("#project-issue-dialog-title")).toHaveText(issue.title);
+    await expect(page.locator('meta[name="apple-mobile-web-app-status-bar-style"]')).toHaveAttribute("content", "default");
+    for (const [width, height, inset] of [[1180, 820, 0], [820, 1180, 24]]) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(top => document.documentElement.style.setProperty("--canvas-top", `${top}px`), inset);
+      await expect(page.locator("html")).toHaveAttribute("data-compact", String(width === 820));
+      // The native blur isn't drawn by Playwright. Check the surface WebKit samples instead.
+      const edge = await page.evaluate(() => {
+        for (let el = document.elementFromPoint(innerWidth / 2, 4); el; el = el.parentElement) {
+          const style = getComputedStyle(el);
+          if (!["sticky", "fixed"].includes(style.position)) continue;
+          const { x, y, width } = el.getBoundingClientRect();
+          return { x, y, width, color: style.backgroundColor };
+        }
+      });
+      const color = await page.locator("html").evaluate(el => getComputedStyle(el).backgroundColor);
+      expect(edge).toEqual({ x: 0, y: 0, width, color });
+      expect((await project.locator(".project-header").boundingBox()).y).toBe(inset);
+      await page.screenshot({ path: info.outputPath(`tablet-issue-${width}.png`), animations: "disabled", fullPage: true });
+      await project.getByRole("button", { name: "Issue actions" }).tap();
+      await expect(page.getByRole("menuitem", { name: "Delete issue" })).toBeVisible();
+      await page.keyboard.press("Escape");
+    }
+  });
+});
+
 test.describe("project phone", () => {
   test.use({ viewport: { width: 402, height: 874 }, isMobile: true, hasTouch: true });
 
@@ -2896,7 +3273,7 @@ test.describe("project phone", () => {
     expect(await positions(header)).toEqual(session.slice(0, 2));
     await panel.getByRole("tab", { name: "Issues" }).tap();
     await panel.getByLabel(`Open issue ${issue.title}`).tap();
-    await expect(panel.locator("#project-issue-dialog-title")).toHaveText("ABR-64");
+    await expect(panel.locator("#project-issue-dialog-title")).toHaveText(issue.title);
     expect((await positions(header)).slice(0, 3)).toEqual(session);
     const [name, key] = await panel.locator("#project-heading, #project-issue-dialog-title").evaluateAll(nodes =>
       nodes.map(node => {
@@ -2946,7 +3323,7 @@ test.describe("project phone", () => {
       .every(node => node.scrollWidth <= node.clientWidth && node.scrollLeft === 0))).toBe(true);
   });
 
-  test("phone planning keeps long content inside the panel and confines horizontal scrolling to the board", async ({ page }, info) => {
+  test("phone planning keeps long content inside the panel and confines horizontal scrolling to the board", async ({ page, request }, info) => {
     const project = await openProject(page);
     const tap = name => page.getByRole("button", { name, exact: true }).tap();
     const title = "移动端布局" + "X".repeat(120);
@@ -2977,7 +3354,8 @@ test.describe("project phone", () => {
     await expect(dialog.locator(".issue-description img[src]")).toHaveCount(1);
     await expect(body.locator("img[src]")).toHaveJSProperty("naturalWidth", 300);
     await tap("Remove image 1");
-    await expect(dialog.locator(".issue-activity")).toContainText("Updated description");
+    await expect.poll(async () => (await (await request.get(projectUrl, { headers })).json()).plan.issues[0].images ?? []).toEqual([]);
+    await expect(dialog.locator(".issue-activity li span")).toHaveText(["Created issue"]);
     await expect(project.locator("#project-issue-dialog-title button")).toBeEnabled();
     await expect(dialog.getByLabel("Save issue")).toBeHidden();
     await expect(body.locator("img[src]")).toHaveCount(0);

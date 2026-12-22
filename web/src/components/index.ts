@@ -5,3 +5,4 @@ export { LoadingPlaceholder, type LoadingPlaceholderProps } from "./loading.tsx"
 export { Modal, type ModalProps } from "./modal.tsx";
 export { Notice, type NoticeProps } from "./notice.tsx";
 export { PopoverTrigger } from "./popover-trigger.tsx";
+export { PreferenceRow } from "./preference-row.tsx";

@@ -1,4 +1,4 @@
-import { createStore } from "solid-js/store";
+import { $RAW, createStore, unwrap } from "solid-js/store";
 import type { NavigationEntry, UserOverview, UserWindow } from "../../../../src/protocol/navigation-protocol.ts";
 export type { NavigationEntry, UserOverview, UserWindow };
 
@@ -6,8 +6,12 @@ export const NAVIGATION_PAGE_SIZE = 48;
 export const NAVIGATION_MARKER_SPACING = 12;
 export const MAX_NAVIGATION_MARKERS = 48;
 
-// Refine a settled page within one frame, but coalesce edits while a read is pending.
-export const messageSearchDelay = (settled: boolean) => settled ? 12 : 45;
+// A zero-delay timer can wait behind a whole paint. Cancel superseded edits in
+// the same task, and only back off when typing outruns the reader.
+export function scheduleMessageSearch(pending: boolean, read: () => void) {
+  if (pending) return setTimeout(read, 45);
+  queueMicrotask(read);
+}
 
 function indexAt<T>(rows: readonly T[], value: number, start: (row: T) => number) {
   let low = 0, high = rows.length;
@@ -41,11 +45,14 @@ export interface NavigationBucket {
   position: number;
 }
 
-export function navigationBucketIndex(buckets: readonly NavigationBucket[], value: number, by: "sequence" | "ordinal") {
+export function navigationBucketIndex(buckets: readonly NavigationBucket[], value: number, by: "sequence" | "ordinal", previous = -1) {
+  const prior = buckets[previous];
   if (by === "sequence") {
+    if (prior && prior.entry.sequence <= value && value < prior.nextSequence) return previous;
     const index = indexAt(buckets, value, bucket => bucket.entry.sequence);
     return index >= 0 && value < buckets[index]!.nextSequence ? index : -1;
   }
+  if (prior && prior.start <= value && value <= prior.end) return previous;
   const index = indexAt(buckets, value, bucket => bucket.start);
   return index >= 0 && value <= buckets[index]!.end ? index : -1;
 }
@@ -73,8 +80,15 @@ export function navigationBuckets(overview: UserOverview, capacity: number): Nav
   });
 }
 
-export function ordinalAtPosition(y: number, top: number, height: number, total: number, buckets: NavigationBucket[] = []) {
+// Layout replaces the whole array. Read its snapshot without proxying each tick;
+// unwrap would recursively walk a plain array.
+function bucketSnapshot(buckets: NavigationBucket[]) {
+  return $RAW in buckets ? unwrap(buckets) : buckets;
+}
+
+export function ordinalAtPosition(y: number, top: number, height: number, total: number, rows: NavigationBucket[] = []) {
   if (total <= 1 || height <= 0) return 1;
+  const buckets = bucketSnapshot(rows);
   if (buckets.length > 1) {
     const position = y - top - height / 2;
     const first = buckets[0]!;
@@ -87,7 +101,8 @@ export function ordinalAtPosition(y: number, top: number, height: number, total:
   return 1 + Math.round(Math.max(0, Math.min(1, (y - top) / height)) * (total - 1));
 }
 
-export function positionAtOrdinal(ordinal: number, height: number, total: number, buckets: NavigationBucket[]) {
+export function positionAtOrdinal(ordinal: number, height: number, total: number, rows: NavigationBucket[]) {
+  const buckets = bucketSnapshot(rows);
   if (buckets.length > 1) {
     const index = indexAt(buckets, ordinal, bucket => bucket.start);
     if (index < 0) return height / 2 + buckets[0]!.position;

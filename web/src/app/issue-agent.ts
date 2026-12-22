@@ -1,27 +1,35 @@
 import { batch, createEffect, on } from "solid-js";
 import { projectKey } from "../../../src/protocol/favorites.ts";
 import type { Project } from "../../../src/protocol/projects.ts";
-import { issueTask, type IssueLaunch } from "../features/projects/issue-launch.ts";
 import type { TimelineController } from "../features/timeline/controller.ts";
+import { isNetworkConstrained } from "../shared/network-profile.ts";
 import type { RuntimeState, SessionTarget } from "./runtime-state.ts";
-import type { createTargetedSubmit } from "./targeted-commands.ts";
-import { issueAgentOpen, isConversationPage, setView, view } from "./state.ts";
+import { issueAgentOpen, isConversationPage, pendingIssueWindow, setView, view, type IssueWindow } from "./state.ts";
 
 export function createIssueAgent(context: {
   state: RuntimeState;
   timeline: TimelineController;
-  submit: ReturnType<typeof createTargetedSubmit>["submit"];
   select(id: string, restored?: SessionTarget): void;
   refresh(): void;
-  notify(message: string): void;
 }) {
-  const { state, notify } = context;
+  const { state } = context;
   let previous: SessionTarget | null = null;
+  let cancelPreviewRead: (() => void) | undefined;
+  let loadedProject: (() => Project | undefined) | undefined;
+
+  function bindProject(read: () => Project | undefined) {
+    loadedProject = read;
+    return () => { if (loadedProject === read) loadedProject = undefined; };
+  }
 
   function saveWindow(projectId: string, issueId: number, target: SessionTarget & { maximized: boolean } | null) {
     setView("openIssueWindows", windows => {
+      const last = windows.at(-1);
+      if (target && last?.projectId === projectId && last.issueId === issueId && last.id === target.id &&
+          last.generation === target.generation && last.maximized === target.maximized) return windows;
       const next = windows.filter(item => item.projectId !== projectId || item.issueId !== issueId);
       if (target) next.push({ projectId, issueId, ...target });
+      else if (next.length === windows.length) return windows;
       return next.slice(-24);
     });
   }
@@ -33,17 +41,62 @@ export function createIssueAgent(context: {
     saveWindow(projectId, issueId, { id, generation, maximized });
   });
 
-  function restore(project: Project, issueId: number) {
-    const projectId = projectKey(project.machineId, project.cwd);
-    if (view.issueAgent || view.projectId !== projectId || view.projectRoute !== `/i/${issueId}`) return;
+  // A pending window is chrome only. Never select a session from a cached link.
+  function preview(target: IssueWindow) {
+    cancelPreviewRead?.();
+    const session = state.sessions.find(row => row.id === target.id && row.generation === target.generation &&
+      projectKey(row.machineId, row.cwd) === target.projectId);
+    cancelPreviewRead = session && state.authenticated && state.viewVisible && !state.signingOut && !isNetworkConstrained()
+      ? context.timeline.prepareSelection(session) : undefined;
+    if (view.pendingIssueWindow) setView("pendingIssueWindow", null);
+    setView("pendingIssueWindow", { ...target });
+    const pending = view.pendingIssueWindow;
+    return () => {
+      if (view.pendingIssueWindow !== pending) return false;
+      setView("pendingIssueWindow", null);
+      // Allow the confirming render or save callback to select the session first.
+      if (cancelPreviewRead) queueMicrotask(cancelPreviewRead);
+      cancelPreviewRead = undefined;
+      return true;
+    };
+  }
+
+  function dismissPreview() {
+    const pending = pendingIssueWindow()?.target;
+    if (!pending) return;
+    cancelPreviewRead?.();
+    cancelPreviewRead = undefined;
+    saveWindow(pending.projectId, pending.issueId, null);
+    setView("pendingIssueWindow", null);
+  }
+
+  function restore(projectId: string, issueId: number, project?: Project) {
+    if (issueAgentOpen() || view.projectId !== projectId || view.projectRoute !== `/i/${issueId}`) return;
     const saved = view.openIssueWindows.find(item => item.projectId === projectId && item.issueId === issueId);
     if (!saved) return;
-    if (!project.plan?.issues.find(issue => issue.id === issueId)?.sessionIds.includes(saved.id) ||
-        !view.projectSessions.some(row => row.id === saved.id && row.generation === saved.generation)) {
+    if (!project) return preview(saved);
+    if (!view.projectSessions.some(row => row.id === saved.id && row.generation === saved.generation) ||
+        !project.plan?.issues.find(issue => issue.id === issueId)?.sessionIds.includes(saved.id)) {
       saveWindow(projectId, issueId, null);
       return;
     }
     open(issueId, saved.id, saved.generation, saved.maximized);
+  }
+
+  function switchMaximized(projectId: string, issueId: number, sessionId: string) {
+    if (view.projectId !== projectId || view.projectRoute !== `/i/${issueId}`) return;
+    const session = state.sessions.find(row => row.id === sessionId && projectKey(row.machineId, row.cwd) === projectId);
+    if (!session) return;
+    // Hand off directly only within the confirmed project. Otherwise wait for normal restore.
+    const project = loadedProject?.();
+    if (view.issueAgent?.projectId === projectId && view.issueAgent.issueId !== issueId &&
+        project && projectKey(project.machineId, project.cwd) === projectId &&
+        project.plan?.issues.find(issue => issue.id === issueId)?.sessionIds.at(-1) === sessionId &&
+        view.projectSessions.some(row => row.id === sessionId && row.generation === session.generation)) {
+      open(issueId, sessionId, session.generation, true);
+      return;
+    }
+    saveWindow(projectId, issueId, { id: session.id, generation: session.generation, maximized: true });
   }
 
   function close() {
@@ -73,53 +126,27 @@ export function createIssueAgent(context: {
   }, invalid => { if (invalid) close(); }));
 
   function open(issueId: number, id: string, generation: string, maximized = false) {
-    if (view.issueAgent?.id === id && view.issueAgent.generation === generation) return;
+    if (issueAgentOpen() && view.issueAgent?.id === id && view.issueAgent.generation === generation) return;
     if (state.page !== "project" || view.projectRoute !== `/i/${issueId}` ||
         generation && !state.sessions.some(s => s.id === id && s.generation === generation &&
           projectKey(s.machineId, s.cwd) === view.projectId)) return;
     if (!view.issueAgent) previous = state.selection;
     batch(() => {
+      setView("pendingIssueWindow", null);
       setView("issueAgent", null);
-      setView("issueAgent", { projectId: view.projectId, issueId, id, generation, maximized, commandId: "",
-        status: generation ? "ready" : "starting" });
+      setView("issueAgent", { projectId: view.projectId, issueId, id, generation, maximized,
+        status: generation ? "ready" : "draft" });
       if (generation) context.select(id);
     });
   }
 
-  function registered(target: SessionTarget) {
-    if (!issueAgentOpen() || view.issueAgent?.id !== target.id || view.issueAgent.status !== "starting") return;
+  function registered(draftId: string, target: SessionTarget) {
+    if (!issueAgentOpen() || view.issueAgent?.id !== draftId || view.issueAgent.generation) return;
     batch(() => {
-      setView("issueAgent", { generation: target.generation, status: "linking" });
+      setView("issueAgent", { id: target.id, generation: target.generation, status: "ready" });
       context.select(target.id);
     });
   }
 
-  async function linked(task: IssueLaunch, project: Project, dispatch: boolean) {
-    const agent = view.issueAgent;
-    if (agent?.status !== "linking" || !issueAgentOpen() || agent.issueId !== task.issueId ||
-        agent.projectId !== projectKey(task.machineId, task.cwd)) return;
-    setView("projectRefresh", n => n + 1);
-    if (!dispatch) {
-      setView("issueAgent", "status", "ready");
-      return;
-    }
-    const target = { id: agent.id, generation: agent.generation };
-    setView("issueAgent", "status", "sending");
-    try {
-      const issue = project.plan?.issues.find(item => item.id === agent.issueId);
-      if (!issue || issue.sessionIds.at(-1) !== target.id ||
-          issueTask(project, issue).draft !== task.draft || JSON.stringify(issue.images) !== JSON.stringify(task.images)) {
-        throw new Error("The issue or assignment changed. Nothing was sent.");
-      }
-      await context.submit(target, task.draft, context.timeline, {
-        images: issue.images, started: id => setView("issueAgent", "commandId", id),
-      });
-    } catch (error) {
-      if (agent !== view.issueAgent) return;
-      setView("issueAgent", "status", agent.commandId ? "delivery_unknown" : "ready");
-      notify(error instanceof Error ? error.message : "Check the issue and session before sending.");
-    }
-  }
-
-  return { open, close, restore, registered, linked };
+  return { open, close, preview, dismissPreview, restore, switchMaximized, bindProject, registered };
 }

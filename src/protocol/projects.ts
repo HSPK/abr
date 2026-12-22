@@ -103,6 +103,14 @@ export function recordActivity(issue: ProjectIssue, text: string, kind: "comment
   return { ...issue, activity };
 }
 
+export function recordIssueUpdate(issue: ProjectIssue, changed: readonly (keyof ProjectIssue)[],
+  labels: Partial<Record<keyof ProjectIssue, string>> = {}): ProjectIssue {
+  const note = changed.filter(key => key !== "description" && key !== "images")
+    .map(key => key === "status" || key === "priority" ? `${key} to ${issue[key]}` : labels[key] ?? key)
+    .join(", ");
+  return note ? recordActivity(issue, `Updated ${note}`) : issue;
+}
+
 export function removeIssue(plan: ProjectPlan, id: number, key: string): ProjectPlan {
   const removed = plan.issues.find(item => item.id === id);
   const issues = plan.issues.filter(item => item.id !== id).map(item => {

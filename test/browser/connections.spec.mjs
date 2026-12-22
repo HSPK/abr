@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
-import { openSidebar, sidebarAction } from "./panels.mjs";
+import { expectDisclosure, openSidebar, sidebarAction } from "./panels.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE, MACHINE_HOSTNAME } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
@@ -75,8 +75,7 @@ for (const width of [1440, 390, 320]) test(`Connections manages simultaneous acc
   await expect(second.locator(".connection-state")).toHaveText("Connected");
   await expect(status(page, "active@example.com")).toHaveAttribute("aria-label", "Connected");
   await expect(second.locator(".connection-metadata")).toBeHidden();
-  await second.getByRole("button", { name: "Details" }).click();
-  await expect(second.locator(".connection-metadata")).toBeVisible();
+  await expectDisclosure(second.getByRole("button", { name: "Details" }), second.locator(".connection-metadata"), true);
   await expect(second.locator(".connection-metadata")).toContainText(PAYMENTS);
   await expect(sessionControl(second)).toContainText("Payments API");
   const checked = page.waitForResponse(response => response.url().includes("/api/teams/check?"));

@@ -44,7 +44,8 @@ export function PlanEditor(props: {
 }) {
   const [saving, setSaving] = createSignal(false);
   const [confirm, setConfirm] = createSignal<"delete" | "discard">();
-  const locked = () => saving() || props.disabled || props.changed;
+  const changed = createMemo(() => props.changed);
+  const locked = () => saving() || props.disabled || changed();
   async function commit() {
     if (confirm() === "discard") { props.cancel(); return; }
     if (locked() || (!confirm() && props.invalid)) return;
@@ -63,7 +64,7 @@ export function PlanEditor(props: {
   const editor = () => <form class="plan-editor" autocomplete="off" aria-busy={saving()}
     onSubmit={event => { event.preventDefault(); void commit(); }}>
     <fieldset disabled={saving() || !!confirm()}>{props.children}</fieldset>
-    <Show when={props.changed && !saving()}>
+    <Show when={changed() && !saving()}>
       <p class="project-problem" role="alert">This {props.kind} changed elsewhere. Copy your edits before canceling.</p>
     </Show>
     <div class="plan-editor-actions">
@@ -96,11 +97,16 @@ function webLink(value: string) {
   } catch { /* Incomplete URL. */ }
 }
 
+type Link = ProjectPlan["resources"][number];
+
+function sameLink(previous: Link | undefined, next: Link) {
+  return previous?.title === next.title && previous.url === next.url;
+}
+
 function LinkEditor(props: PlanningProps & { index: number; close(): void }) {
   const saved = props.plan.resources[props.index];
   const [title, setTitle] = createSignal(saved?.title ?? "");
   const [url, setUrl] = createSignal(saved?.url ?? "");
-  const current = () => props.plan.resources[props.index];
   function save(remove = false) {
     const resources = [...props.plan.resources];
     const link = { title: title().trim(), url: url().trim() };
@@ -111,7 +117,7 @@ function LinkEditor(props: PlanningProps & { index: number; close(): void }) {
   }
   return <PlanEditor kind="link" disabled={props.disabled} cancel={props.close} invalid={!title().trim() || !url().trim()}
     dirty={title() !== (saved?.title ?? "") || url() !== (saved?.url ?? "")}
-    changed={saved && (current()?.title !== saved.title || current()?.url !== saved.url)}
+    changed={saved && !sameLink(props.plan.resources[props.index], saved)}
     save={() => save()} remove={saved && (() => save(true))}>
     <input id="project-link-title" aria-label="Link title" placeholder="Link title" value={title()} required maxLength={160}
       onInput={event => setTitle(event.currentTarget.value)} />
@@ -187,17 +193,17 @@ export function PlanTiming(props: PlanningProps & { labeled?: boolean }) {
   </>;
 }
 
-function sameLinks(previous: ProjectPlan["resources"], next: ProjectPlan["resources"]) {
-  return previous === next || previous.length === next.length && previous.every((link, index) =>
-    link.title === next[index].title && link.url === next[index].url);
-}
-
 export function PlanResources(props: PlanningProps & {
   children: JSX.Element; documents: ProjectDocument[];
   openDocument(doc: ProjectDocument | undefined, trigger: HTMLElement): void;
 }) {
   const [editing, setEditing] = createSignal<number>();
-  const links = createMemo(() => props.plan.resources, [], { equals: sameLinks });
+  const links = createMemo<Link[]>(previous => {
+    const next = props.plan.resources;
+    if (!previous || previous === next) return next;
+    if (previous.length === next.length && next.every((link, index) => sameLink(previous[index], link))) return previous;
+    return next.map((link, index) => sameLink(previous[index], link) ? previous[index] : link);
+  });
   const documents = createMemo<{ ids: string[]; titles: Map<string, string> }>(previous => {
     const docs = props.documents;
     if (previous?.ids.length === docs.length && docs.every((doc, index) =>

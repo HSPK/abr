@@ -2,8 +2,12 @@ import { HttpError } from "../shared/service.js";
 import type { Command, CommandResult, Session } from "../protocol.js";
 import { commandFingerprint, type BridgeStore } from "../storage/store.js";
 import type { StoreAccess } from "../storage/store-protocol.js";
-import { messageControlError, promptSyntaxError } from "../../extensions/copilot/input.mjs";
+import { messageControlError, promptModelWaitMs, promptSyntaxError } from "../../extensions/copilot/input.mjs";
 import { MAX_PENDING_INPUT_BYTES } from "../../extensions/copilot/image-input.mjs";
+
+export function commandReceiptTimeout(command: Command) {
+  return 30_000 + (command.kind === "prompt" && command.model ? promptModelWaitMs : 0);
+}
 
 export function commandResult(command: Command, status: CommandResult["status"], error?: string): CommandResult {
   return {
@@ -47,10 +51,11 @@ export function validateTarget(store: Pick<BridgeStore, "getSession" | "pendingP
   }
   if (!session.capabilities[command.kind === "interrupt" ? "interrupt" : "prompt"]) throw new HttpError(403, "Session does not support this operation");
   if (command.kind === "prompt") {
+    if (command.model && !session.capabilities.input?.promptModel) throw new HttpError(403, "Reload the abr extension to send with a selected model");
     if (!command.text.trim() && !command.attachments?.length) throw new HttpError(400, "Prompt must not be empty");
     if (command.attachments?.length) {
       if (!session.capabilities.input?.images) throw new HttpError(403, "Reload the abr extension to enable image input");
-      if (session.models?.find(model => model.id === session.model)?.supportsImages === false) throw new HttpError(400, "The selected model does not support images");
+      if (session.models?.find(model => model.id === (command.model?.id ?? session.model))?.supportsImages === false) throw new HttpError(400, "The selected model does not support images");
       if (store.pendingPayloadBytes() + Buffer.byteLength(JSON.stringify(command)) > MAX_PENDING_INPUT_BYTES) {
         throw new HttpError(429, "Too much input is awaiting delivery. Wait before sending more images.");
       }

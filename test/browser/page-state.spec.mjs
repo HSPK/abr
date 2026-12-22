@@ -153,6 +153,7 @@ for (const width of [1440, 390]) test(`projects start collapsed, filters reveal 
   const docsToggle = page.locator('.project-group[data-project="/workspace/docs"] .project-toggle');
   await docsToggle.click();
   await page.locator("#filter-toggle").click();
+  await page.locator("#status-filter").click();
   await page.locator('#status-filters [data-status="working"]').click();
   await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"]`)).toBeVisible();
   await page.locator("#clear-status-filter").click();

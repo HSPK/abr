@@ -9,7 +9,7 @@
 @media (pointer: coarse) {
   .file-workspace-toolbar { --file-nav-size: 40px; }
 }
-.file-address { position: relative; flex: 1; min-width: 0; font: var(--text-caption)/var(--line-list) var(--mono); }
+.file-address { position: relative; flex: 1; min-width: 0; font: var(--weight-medium) var(--text-caption)/var(--line-list) var(--mono); }
 .file-address .file-path-input { display: block; width: 100%; height: 30px; min-height: 30px; padding: 5px 8px; border: 0; border-radius: var(--radius); background: var(--surface); font: inherit; }
 .file-address .file-path-input:not(:focus) { color: transparent; }
 /* Clip the start of long paths without reversing the separators or the editable text. */

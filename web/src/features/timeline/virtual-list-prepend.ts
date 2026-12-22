@@ -1,18 +1,26 @@
 import type { VirtualList } from "./virtual-list.ts";
 import type { ReadingAnchor, VirtualItem } from "./virtual-list-types.ts";
 
-export function retainsSuffix(previous: readonly VirtualItem[], next: readonly VirtualItem[]) {
+// Expose older rows immediately, but keep hydrated replies at their old heights
+// until the gesture settles. A changed key or order still defers the whole update.
+export function gesturePrepend<T extends VirtualItem>(previous: T[], next: T[]) {
   const start = next.length - previous.length;
-  return start > 0 && previous.every((item, index) => {
+  if (start <= 0) return;
+  let changed = false;
+  for (let index = 0; index < previous.length; index++) {
+    const item = previous[index];
     const retained = next[start + index];
-    return retained.key === item.key && retained.revision === item.revision;
-  });
+    if (retained.key !== item.key || retained.sequence !== item.sequence) return;
+    if (retained.revision !== item.revision) changed = true;
+  }
+  return changed ? next.slice(0, start).concat(previous) : next;
 }
 
 // Mounted keys follow DOM order after a committed draw. A key migration invalidates that
 // guarantee; use the DOM cursor for that draw and whenever retained items change order.
 export function retainMountedRows<T extends VirtualItem>(list: VirtualList<T>, first: number, last: number, ordered: boolean) {
   let previous = -1, retained = 0;
+  let outgoing: HTMLDivElement[] | undefined;
   for (const key of list.mounted) {
     const index = list.positions.get(key);
     if (index !== undefined && index >= first && index < last) {
@@ -26,9 +34,15 @@ export function retainMountedRows<T extends VirtualItem>(list: VirtualList<T>, f
     if (cached.observed) list.observer.unobserve(cached.wrapper);
     cached.observed = false;
     if (cached.element) list.onItemActive?.(cached.element, false);
-    cached.wrapper.remove();
+    if (retained || list.mounted.size === 1) cached.wrapper.remove();
+    else (outgoing ??= []).push(cached.wrapper);
     list.cache.delete(key);
     list.cache.set(key, cached);
+  }
+  // A jump or a new search can replace the whole viewport. Never detach a retained focus target.
+  if (outgoing) {
+    if (!retained) list.rows.replaceChildren();
+    else for (const row of outgoing) row.remove();
   }
   const unchanged = ordered && retained === list.mounted.size && retained === last - first;
   return { ordered, unchanged };

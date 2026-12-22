@@ -1,5 +1,43 @@
 import { expect } from "@playwright/test";
 
+export async function sidebarColors(page) {
+  return page.evaluate(() => {
+    const sample = document.createElement("span");
+    document.querySelector("#session-panel").append(sample);
+    const color = name => {
+      sample.style.color = `var(--${name})`;
+      return getComputedStyle(sample).color;
+    };
+    const colors = { background: color("sidebar-bg"), label: color("nav-label"), muted: color("muted"),
+      text: color("text"), hover: color("hover"), selected: color("selected") };
+    sample.remove();
+    return colors;
+  });
+}
+
+export async function expectDisclosure(trigger, body, open, { floating = false, reduced = false } = {}) {
+  await body.evaluate(element => {
+    window.addEventListener("click", () => {
+      const effect = element.getAnimations().find(item => item.effect.getKeyframes().some(frame => frame.opacity))?.effect;
+      window.disclosure = { inert: element.inert, frames: effect?.getKeyframes() ?? [] };
+    }, { once: true });
+  });
+  await trigger.click();
+  const { inert, frames } = await body.page().evaluate(() => window.disclosure);
+  expect(inert).toBe(!open);
+  if (reduced) expect(frames).toEqual([]);
+  else {
+    expect(frames.map(frame => Number(frame.opacity))).toEqual(open ? [0, 1] : [1, 0]);
+    if (!floating) {
+      expect(parseFloat(frames[open ? 0 : 1].height)).toBe(0);
+      expect(parseFloat(frames[open ? 1 : 0].height)).toBeGreaterThan(0);
+    }
+  }
+  if (open) await expect(body).toBeVisible();
+  else await expect(body).toBeHidden();
+  await expect.poll(() => body.evaluate(el => el.getAnimations().length)).toBe(0);
+}
+
 export async function expectMenuSpacing(rows) {
   const [first, second] = await rows.evaluateAll(items => items.slice(0, 2).map(item => {
     const { top, bottom } = item.getBoundingClientRect();
@@ -53,7 +91,7 @@ export async function chooseSessionFilter(page, kind, value) {
   if (await page.locator("#sessions-tab").getAttribute("aria-expanded") !== "true") await page.locator("#sessions-tab").click();
   if (await page.locator("#registry-options").isHidden()) await page.locator("#filter-toggle").click();
   await page.locator(`#${kind}-filter`).click();
-  await page.locator(`.session-filter-select-menu [role="option"][data-value=${JSON.stringify(value)}]`).click();
+  await page.locator(`#registry-options .filter-choices [role="option"][data-value=${JSON.stringify(value)}]`).click();
 }
 
 export async function chooseMachineStatus(page, status) {

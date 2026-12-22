@@ -14,15 +14,18 @@ export function SubagentRow(props: {
   onOpen: (event: MouseEvent & { currentTarget: HTMLButtonElement }) => void;
 }) {
   const agent = () => props.entry.agentTask!;
-  const working = () => agent().state === "Working";
+  const label = createMemo(() => safe(agent().label));
+  const state = createMemo(() => agent().state);
+  const working = () => state() === "Working";
   const now = useSecondClock(() => working() && (props.active ? props.active() : true));
 
+  const runningSince = createMemo(() => working() ? Date.parse(agent().startedAt ?? props.entry.event.timestamp) : NaN);
   const elapsedText = createMemo(() => {
-    const current = agent();
     if (working()) {
-      const startMs = Date.parse(current.startedAt ?? props.entry.event.timestamp);
+      const startMs = runningSince();
       return Number.isFinite(startMs) ? formatElapsedHMS(Math.max(0, now() - startMs)) : "";
     }
+    const current = agent();
     if (typeof current.durationMs === "number" && Number.isFinite(current.durationMs) && current.durationMs >= 0) {
       return formatElapsedHMS(current.durationMs);
     }
@@ -46,21 +49,22 @@ export function SubagentRow(props: {
     return singleLine(current.currentActivity || current.description || "");
   });
 
+  const summary = createMemo(() => `${label()}, ${safe(state())}${progressText() ? `, ${progressText()}` : ""}`);
+
   const progressState = () => {
-    const state = agent().state;
-    if (state === "Working") return "running";
-    if (state === "Completed") return "completed";
-    if (state === "Failed") return "failed";
+    if (state() === "Working") return "running";
+    if (state() === "Completed") return "completed";
+    if (state() === "Failed") return "failed";
     return "pending";
   };
 
   return <div class="activity-entry subagent-task" data-sequence={props.entry.sequence} data-entry-key={props.entry.key}
-    data-agent-id={agent().id} data-agent-status={agent().state} data-progress={progressState()}>
+    data-agent-id={agent().id} data-agent-status={state()} data-progress={progressState()}>
     <button type="button" class="activity-row subagent-row-button" data-detail-trigger="true"
-      aria-label={`${safe(agent().label)}, ${safe(agent().state)}${progressText() ? `, ${progressText()}` : ""}${elapsedText() ? `, ${elapsedText()}` : ""}. Open subagent panel`}
+      aria-label={`${summary()}${elapsedText() ? `, ${elapsedText()}` : ""}. Open subagent panel`}
       onClick={props.onOpen}>
       <ActivityMarker class="subagent-icon" icon="agents" />
-      <strong class="subagent-name">{safe(agent().label)}</strong>
+      <strong class="subagent-name">{label()}</strong>
       <Show when={progressText()}><span class="subagent-progress">{progressText()}</span></Show>
       <Show when={elapsedText()}><span class="subagent-elapsed">{elapsedText()}</span></Show>
     </button>

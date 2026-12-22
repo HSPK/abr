@@ -147,6 +147,8 @@ test("a launch metadata commit failure keeps its completed receipt and never lau
 
 for (const mode of ["tmux", "herdr"] as const) test(`${mode} starts without a client PTY and survives workspace replacement`, async t => {
   const f = await fixture(t, mode); if (!f) return;
+  const settings = { ...await f.launcher.settings.read(), defaultModel: "fixture-model", defaultReasoningEffort: "high" as const, defaultContextTier: "long_context" as const };
+  await f.launcher.settings.write(settings);
   const { query, reply, child } = await f.launch();
   assert.equal(reply.launcher, mode);
   assert.match(reply.attach, new RegExp(mode));
@@ -169,11 +171,12 @@ for (const mode of ["tmux", "herdr"] as const) test(`${mode} starts without a cl
   await f.launcher.syncTitle(query.id, "Later title");
   assert.equal(await label(), "修复 问题");
   if (mode === "tmux") assert.ok(reply.attach.includes(`project-with-literal-name-${query.id.slice(0, 8)}:@`));
-  assert.deepEqual(child.args, [`--session-id=${query.id}`, "--yolo"]);
+  assert.deepEqual(child.args, [`--session-id=${query.id}`, "--model=fixture-model", "--reasoning-effort=high", "--context=long_context", "--yolo"]);
   assert.equal(child.cwd, f.cwd); assert.equal(child.home, f.home); assert.equal(child.nativeHome, f.nativeHome);
   assert.equal(child.tty, true);
   const info = await f.workspace.run({ operation: "info" });
   assert.ok(info.operation === "info" && info.terminals.length === 0);
+  await f.launcher.settings.write({ ...settings, revision: 1, defaultModel: null });
   assert.deepEqual(await f.workspace.run(query), reply);
   await assert.rejects(f.workspace.run({ ...query, cwd: f.root }), /another request/);
   const cgroup = await readFile(`/proc/${child.pid}/cgroup`, "utf8");
@@ -217,22 +220,28 @@ test("launch settings persist per machine and reject stale edits", async t => {
   const home = await mkdtemp(join(tmpdir(), "abr-launch-settings-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const file = new SessionLaunchSettingsFile(home);
-  assert.deepEqual(await file.read(), { revision: 0, tmux: { mode: "isolated" }, defaultLauncher: "tmux" });
+  const defaults = { defaultModel: null, defaultReasoningEffort: null, defaultContextTier: null };
+  assert.deepEqual(await file.read(), { ...defaults, revision: 0, tmux: { mode: "isolated" }, defaultLauncher: "tmux" });
   await writeFile(join(home, "session-launch-settings.json"),
     JSON.stringify({ revision: 0, tmux: { mode: "isolated" } }), { mode: 0o600 });
   assert.equal((await file.read()).defaultLauncher, "tmux");
   const settings = { revision: 0, tmux: { mode: "shared" as const, socket: "default", session: "work" } };
   const results = await Promise.allSettled([file.write(settings), file.write(settings)]);
   assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
-  assert.deepEqual(await new SessionLaunchSettingsFile(home).read(), { ...settings, revision: 1, defaultLauncher: "tmux" });
+  assert.deepEqual(await new SessionLaunchSettingsFile(home).read(), { ...defaults, ...settings, revision: 1, defaultLauncher: "tmux" });
   assert.equal((await stat(join(home, "session-launch-settings.json"))).mode & 0o777, 0o600);
   assert.deepEqual(await readdir(home), ["session-launch-settings.json"]);
-  await file.write({ revision: 1, tmux: settings.tmux, defaultLauncher: "herdr" });
-  assert.equal((await new SessionLaunchSettingsFile(home).read()).defaultLauncher, "herdr");
+  await file.write({ revision: 1, tmux: settings.tmux, defaultLauncher: "herdr", defaultModel: "fixture-model",
+    defaultReasoningEffort: "high", defaultContextTier: "default" });
+  const saved = await new SessionLaunchSettingsFile(home).read();
+  assert.equal(saved.defaultModel, "fixture-model");
+  assert.equal(saved.defaultReasoningEffort, "high");
+  assert.equal(saved.defaultContextTier, "default");
   await file.write({ revision: 2, tmux: { mode: "isolated" } });
   assert.equal((await file.read()).defaultLauncher, "herdr");
-  await file.write({ revision: 3, tmux: { mode: "isolated" }, defaultLauncher: "tmux" });
-  assert.equal((await file.read()).defaultLauncher, "tmux");
+  assert.deepEqual(await file.read(), { ...saved, revision: 3, tmux: { mode: "isolated" } });
+  await file.write({ revision: 3, tmux: { mode: "isolated" }, defaultLauncher: "tmux", defaultModel: null });
+  assert.deepEqual(await file.read(), { ...defaults, revision: 4, tmux: { mode: "isolated" }, defaultLauncher: "tmux" });
 });
 
 test("tmux launch skips other launchers and receipt replay needs no capability probing", async t => {
@@ -280,6 +289,8 @@ test("legacy claims cannot be reused by the new launcher and native session dire
 
 for (const mode of ["tmux", "herdr"] as const) test(`${mode} forks once and starts the returned native ID independently`, async t => {
   const f = await fixture(t, mode); if (!f) return;
+  await f.launcher.settings.write({ ...await f.launcher.settings.read(), defaultModel: "fixture-model",
+    defaultReasoningEffort: "high", defaultContextTier: "long_context" });
   const source = { sessionId: "machine:extension:source", generation: "original" };
   const sourceId = randomUUID(), forkId = randomUUID(), id = randomUUID();
   let forks = 0;
@@ -321,6 +332,8 @@ for (const mode of ["tmux", "herdr"] as const) test(`${mode} forks once and star
 
 test("tmux resumes an unregistered saved session without replacing its native ID or history", async t => {
   const f = await fixture(t); if (!f) return;
+  await f.launcher.settings.write({ ...await f.launcher.settings.read(), defaultModel: "fixture-model",
+    defaultReasoningEffort: "high", defaultContextTier: "long_context" });
   const nativeSessionId = randomUUID(), id = randomUUID(), modifiedAt = "2026-01-02T03:04:05.000Z";
   await mkdir(join(f.nativeHome, "session-state", nativeSessionId), { recursive: true });
   const history = join(f.nativeHome, "session-state", nativeSessionId, "events.jsonl");

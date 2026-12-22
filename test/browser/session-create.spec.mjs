@@ -63,9 +63,12 @@ test("first message keeps images after rejection and uses the saved Herdr launch
   await page.locator("#message").fill("Review this image");
   await page.locator("#workspace-menu-toggle").click();
   const saved = page.waitForResponse(r => r.url().endsWith("/workspace") && r.request().postDataJSON().settings?.defaultLauncher === "herdr");
-  await page.getByRole("radio", { name: "Herdr" }).check();
+  await page.locator("#settings-launcher").click();
+  await page.getByRole("option", { name: "Herdr" }).click();
   expect((await saved).ok()).toBe(true);
+  await expect(page.getByRole("listbox", { name: "Default launcher" })).toBeHidden();
   await page.keyboard.press("Escape");
+  await expect(page.locator("#settings-page")).toBeHidden();
   await expect(page.locator("#message")).toHaveValue("Review this image");
   const starts = [];
   await page.route("**/api/machines/*/workspace", async route => {
@@ -304,6 +307,8 @@ test("session dialogs, dropdowns and context menus share a raised surface across
 
 test("retrying unavailable launch options preserves the directory and never submits", async ({ page, request }, info) => {
   await setup(page, request);
+  await page.locator("#session-add").click();
+  await page.getByRole("button", { name: "New session options" }).click();
   let reads = 0, starts = 0;
   await page.route("**/api/machines/*/workspace", route => {
     const { operation } = route.request().postDataJSON();
@@ -312,7 +317,7 @@ test("retrying unavailable launch options preserves the directory and never subm
       return route.fulfill({ status: 404, json: { code: "machine_workspace", error: "File or directory no longer exists" } });
     return route.continue();
   });
-  await openLaunchDialog(page);
+  await page.getByRole("menuitem", { name: "Start session" }).click();
   const dialog = page.locator("#new-session-dialog"), launcher = dialog.locator("#new-session-launcher");
   const directory = dialog.locator("#new-session-directory"), submit = dialog.getByRole("button", { name: "Create session" });
   await expect(launcher).toHaveText("Unavailable");

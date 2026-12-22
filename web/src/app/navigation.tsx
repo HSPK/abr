@@ -17,12 +17,13 @@ export function NavigationGroup(props: { name: SidebarGroup; label: string; chil
     <Button id={`${props.name}-tab`} class="button group-toggle" aria-expanded={expanded()}
       aria-controls={`${props.name}-group`} onClick={event => {
         // Releasing a long press can also dispatch a click on the group.
-        if (!view.contextOpen) toggleInventorySection(body, event, () => setView("sidebarGroups", props.name, !expanded()), reveal);
+        if (!view.contextOpen) toggleInventorySection(body, event, () => setView("sidebarGroups", props.name, !expanded()),
+          () => { if (expanded()) reveal(); });
       }}>
       <span>{props.label}</span><Icon name="caret" />
     </Button>
     <Show when={props.name === "sessions"}>
-      <Button id="session-add" class="button icon-button group-action" aria-label="New session"
+      <Button id="session-add" class="button icon-button group-action" aria-label={view.issueSidebar.active ? "New issue" : "New session"}
         onClick={() => props.compose?.()}><Icon name="compose" /></Button>
     </Show>
     <div ref={body} id={`${props.name}-group`} class="group-body" inert={!expanded()}>

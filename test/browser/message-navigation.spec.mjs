@@ -414,11 +414,15 @@ test("new questions do not move the overview under a held pointer", async ({ pag
   await page.mouse.move(box.x + 15, box.y + box.height * .4);
   await page.mouse.down();
   const positions = await page.locator(".overview-marker").evaluateAll(nodes => nodes.map(node => node.style.top));
+  let reads = 0;
+  page.on("request", request => { if (request.url().includes("/user-overview")) reads++; });
   const updated = page.waitForResponse(response => response.url().includes("/user-overview"));
   await control(request, "events", { type: "user.message", prefix: "New while dragging" });
   await expect(page.locator("#events")).toContainText("New while dragging");
-  await updated;
-  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await (await updated).finished();
+  // Hold through two live overview refresh intervals. The deferred result covers the new question.
+  await page.waitForTimeout(260);
+  expect(reads).toBe(1);
   await expect(page.locator("#user-message-rail")).toHaveAttribute("data-total-users", "100");
   expect(await page.locator(".overview-marker").evaluateAll(nodes => nodes.map(node => node.style.top))).toEqual(positions);
   await track.dispatchEvent("pointercancel", { pointerId: 1 });

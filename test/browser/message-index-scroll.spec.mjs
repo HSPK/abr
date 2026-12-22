@@ -170,6 +170,46 @@ test.describe("high-density message index", () => {
   });
 });
 
+test("opening a distant message range never offers unrelated tail rows while loading", async ({ page, request }) => {
+  await setup(page, request);
+  const gate = Promise.withResolvers();
+  await page.route("**/user-window?offset=0&**", async route => {
+    await gate.promise;
+    await route.continue();
+  });
+  try {
+    await openAt(page, 1, 1500);
+    await expect(page.locator("#user-index-empty")).toHaveText("Loading messages…");
+    await expect(page.locator("#user-index-empty")).toBeVisible();
+    await expect(page.locator(".message-marker")).toHaveCount(0);
+  } finally { gate.resolve(); }
+  await expect(page.locator(".message-marker").first()).toHaveAttribute("data-user-ordinal", "1");
+});
+
+test("a pending index search keeps matching rows mounted but not actionable", async ({ page, request }) => {
+  await setup(page, request);
+  await openAt(page, 1, 1500);
+  const search = page.locator("#user-index-search");
+  const first = page.locator(".message-marker").first();
+  await expect(first).toHaveAttribute("data-user-ordinal", "1");
+  const row = await first.elementHandle();
+  const gate = Promise.withResolvers();
+  await page.route("**/user-window?**", async route => {
+    if (new URL(route.request().url()).searchParams.has("q")) await gate.promise;
+    await route.continue();
+  });
+  try {
+    await search.fill("User request 00");
+    await expect(first).toBeHidden();
+    expect(await row.evaluate(el => el.isConnected && !!el.closest("[inert]"))).toBe(true);
+    await search.press("Tab");
+    await expect(page.locator("#user-index-close")).toBeFocused();
+  } finally { gate.resolve(); }
+  await expect(page.locator(".navigation-summary")).toHaveText("100 results");
+  await expect(first).toBeVisible();
+  expect(await first.evaluate((el, before) => el === before, row)).toBe(true);
+});
+
 test("search results also scroll continuously and ignore a previous query's delayed page", async ({ page, request }) => {
   await setup(page, request);
   await openAt(page, 150, 1500);

@@ -64,6 +64,29 @@ test("typing batches composer measurements per frame while updating the draft im
   expect((await control(request, "commands")).commands).toHaveLength(0);
 });
 
+test("line breaks and clearing resize the draft before the next frame", async ({ page, request }) => {
+  await control(request, "reset");
+  await login(page);
+  const sizes = await page.locator("#message").evaluate(async input => {
+    await document.fonts.ready;
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    const initial = input.clientHeight;
+    for (let line = 0; line < 4; line++) {
+      input.setRangeText("line\n", input.value.length, input.value.length, "end");
+      input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertLineBreak" }));
+    }
+    await Promise.resolve();
+    const expanded = input.clientHeight;
+    input.value = "";
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "deleteContentBackward" }));
+    await Promise.resolve();
+    return { initial, expanded, cleared: input.clientHeight };
+  });
+  expect(sizes.expanded).toBeGreaterThan(sizes.initial);
+  expect(sizes.cleared).toBe(sizes.initial);
+});
+
 for (const width of [1440, 390]) test(`capped drafts skip duplicate layout and shrink after deletion at ${width}px`, async ({ page, request }) => {
   await page.setViewportSize({ width, height: 900 });
   await control(request, "reset");

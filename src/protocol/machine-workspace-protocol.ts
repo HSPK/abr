@@ -37,9 +37,14 @@ export const recentSessionSchema = resumeSourceSchema.extend({
   title: z.string().max(256), cwd: path.optional(), inUse: z.boolean(),
 }).strict();
 export type RecentSession = z.infer<typeof recentSessionSchema>;
+export const launchModelSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/);
+export const launchEffortSchema = z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
 export const sessionLaunchSettingsSchema = z.object({
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1), tmux: tmuxTargetSchema,
   defaultLauncher: sessionLauncherKindSchema.optional(),
+  defaultModel: launchModelSchema.nullable().optional(),
+  defaultReasoningEffort: launchEffortSchema.nullable().optional(),
+  defaultContextTier: z.enum(["default", "long_context"]).nullable().optional(),
 }).strict();
 export type SessionLaunchSettings = z.infer<typeof sessionLaunchSettingsSchema>;
 export const sessionLaunchSchema = z.object({

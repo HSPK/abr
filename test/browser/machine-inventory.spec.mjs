@@ -80,7 +80,7 @@ for (const width of [1920, 900, 390, 320]) {
       await expect(page.locator(".machine-row")).toHaveCount(1);
       await page.reload();
       await expect(row).toBeVisible();
-      await expect(page.locator("#machine-status-filter")).toHaveText("Offline");
+      await expect(page.getByLabel("Clear machine status filter")).toHaveText("Offline");
       await expect(row.locator(".machine-count")).toHaveCount(0);
       await openWorkspaceControls(page);
       await page.locator("#theme-toggle").click();
@@ -112,7 +112,7 @@ test("daemon connectivity stays online after its last session disconnects; ident
   await expect.poll(() => page.locator(".session-card .session-indicator").evaluateAll(items => items.map(item => item.getAttribute("aria-label")))).toEqual(["Offline"]);
   await control(request, "machine", { id: OTHER_MACHINE, hostname: "renamed-review-node", connected: true });
   await expect(page.locator("#machine-scope-label")).toContainText("renamed-review-node");
-  await expect(page.locator("#machine-filter")).toContainText("renamed-review-node");
+  await expect(page.locator("#machine-filter")).toHaveAttribute("aria-description", "renamed-review-node");
   await page.getByRole("button", { name: "Session actions", exact: true }).click();
   await page.getByRole("menuitem", { name: "Info", exact: true }).click();
   await expect(page.locator("#target-machine")).toContainText(MACHINE_HOSTNAME);

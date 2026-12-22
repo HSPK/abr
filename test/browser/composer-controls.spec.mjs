@@ -204,7 +204,7 @@ for (const width of [1440, 390, 320]) {
       await expect(page.getByRole("button", { name: "Choose session panel" })).toBeVisible();
       await expect(page.locator(".history-panel")).toHaveCSS("border-radius", "0px");
       await expect(page.locator("#message-form")).toHaveCSS("border-radius", "18px");
-      await expect(page.locator("#model-settings")).toHaveCSS("border-radius", "8px");
+      await expect(page.locator("#model-settings")).toHaveCSS("border-radius", "999px");
       await expect(page.locator("#interrupt")).toHaveCSS("border-radius", "50%");
       await page.screenshot({ path: info.outputPath("composer-inline.png"), animations: "disabled" });
 
@@ -274,7 +274,7 @@ for (const width of [1440, 390, 320]) {
       await page.screenshot({ path: info.outputPath("filters-anchored.png"), animations: "disabled" });
       await chooseSessionFilter(page, "tag", "work");
       await expect(page.locator(".session-card")).toHaveCount(1);
-      await page.locator('[data-status="offline"]').click();
+      await chooseSessionFilter(page, "status", "offline");
       await expect(page.locator(".session-card")).toHaveCount(0);
       await expect(page.locator("#message")).toHaveValue("Preserve the active draft while filtering.");
       await expect(page.locator("#registry-options")).toBeHidden();

@@ -8,7 +8,7 @@ import { imageToken } from "../../../../extensions/copilot/message-images.mjs";
 
 interface DraftImage { id: string; url: string; attachment: ImageAttachment }
 interface DecodedImage { source: CanvasImageSource; width: number; height: number; close(): void }
-const thumbnails = new WeakMap<ImageAttachment, Blob>();
+const previews = new WeakMap<ImageAttachment, { full: Blob; thumbnail: Blob }>();
 export const [imageView, setImageView] = createStore({
   items: [] as { id: string; url: string; name: string }[], supported: false, enabled: false, busy: false, binding: "",
   hint: "Reload the abr extension to enable images",
@@ -94,23 +94,32 @@ export async function prepareImage(file: File, maxBytes = MAX_IMAGE_BYTES, maxEd
     const stem = [...(file.name.replace(/\.[^.]*$/, "").replace(/[\u0000-\u001f\u007f/\\]/gu, "") || "image")].slice(0, 60).join("");
     const mimeType = result.type === "image/png" ? "image/png" : "image/jpeg";
     const attachment: ImageAttachment = { data: btoa(binary), mimeType, name: `${stem}.${mimeType === "image/png" ? "png" : "jpg"}` };
+    if (Math.max(canvas.width, canvas.height) <= 128) {
+      previews.set(attachment, { full: result, thumbnail: result });
+      return attachment;
+    }
     const thumbnail = document.createElement("canvas");
     try {
-      const scale = Math.min(1, 128 / Math.max(canvas.width, canvas.height));
+      const scale = 128 / Math.max(canvas.width, canvas.height);
       thumbnail.width = Math.max(1, Math.round(canvas.width * scale));
       thumbnail.height = Math.max(1, Math.round(canvas.height * scale));
       const context = thumbnail.getContext("2d");
       if (!context) throw new Error("Cannot preview this image.");
       context.drawImage(canvas, 0, 0, thumbnail.width, thumbnail.height);
-      thumbnails.set(attachment, await canvasBlob(thumbnail, "image/png"));
+      previews.set(attachment, { full: result, thumbnail: await canvasBlob(thumbnail, "image/png") });
     } finally { thumbnail.width = thumbnail.height = 0; }
     return attachment;
   } finally { decoded.close(); canvas.width = canvas.height = 0; }
 }
 
-function previewUrl(attachment: ImageAttachment) {
-  const blob = thumbnails.get(attachment) ?? new Blob([binaryBytes(atob(attachment.data))], { type: attachment.mimeType });
-  return URL.createObjectURL(blob);
+function previewBlobs(attachment: ImageAttachment) {
+  const cached = previews.get(attachment);
+  if (cached) return cached;
+  // Restored attachments may not have the original canvas output.
+  const full = new Blob([binaryBytes(atob(attachment.data))], { type: attachment.mimeType });
+  const blobs = { full, thumbnail: full };
+  previews.set(attachment, blobs);
+  return blobs;
 }
 let imageSequence = 0;
 
@@ -130,10 +139,10 @@ export class ImageDrafts {
       event.preventDefault(); event.returnValue = "";
     });
   }
-  configure(session: Session | null, ready: boolean, local?: SessionTarget) {
+  configure(session: Session | null, ready: boolean, local?: SessionTarget, modelId = session?.model) {
     const key = session ? draftKey(session) : local ? draftKey(local) : "";
     const supported = Boolean(local || session?.capabilities.input?.images &&
-      session.models?.find(model => model.id === session.model)?.supportsImages !== false);
+      session.models?.find(model => model.id === modelId)?.supportsImages !== false);
     if (key === this.key && ready === this.ready && supported === this.supported && this.drafts.get(key) === this.publishedItems) return;
     if (key !== this.key) {
       this.epoch++;
@@ -181,13 +190,15 @@ export class ImageDrafts {
   }
   previewBlob(id: string) {
     const attachment = this.drafts.get(this.key)?.find(image => image.id === id)?.attachment;
-    return attachment?.data ? new Blob([binaryBytes(atob(attachment.data))],
-      { type: attachment.mimeType }) : undefined;
+    return attachment?.data ? previewBlobs(attachment).full : undefined;
   }
   attachments(target: SessionTarget, text = "") {
     const images = this.drafts.get(draftKey(target))?.filter(image => image.attachment.data).map(image => image.attachment);
-    const position = (image: ImageAttachment) => { const at = text.indexOf(imageToken(image.name ?? "")); return at < 0 ? Infinity : at; };
-    return images?.sort((a, b) => position(a) - position(b));
+    if (!text || !images || images.length < 2) return images;
+    return images.map(image => {
+      const at = text.indexOf(imageToken(image.name ?? ""));
+      return { image, position: at < 0 ? Infinity : at };
+    }).sort((a, b) => a.position - b.position).map(item => item.image);
   }
   storageText(target: SessionTarget, text: string) {
     for (const image of this.drafts.get(draftKey(target)) ?? []) text = text.split(imageToken(image.attachment.name ?? "")).join("");
@@ -260,13 +271,14 @@ export class ImageDrafts {
         const index = items.indexOf(item.image);
         if (index < 0) continue;
         attachment.name = item.image.attachment.name;
-        const bytes = [...this.drafts.values()].flat().reduce((total, image) => total + image.attachment.data.length, attachment.data.length);
+        let bytes = attachment.data.length;
+        for (const draft of this.drafts.values()) for (const image of draft) bytes += image.attachment.data.length;
         if (bytes > 16 * 1024 * 1024) throw new Error("Too many image drafts. Remove or send existing images first.");
-        const url = previewUrl(attachment);
+        const url = URL.createObjectURL(previewBlobs(attachment).thumbnail);
         items[index] = { id: item.image.id, url, attachment };
+        // The placeholder already changed the draft. Only refresh controls once the batch settles.
         if (items === this.publishedItems) setImageView("items", index, "url", url);
         else this.publish();
-        this.changed();
       }
       this.notice("");
     } catch (error) {
@@ -282,21 +294,23 @@ export class ImageDrafts {
     this.dropped(key, removed.map(image => image.attachment.name ?? ""));
   }
   remove(id: string) {
-    const items = this.drafts.get(this.key) ?? [];
-    for (const image of items) if (image.id === id) URL.revokeObjectURL(image.url);
-    const next = items.filter(image => image.id !== id);
+    const items = this.drafts.get(this.key);
+    const removed = items?.find(image => image.id === id);
+    if (!items || !removed) return;
+    if (removed.url) URL.revokeObjectURL(removed.url);
+    const next = items.filter(image => image !== removed);
     if (next.length) this.drafts.set(this.key, next); else this.drafts.delete(this.key);
     this.publish(); this.changed();
   }
   restore(target: SessionTarget, attachments: ImageAttachment[] | undefined) {
     if (!attachments?.length || this.has(target)) return;
     this.drafts.set(draftKey(target), attachments.map(attachment => ({
-      id: `${Date.now()}-${++imageSequence}`, attachment, url: previewUrl(attachment),
+      id: `${Date.now()}-${++imageSequence}`, attachment, url: URL.createObjectURL(previewBlobs(attachment).thumbnail),
     })));
     this.publish();
   }
   private removeDraft(key: string) {
-    for (const image of this.drafts.get(key) ?? []) URL.revokeObjectURL(image.url);
+    for (const image of this.drafts.get(key) ?? []) if (image.url) URL.revokeObjectURL(image.url);
     this.drafts.delete(key);
   }
   take(target: SessionTarget) { this.removeDraft(draftKey(target)); this.publish(); }

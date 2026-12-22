@@ -7,8 +7,13 @@ import { Button } from "../../components/index.ts";
 import { CreateIssue } from "./issue-create.tsx";
 
 export interface IssueSource extends ProjectTarget { id: string; generation: string }
+type IssueLink = { session: IssueSource; id: number; title: string };
 type Props = { actions(): ApplicationActions };
-const [draft, setDraft] = createSignal<{ source: IssueSource; text: string }>();
+const [draft, setDraft] = createSignal<{ source: IssueSource; text: string } | { target: ProjectTarget; originRoute?: string }>();
+
+export function newSidebarIssue(target: ProjectTarget, originRoute?: string) {
+  setDraft({ target, originRoute });
+}
 
 export function issueFromMessage(source: IssueSource, text: string) {
   setDraft({ source, text: text.trim() });
@@ -17,13 +22,16 @@ export function issueFromMessage(source: IssueSource, text: string) {
 export function MessageIssueDialog(props: Props) {
   createEffect(() => { if (!view.signedIn) setDraft(undefined); });
   return <Show keyed when={draft()}>{initial => {
+    const close = () => { if (draft() === initial) setDraft(undefined); };
+    if ("target" in initial) return <CreateIssue request={props.actions().projectRequest} notify={props.actions().notify}
+      target={initial.target} initial={{}} originRoute={initial.originRoute} close={close} />;
     const { source, text } = initial;
     const title = text.split("\n", 1)[0]!.replace(/^#{1,6}\s+/, "").replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 160);
     const current = () => draft() === initial && view.signedIn && view.inventorySessions.some(item =>
       item.id === source.id && item.generation === source.generation && item.machineId === source.machineId && item.cwd === source.cwd);
     return <CreateIssue request={props.actions().projectRequest} notify={props.actions().notify} target={source} current={current}
       initial={{ status: "Todo", title, description: text === title ? "" : text, sessionIds: [source.id] }}
-      close={() => { if (draft() === initial) setDraft(undefined); }} />;
+      close={close} />;
   }}</Show>;
 }
 
@@ -46,42 +54,63 @@ export function SessionIssues(props: Props) {
   const [retry, setRetry] = createSignal(0);
   createEffect(() => {
     const session = source();
-    setFailed(false);
     if (!session) {
+      setFailed(false);
       if (!view.signedIn) setLoaded(undefined);
       else setLoaded(previous => previous && { source: previous.source });
       return;
     }
-    retry();
-    view.projectRefresh;
     const controller = new AbortController();
+    onCleanup(() => controller.abort());
     const request = props.actions().projectRequest;
     const key = projectKey(session.machineId, session.cwd);
-    // Project cache entries do not identify the inspected session generation.
-    setLoaded(previous => previous && sameSource(previous.source, session)
-      ? { source: session, project: request.cached(key) ?? previous.project } : undefined);
-    void request(session, undefined, controller.signal).then(result => {
+    let lastRead = Promise.resolve();
+    let queued = false;
+    const read = async () => {
+      queued = false;
       if (controller.signal.aborted) return;
-      setLoaded({ source: session, project: request.cached(key) ?? result });
-    }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
-    onCleanup(() => controller.abort());
+      try {
+        const result = await request(session, undefined, controller.signal);
+        if (!controller.signal.aborted && !queued) setLoaded({ source: session, project: request.cached(key) ?? result });
+      } catch {
+        if (!controller.signal.aborted && !queued) setFailed(true);
+      }
+    };
+    createEffect(() => {
+      retry();
+      view.projectRefresh;
+      setFailed(false);
+      // Project cache entries do not identify the inspected session generation.
+      setLoaded(previous => previous && sameSource(previous.source, session)
+        ? { source: session, project: request.cached(key) ?? previous.project } : undefined);
+      // Share one follow-up read across notifications for this exact session.
+      if (queued) return;
+      queued = true;
+      lastRead = lastRead.then(read);
+    });
   });
-  const issues = createMemo(() => {
+  const issues = createMemo<IssueLink[]>(previous => {
     const current = loaded();
-    if (current && current.source === source()) {
-      return current.project?.plan?.issues.filter(issue => issue.sessionIds.includes(current.source.id));
+    if (!current || current.source !== source()) return [];
+    const session = current.source;
+    const links: IssueLink[] = [];
+    for (const issue of current.project?.plan?.issues ?? []) {
+      if (!issue.sessionIds.includes(session.id)) continue;
+      const row = previous[links.length];
+      links.push(row?.session === session && row.id === issue.id && row.title === issue.title
+        ? row : { session, id: issue.id, title: issue.title });
     }
-  });
-  return <Show when={issues()?.length || failed()}>
+    return links;
+  }, []);
+  return <Show when={issues().length || failed()}>
     <div><dt>Issues</dt><dd>
-      <For each={issues()}>{issue => {
-        const session = source()!;
-        return <Button class="button text-button compact session-issue" onClick={() => {
+      <For each={issues()}>{({ session, id, title }) =>
+        <Button class="button text-button compact session-issue" onClick={() => {
           if (source() !== session) return;
           closeDialog("inspector-dialog");
-          props.actions().openProject(projectKey(session.machineId, session.cwd), issue.id);
-        }}>{issueKey(session, issue.id)} {issue.title}</Button>;
-      }}</For>
+          props.actions().openProject(projectKey(session.machineId, session.cwd), id);
+        }}>{issueKey(session, id)} {title}</Button>
+      }</For>
       <Show when={failed()}><Button class="button text-button compact" onClick={() => setRetry(value => value + 1)}>Retry issues</Button></Show>
     </dd></div>
   </Show>;

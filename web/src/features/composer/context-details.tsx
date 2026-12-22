@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal, createEffect } from "solid-js";
+import { For, Show, createMemo, createSignal, createEffect, mapArray } from "solid-js";
 import { Button, EmptyState, Icon, LoadingPlaceholder } from "../../components/index.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { view, setView } from "../../app/state.ts";
@@ -11,6 +11,7 @@ const categories = [
   ["systemPrompt", "System prompt"], ["customInstructions", "Custom instructions"],
   ["systemTools", "System tools"], ["mcpTools", "MCP tools"], ["messages", "Messages"],
 ] as const;
+let percentage: Intl.NumberFormat | undefined;
 export function showUsagePage(page: "summary" | "context") {
   setView("usagePage", page);
   queueMicrotask(() => {
@@ -26,23 +27,34 @@ export function ContextComposition(props: { actions: () => ApplicationActions })
   const data = () => { const snapshot = slot().data; return snapshot?.kind === "context" ? snapshot : undefined; };
   const summary = () => data()?.summary;
   const available = () => sessionToolsView.available.includes("context");
-  const percentage = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
   const total = createMemo(() => summary()?.totalTokens);
   const share = (tokens: number) => {
     const count = total();
-    return count ? `${percentage.format(tokens / count * 100)}%` : "—";
+    if (!count) return "—";
+    percentage ??= new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+    return `${percentage.format(tokens / count * 100)}%`;
   };
-  const parents = createMemo(() => new Map(data()?.rows.map(row => [row.id, row.label])));
+  const parents = createMemo(() => {
+    const labels = new Map<string, string>();
+    for (const row of data()?.rows ?? []) labels.set(row.id, row.label);
+    return labels;
+  });
   const search = createMemo(() => query().trim().toLowerCase());
   const searching = createMemo(() => !!search());
-  const searchRows = createMemo(() => searching() ? data()?.rows.map(row => ({
-    row, text: `${row.label} ${row.kind} ${parents().get(row.parentId ?? "") ?? ""}`.toLowerCase(),
-  })) : undefined);
-  const matches = createMemo(() => {
+  const rows = createMemo(mapArray(() => available() && summary() && data()?.rows, row => <tr>
+    <th scope="row">{row.label}<small>{row.kind}</small>
+      <Show when={row.parentId && parents().get(row.parentId!)}>{parent => <small>Included in {parent()}</small>}</Show>
+    </th><td>{tokenCount(row.tokens)}</td><td>{share(row.tokens)}</td>
+  </tr>));
+  const searchRows = createMemo(() => searching() ? data()?.rows.map(row =>
+    `${row.label} ${row.kind} ${parents().get(row.parentId ?? "") ?? ""}`.toLowerCase()) : undefined);
+  const sources = createMemo(() => {
+    const index = searchRows();
+    // mapArray reuses its output buffer; sameOrder needs an independent snapshot.
+    if (!index) return rows().slice();
     const term = search();
-    return searchRows()?.filter(item => item.text.includes(term)).map(item => item.row) ?? [];
+    return rows().filter((_, i) => index[i]!.includes(term));
   }, [], { equals: sameOrder });
-  const sources = () => searching() ? matches() : data()?.rows ?? [];
   createEffect(() => { sessionToolsView.binding; setQuery(""); });
   return <section class="context-composition" aria-label="Context composition">
     <header class="context-composition-heading">
@@ -89,11 +101,7 @@ export function ContextComposition(props: { actions: () => ApplicationActions })
               onInput={event => setQuery(event.currentTarget.value)} />
             <table class="context-composition-table" aria-label="Context source tokens">
               <thead><tr><th>Source</th><th>Tokens</th><th>Of context</th></tr></thead>
-              <tbody><For each={sources()}>{row => <tr>
-                <th scope="row"><span>{row.label}</span><small>{row.kind}</small>
-                  <Show when={row.parentId && parents().get(row.parentId!)}>{parent => <small>Included in {parent()}</small>}</Show>
-                </th><td>{tokenCount(row.tokens)}</td><td>{share(row.tokens)}</td>
-              </tr>}</For></tbody>
+              <tbody>{sources()}</tbody>
             </table>
             <Show when={!sources().length}><EmptyState layout="inline" message={searching() ? "No matching sources" : "No source attribution reported."} /></Show>
             <p class="field-help">Source entries can overlap; parent totals include their children.</p>

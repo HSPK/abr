@@ -7,14 +7,39 @@ import { activeDraft } from "../sessions/conversation-drafts.ts";
 import { readInspection, sessionToolsView } from "../session-tools/controller.ts";
 
 const [local, setLocal] = createStore({ rows: [] as ModelOption[], loading: false, error: "", truncated: false });
+export function machineModelSource(state: RuntimeState, machineId: string, cwd?: string) {
+  let preferred, first, cached, withModels;
+  for (const session of state.sessions) {
+    if (session.adapter !== "extension" || session.machineId !== machineId || !session.connected || session.restarting) continue;
+    if (session.models?.length) cached ??= session;
+    if (session.capabilities.inspection?.includes("models")) {
+      first ??= session;
+      if (session.models?.length) withModels ??= session;
+      if (cwd && session.cwd === cwd) preferred ??= session;
+    }
+    if (cwd ? preferred && (preferred.models || cached) : withModels) break;
+  }
+  return { source: preferred ?? withModels ?? first, cached };
+}
+
+export async function machineModels(request: Request, source: ReturnType<typeof machineModelSource>["source"], cached: ModelOption[], signal: AbortSignal) {
+  if (!source) return cached;
+  try {
+    const snapshot = await readInspection(request, source, "models", signal);
+    if (snapshot.kind === "models") return snapshot.rows;
+    return cached;
+  } catch (error) {
+    if (signal.aborted || !cached.length) throw error;
+    return cached;
+  }
+}
+
 export function watchDraftModels(state: RuntimeState, request: Request) {
   createEffect(() => {
     const draft = activeDraft();
     if (!draft || view.composerPanel !== "model" || !view.signedIn) return;
-    const sources = state.sessions.filter(s => s.adapter === "extension" && s.machineId === draft.machineId && s.connected && !s.restarting);
-    const source = sources.find(s => s.cwd === draft.cwd && s.capabilities.inspection?.includes("models"))
-      ?? sources.find(s => s.capabilities.inspection?.includes("models"));
-    const rows = source?.models ?? sources.find(s => s.models?.length)?.models ?? [];
+    const { source, cached } = machineModelSource(state, draft.machineId, draft.cwd);
+    const rows = source?.models ?? cached?.models ?? [];
     setLocal({ rows, loading: !!source, truncated: false, error: "" });
     onCleanup(() => setLocal({ rows: [], loading: false, error: "", truncated: false }));
     if (!source) return;

@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSelector, createSignal } from "solid-js";
+import { For, Show, createComputed, createMemo, createSelector, createSignal, onCleanup } from "solid-js";
 import { textHint } from "../../shared/text-hint.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { InventoryRow, toggleInventorySection } from "../../components/inventory.tsx";
@@ -39,9 +39,32 @@ function sameNames(before: Set<string>, after: Set<string>) {
   return true;
 }
 
+function createSessionSelection() {
+  // Solid's createSelector scans all subscribed keys. Only notify the two affected rows.
+  const rows = new Map<string, (selected: boolean) => void>();
+  let current = "";
+  createComputed(() => {
+    const next = view.page === "sessions" ? view.selectedId : "";
+    if (next === current) return;
+    rows.get(current)?.(false);
+    rows.get(next)?.(true);
+    current = next;
+  });
+  return (id: string) => {
+    const [selected, setSelected] = createSignal(id === current);
+    rows.set(id, setSelected);
+    onCleanup(() => {
+      // A session can mount in its new project before its old row is disposed.
+      if (rows.get(id) === setSelected) rows.delete(id);
+    });
+    return selected;
+  };
+}
+
 export function SessionList(props: SessionListProps) {
   const groups = createMemo(() => sidebarProjects(props.projectId));
-  const selected = createSelector(() => view.page === "sessions" ? view.selectedId : "");
+  const selectionFor = createSessionSelection();
+  const selectedCreation = createSelector(() => view.activeCreation);
   const selectedProject = createSelector(() => view.page === "project" ? view.projectId : "");
   const drafts = createMemo(() => {
     const buckets = new Map<string, ReturnType<typeof savedDrafts>>();
@@ -74,6 +97,7 @@ export function SessionList(props: SessionListProps) {
   const expanded = createMemo(() => new Set(view.expandedProjects));
   const [draggingId, setDraggingId] = createSignal<string | null>(null);
   const [draggingSessionId, setDraggingSessionId] = createSignal<string | null>(null);
+  const draggingSession = createSelector(draggingSessionId);
   let suppressClick = false;
 
   function persistOrder() {
@@ -130,7 +154,7 @@ export function SessionList(props: SessionListProps) {
   return <>
   <Show when={!props.projectId}><For each={drafts().get("")}>{draft =>
     <InventoryRow class="session-card" data-draft-id={draft.id} title={`Draft · ${draft.cwd ? projectFolderName(draft.cwd) : "Home"}`}
-      leading={<Icon name="compose" />} selected={view.page === "sessions" && view.activeCreation === draft.id}
+      leading={<Icon name="compose" />} selected={selectedCreation(draft.id) && view.page === "sessions"}
       onClick={() => props.selectCreation(draft.id)} />
   }</For></Show>
   <For each={groupIds()}>{id => {
@@ -138,7 +162,7 @@ export function SessionList(props: SessionListProps) {
     return <ProjectGroup group={group()} projectId={props.projectId} collapsed={!props.projectId && !view.registry.filtered && !expanded().has(id)} actions={props.actions} selectCreation={props.selectCreation}
       sharedProject={projectNames().has(group().label)} sharedSessions={sessionNames()} sharedMachine={machineNames().has(group().machine ?? "")}
       drafts={drafts().get(id)} dragging={draggingId() === id}
-      draggingSessionId={draggingSessionId} selected={selected} selectedProject={selectedProject(id)}
+      draggingSession={draggingSession} selectionFor={selectionFor} selectedCreation={selectedCreation} selectedProject={selectedProject(id)}
       shouldSuppressClick={() => suppressClick}
       onPointerDown={event => beginPointerDrag(id, event)}
       onMove={direction => move(id, direction)}
@@ -148,7 +172,7 @@ export function SessionList(props: SessionListProps) {
 }
 
 function StarButton(props: { target: FavoriteTarget; label: string; actions: SessionActionsProps["actions"] }) {
-  const busy = () => view.favoriteBusy.includes(favoriteKey(props.target));
+  const busy = createMemo(() => view.favoriteBusy.includes(favoriteKey(props.target)));
   return <Button class="favorite-toggle" aria-label={`Unstar ${props.label}`}
     data-session-id={props.target.kind === "session" ? props.target.sessionId : undefined}
     aria-pressed="true" aria-busy={busy()} disabled={busy()}
@@ -166,8 +190,9 @@ interface ProjectGroupProps extends SessionListProps {
   sharedMachine: boolean;
   collapsed: boolean;
   dragging: boolean;
-  draggingSessionId: () => string | null;
-  selected(id: string): boolean;
+  draggingSession(id: string): boolean;
+  selectionFor(id: string): () => boolean;
+  selectedCreation(id: string): boolean;
   selectedProject: boolean;
   shouldSuppressClick: () => boolean;
   onPointerDown: (event: PointerEvent) => void;
@@ -206,7 +231,7 @@ function ProjectGroup(props: ProjectGroupProps) {
         }}>
       <Button class="inventory-row project-toggle" aria-expanded={!collapsed()} aria-disabled={view.registry.filtered}
         aria-label={`${collapsed() ? "Expand" : "Collapse"} ${props.group.label}${props.sharedProject ? ` on ${identity()}` : ""}`} onClick={toggle}>
-        <ProjectLeading id={props.group.id} />
+        <ProjectLeading id={props.group.id} /><Icon name="caret" />
       </Button>
       <Show keyed when={rename()} fallback={
         <Button class="inventory-row project-open" aria-current={props.selectedProject ? "page" : undefined}
@@ -220,17 +245,23 @@ function ProjectGroup(props: ProjectGroupProps) {
       </div>}</Show>
     </div>
     </Show>
-    <div ref={sessions} class="inventory-list project-sessions" inert={collapsed()}>
+    <div ref={sessions} class="inventory-list project-sessions fold-body" inert={collapsed()}>
     <For each={props.drafts}>{draft =>
       <InventoryRow class="session-card" data-draft-id={draft.id} title="Draft" leading={<Icon name="compose" />}
-        selected={view.page === "sessions" && view.activeCreation === draft.id} onClick={() => props.selectCreation(draft.id)} />
+        selected={props.selectedCreation(draft.id) && view.page === "sessions"} onClick={() => props.selectCreation(draft.id)} />
     }</For>
-    <For each={props.group.sessions}>{session => !("generation" in session) ?
-      <InventoryRow class="session-card" data-creating-id={session.id} title="New session"
-        tooltip={session.cwd} indicator={{ state: "creating", label: "Creating" }} selected={view.activeCreation === (session.draftId ?? session.id)}
-        onClick={() => props.selectCreation(session.draftId ?? session.id)} /> :
-      <InventoryRow class="session-card" data-session-id={session.id} data-generation={session.generation}
-        data-draft-state={session.draftState} selected={props.selected(session.id)}
+    <For each={props.group.sessions}>{session => {
+      if (!("generation" in session)) return <InventoryRow class="session-card" data-creating-id={session.id} title="New session"
+        tooltip={session.cwd} indicator={{ state: "creating", label: "Creating" }} selected={props.selectedCreation(session.draftId ?? session.id)}
+        onClick={() => props.selectCreation(session.draftId ?? session.id)} />;
+      const selected = props.selectionFor(session.id);
+      const sharedTitle = createMemo(() => props.sharedSessions.size > 0 && props.sharedSessions.has(session.title));
+      // InventoryRow reads the action both for spacing and for the button itself.
+      const action = createMemo(() => session.starred
+        ? <StarButton target={{ kind: "session", sessionId: session.id }} label={`session ${session.title}`} actions={props.actions} />
+        : undefined);
+      return <InventoryRow class="session-card" data-session-id={session.id} data-generation={session.generation}
+        data-draft-state={session.draftState} selected={selected()}
         onClick={() => { if (!props.shouldSuppressClick()) props.actions.selectSession(session.id); }}
         onKeyDown={event => {
           if (view.registry.sort !== "manual" || !event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
@@ -241,13 +272,13 @@ function ProjectGroup(props: ProjectGroupProps) {
         }}
         shellProps={{
           "data-session-key": session.id,
-          "data-dragging": props.draggingSessionId() === session.id || undefined,
+          get "data-dragging"() { return props.draggingSession(session.id) || undefined; },
           onPointerDown: event => props.onSessionPointerDown(session.id, Boolean(session.starred), event),
         }}
         title={session.title} indicator={sessionIndicator(session)}
-        meta={<Show when={props.sharedSessions.has(session.title)}>{machineLabel()}</Show>}
+        meta={sharedTitle() ? machineLabel() : undefined}
         data-starred={session.starred} data-state={session.statusTone}
-        action={session.starred && <StarButton target={{ kind: "session", sessionId: session.id }} label={`session ${session.title}`} actions={props.actions} />} />
-    }</For></div>
+        action={action()} />;
+    }}</For></div>
   </section>;
 }

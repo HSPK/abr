@@ -1,11 +1,24 @@
 import { lifecycleEvent, type Session, type UserMessageItem } from "../../domain/model.ts";
 import type { TimelineController } from "./controller.ts";
-import type { SyncPage, TimelineRequest } from "./types.ts";
+import type { SyncPage, TimelinePage, TimelineRequest, UserPage } from "./types.ts";
 import { historyEpoch, timelinePage, userPage, validObject } from "./history-validation.ts";
 import { JUMP_PAGE } from "./reading-view.ts";
 import { pageCursor } from "./state.ts";
 
-export function validateBootstrap(source: SyncPage, session: Session, expected: string | null = null, initialized = false) {
+type TimelineEntry = TimelinePage["events"][number];
+export type BootstrapData = {
+  epoch: string | null;
+  events: TimelinePage;
+  users: UserPage;
+  highWatermark: SyncPage["highWatermark"];
+  lifecycle?: TimelineEntry[];
+};
+
+function rootLifecycle({ event }: TimelineEntry) {
+  return event.data.agentId === undefined && event.data.parentToolCallId === undefined && lifecycleEvent(event);
+}
+
+export function validateBootstrap(source: SyncPage, session: Session, expected: string | null = null, initialized = false): BootstrapData {
   if (!validObject(source) || !validObject(source.events) || !validObject(source.users) ||
       source.highWatermark !== undefined && (!Number.isSafeInteger(source.highWatermark) || source.highWatermark < 0)) {
     throw new Error("Invalid initial timeline response");
@@ -13,10 +26,12 @@ export function validateBootstrap(source: SyncPage, session: Session, expected: 
   let epoch = historyEpoch(source, expected, initialized);
   epoch = historyEpoch(source.events, epoch, initialized);
   epoch = historyEpoch(source.users, epoch, initialized);
-  return { epoch, events: timelinePage(source.events, session, epoch), users: userPage(source.users, session, epoch),
-    highWatermark: source.highWatermark };
+  const lifecycle: TimelineEntry[] = [];
+  const events = timelinePage(source.events, session, epoch, entry => {
+    if (rootLifecycle(entry)) lifecycle.push(entry);
+  });
+  return { epoch, events, users: userPage(source.users, session, epoch), highWatermark: source.highWatermark, lifecycle };
 }
-export type BootstrapData = ReturnType<typeof validateBootstrap>;
 
 export const responseRevision = (session: Session) => JSON.stringify([session.lastResponse?.id, session.lastResponse?.completed]);
 
@@ -88,7 +103,9 @@ export function seedBootstrap(t: TimelineController, source: BootstrapData) {
   t.sourcePending = false;
   t.sourceRecovered();
   t.rangedHistory = events.scanBefore !== undefined;
-  t.live.replace(events.events);
+  // Both bootstrap paths validate strict sequence order. Reuse the page unless restore needs to trim it.
+  const weight = events.events.reduce((total, entry) => total + t.live.weigh(entry), 0);
+  t.live.restore({ entries: events.events, weight });
   t.liveEarlier = events.hasEarlier;
   t.liveCursor = pageCursor(events, source.highWatermark);
   t.users.replace(users.messages);
@@ -105,7 +122,6 @@ export function seedBootstrap(t: TimelineController, source: BootstrapData) {
   t.booted = t.usersBooted = true;
   t.moreEvents = events.hasMore;
   t.moreSync = events.hasMore || users.hasMore;
-  // Both the combined and legacy bootstrap paths validated this page before publication.
-  t.lifecycle.merge(events.events.filter(({ event }) =>
-    event.data.agentId === undefined && event.data.parentToolCallId === undefined && lifecycleEvent(event)));
+  // Legacy bootstrap validates the pages separately, without collecting lifecycle rows.
+  t.lifecycle.merge(source.lifecycle ?? events.events.filter(rootLifecycle));
 }

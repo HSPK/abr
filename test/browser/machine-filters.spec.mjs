@@ -66,14 +66,14 @@ for (const width of [1440, 390, 320]) {
       await page.screenshot({ path: info.outputPath("machine-empty-light.png") });
       await page.locator("#clear-machine-search").click();
       await expect(query).toHaveValue("");
-      await expect(status).toHaveText("All states");
+      await expect(status).toHaveAttribute("data-value", "all");
       await expect(page.locator(".machine-row")).toHaveCount(100);
       await chooseMachineStatus(page, "offline");
       await expect(page.locator(".machine-row")).toHaveCount(100);
       await page.locator("#more-machines").click();
       await expect(page.locator(".machine-row")).toHaveCount(140);
       await expect(page.locator("#more-machines")).toBeHidden();
-      await expect(status).toBeInViewport({ ratio: 1 });
+      await expect(page.getByLabel("Clear machine status filter")).toBeInViewport({ ratio: 1 });
       await sidebarAction(page, "machines", "Search machines");
       await expect(query).toBeFocused();
       await expect(page.locator("#machine-panel .sidebar-toolbar")).toBeInViewport({ ratio: 1 });
@@ -152,7 +152,7 @@ test("empty inventories and sign-out clear machine-page filter state explicitly"
   await page.locator("#disconnect").click();
   await expect(page.locator("#auth-screen")).toBeVisible();
   await expect(page.locator("#machine-search")).toHaveValue("");
-  await expect(page.locator("#machine-status-filter")).toHaveText("All states");
+  await expect(page.locator("#machine-status-filter")).toHaveAttribute("data-value", "all");
   await expect(page.locator(".machine-row")).toHaveCount(0);
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();

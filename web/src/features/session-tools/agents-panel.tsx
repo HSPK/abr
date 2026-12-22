@@ -1,5 +1,6 @@
 import { For, Show, batch, createEffect, createMemo, createRenderEffect, createSignal, mapArray, onCleanup, onMount } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
+import { placeRows } from "../../shared/ordered-rows.ts";
 import { textHint } from "../../shared/text-hint.ts";
 import { Popover } from "@kobalte/core/popover";
 import type { InspectionSnapshot } from "../../../../src/protocol/session-inspection-protocol.ts";
@@ -163,6 +164,13 @@ function listRow(agent: MergedAgent) {
   const { selectionKey, id, toolCallId, label, progressState, status, startMs, durationMs, progressText } = agent;
   return { selectionKey, id, toolCallId, label, progressState, status, startMs, durationMs, progressText,
     meta: agent.modelName || agent.agentType || "" };
+}
+
+function AgentActivity(props: { text: string }) {
+  // Keep the text node through empty states when an agent finishes or resumes.
+  const text = document.createTextNode("");
+  createRenderEffect(() => { text.data = props.text; });
+  return <span class="agent-list-activity" ref={textHint}>{text}</span>;
 }
 
 function agentElapsed(agent: Pick<MergedAgent, "progressState" | "startMs" | "durationMs">, now: () => number): string {
@@ -371,10 +379,20 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
   });
   const mergeGenerations = createMemo(() => activeSnapshot()?.mergeConnectionGenerations);
   const sessionIdle = createMemo(() => activeSnapshot()?.sessionIdle);
+  // Status and title changes affect presentation, not which history events belong to the agent.
+  const projectionTarget = createMemo(() => {
+    const current = conversationAgent();
+    return current && {
+      id: current.id, toolCallId: current.toolCallId, model: current.model, recordKey: current.timelineRecord?.key,
+    };
+  }, null, {
+    equals: (a, b) => a === b || Boolean(a && b && a.id === b.id && a.toolCallId === b.toolCallId &&
+      a.model === b.model && a.recordKey === b.recordKey),
+  });
   const directoryEntries = createMemo(() => {
     const subagentEntries = activeEntries();
     if (!subagentEntries?.length) return [];
-    const current = conversationAgent();
+    const current = projectionTarget();
     const entries = activeSnapshot()?.entries ?? [];
     const ids = new Set([current?.id]);
     const calls = new Set([current?.toolCallId]);
@@ -391,7 +409,7 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
   }, [], { equals: (a, b) => a.length === b.length && a.every((entry, i) => entry === b[i]) });
 
   const projection = createMemo<TimelineItem[]>(() => {
-    const current = conversationAgent();
+    const current = projectionTarget();
     const subagentEntries = activeEntries();
     const merge = mergeGenerations();
     if (!current || !subagentEntries?.length || merge === undefined) return [];
@@ -400,13 +418,19 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
     agents.observe(entries, merge);
     agents.observe(subagentEntries, merge);
     if (current.model) {
-      const record = current.timelineRecord?.key
-        ? agents.records.get(current.timelineRecord.key)
+      const record = current.recordKey
+        ? agents.records.get(current.recordKey)
         : [...agents.records.values()].find(candidate =>
             (current.id && candidate.id === current.id) || (current.toolCallId && candidate.toolCallId === current.toolCallId));
       if (record && !record.model) record.model = current.model;
     }
     return projectSubagentTimeline(subagentEntries, current, { mergeConnectionGenerations: merge, sessionIdle: sessionIdle(), agents });
+  });
+
+  // Other agents' snapshots can refresh hydration without changing this turn's usage.
+  const turnProgress = createMemo(() => {
+    const current = conversationAgent();
+    return current?.progressState === "running" ? subagentTurnProgress(activeEntries() ?? [], current) : undefined;
   });
 
   const conversation = createMemo(() => {
@@ -423,8 +447,7 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
       const tail = items.at(-1) ?? projected.at(-1);
       const startedAt = current.startedAt ?? tail?.event.timestamp;
       if (startedAt) {
-        const progress = subagentTurnProgress(activeEntries() ?? [], current);
-        attachRunProgress(items, { startedAt, progress, subagent: true }, () => assistantSpeakerHeader({
+        attachRunProgress(items, { startedAt, progress: turnProgress(), subagent: true }, () => assistantSpeakerHeader({
           key: `subagent:${current.selectionKey}`, revision: startedAt,
           sequence: tail?.sequence ?? current.launchTool?.sequence ?? 0,
           event: { id: current.selectionKey, sessionId: snapshot.sessionId, generation: snapshot.generation,
@@ -477,65 +500,63 @@ export function AgentsPanel(props: { query: string; actions: () => ApplicationAc
     });
   }
 
+  function AgentList() {
+    const list = <div ref={restoreList} class="registry-scroll agents-list" aria-label="Subagents">
+      <Show when={sessionToolsView.selectedAgent?.token}>
+        <p role="status">Linked subagent not found in the loaded history.</p>
+        <Button class="button text-button" onClick={returnToList}>Back to all agents</Button>
+      </Show>
+      <Show when={!filteredAgents().length}>
+        <EmptyState loading={tasksInitialLoading()} message={emptyMessage()} />
+      </Show>
+    </div> as HTMLDivElement;
+    const buttons = mapArray(() => rows, agent => {
+      const [visible, setVisible] = createSignal(false);
+      const elapsed = createMemo(() => agentElapsed(agent, () => visible() ? now() : Date.now()));
+      return <button
+        ref={el => {
+          visibility.set(el, setVisible);
+          observer.observe(el);
+          onCleanup(() => observer.unobserve(el));
+        }}
+        type="button"
+        class="agent-list-row"
+        data-progress={agent.progressState}
+        onClick={() => {
+          origin = { binding: sessionToolsView.binding, key: agent.selectionKey, top: list.scrollTop };
+          props.actions().sessionTools.selectAgent({
+            key: agent.selectionKey, id: agent.id, toolCallId: agent.toolCallId, label: agent.label,
+          });
+        }}
+      >
+        <span class="agent-list-top">
+          <span class="session-tool-dot" data-progress={agent.progressState} role="img" aria-label={agent.status} />
+          <strong class="agent-list-title" ref={textHint}>{agent.label}</strong>
+          <Show when={elapsed()}>
+            {value => <span class="agent-list-elapsed">{value()}</span>}
+          </Show>
+          <span class="agent-list-chevron" aria-hidden="true"><Icon name="forward" /></span>
+        </span>
+        <Show when={agent.meta} fallback={<AgentActivity text={agent.progressText} />}>
+          {meta => <span class="agent-list-sub">
+            <AgentActivity text={agent.progressText} />
+            <span class="agent-list-meta" ref={textHint}>{meta()}</span>
+          </span>}
+        </Show>
+      </button> as HTMLButtonElement;
+    });
+    createRenderEffect<HTMLButtonElement[]>(previous => {
+      // mapArray can update its previous output array in place during a reorder.
+      const next = buttons().slice();
+      placeRows(list, previous, next);
+      return next;
+    }, []);
+    return list;
+  }
+
   return (
     <div class="agents-panel">
-      <Show
-        when={activeAgent()}
-        fallback={
-          <div ref={restoreList} class="registry-scroll agents-list" aria-label="Subagents">
-            <Show when={sessionToolsView.selectedAgent?.token}>
-              <p role="status">Linked subagent not found in the loaded history.</p>
-              <Button class="button text-button" onClick={returnToList}>Back to all agents</Button>
-            </Show>
-            <For each={rows}>
-              {agent => {
-                const [visible, setVisible] = createSignal(false);
-                const elapsed = createMemo(() => agentElapsed(agent, () => visible() ? now() : Date.now()));
-                return (
-                  <button
-                    ref={el => {
-                      visibility.set(el, setVisible);
-                      observer.observe(el);
-                      onCleanup(() => observer.unobserve(el));
-                    }}
-                    type="button"
-                    class="agent-list-row"
-                    data-progress={agent.progressState}
-                    onClick={event => {
-                      origin = { binding: sessionToolsView.binding, key: agent.selectionKey, top: event.currentTarget.parentElement!.scrollTop };
-                      props.actions().sessionTools.selectAgent({
-                        key: agent.selectionKey, id: agent.id, toolCallId: agent.toolCallId, label: agent.label,
-                      });
-                    }}
-                  >
-                    <span class="agent-list-top">
-                      <span class="session-tool-dot" data-progress={agent.progressState} role="img" aria-label={agent.status} />
-                      <strong class="agent-list-title" ref={textHint}>{agent.label}</strong>
-                      <Show when={elapsed()}>
-                        {value => <span class="agent-list-elapsed">{value()}</span>}
-                      </Show>
-                      <span class="agent-list-chevron" aria-hidden="true"><Icon name="forward" /></span>
-                    </span>
-                    <Show when={agent.progressText || agent.meta}>
-                      <span class="agent-list-sub">
-                        <Show when={agent.progressText}>
-                          <span class="agent-list-activity" ref={textHint}>{agent.progressText}</span>
-                        </Show>
-                        <Show when={agent.meta}>
-                          {meta => <span class="agent-list-meta" ref={textHint}>{meta()}</span>}
-                        </Show>
-                      </span>
-                    </Show>
-                  </button>
-                );
-              }}
-            </For>
-            <Show when={!filteredAgents().length}>
-              <EmptyState loading={tasksInitialLoading()} message={emptyMessage()} />
-            </Show>
-          </div>
-        }
-      >
+      <Show when={activeAgent()} fallback={<AgentList />}>
         {agent => {
           const [detailsOpen, setDetailsOpen] = createSignal(false);
           let detailsContent: HTMLDivElement | undefined;

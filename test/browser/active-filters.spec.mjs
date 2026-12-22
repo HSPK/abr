@@ -23,8 +23,7 @@ async function combinedFilters(page) {
   await sidebarAction(page, "sessions", "Search sessions");
   await expect(page.locator("#session-search")).toBeFocused();
   await page.locator("#session-search").fill("workspace");
-  await page.locator("#filter-toggle").click();
-  await page.locator('[data-status="working"]').click();
+  await chooseSessionFilter(page, "status", "working");
   await expect(page.locator("#registry-options")).toBeHidden();
   await chooseSessionFilter(page, "age", "recent");
   await chooseSessionFilter(page, "machine", MACHINE);
@@ -111,8 +110,7 @@ test("clearing the starred chip respects the selected age and sort order", async
 
 test("chips reflect criteria through live result changes, reset and sign-out", async ({ page, request }) => {
   await login(page);
-  await page.locator("#filter-toggle").click();
-  await page.locator('[data-status="working"]').click();
+  await chooseSessionFilter(page, "status", "working");
   await page.keyboard.press("Escape");
   await expect(page.locator("#status-scope-label")).toHaveText("Working");
   await control(request, "session", { id: PAYMENTS, patch: { activity: "idle" } });

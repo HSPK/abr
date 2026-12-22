@@ -4,7 +4,7 @@ import WebSocket, { WebSocketServer } from "ws";
 import { RuntimeStore } from "./storage/runtime-store.js";
 import { createHttpService } from "./http/http.js";
 import { HttpError, closeServer, heartbeatSockets, listen, validateListen, type RunningService, type ServiceOptions } from "./shared/service.js";
-import { commandResult, existingCommandAsync as existingCommand, validateTarget } from "./sessions/commands.js";
+import { commandReceiptTimeout, commandResult, existingCommandAsync as existingCommand, validateTarget } from "./sessions/commands.js";
 import { authorized, parseWire, sendWire } from "./shared/transport.js";
 import { errorMessage, sessionKey, type Command, type CommandResult, type Session } from "./protocol.js";
 import { HistorySourceError, historyBinding, type HistoryRead } from "./history/history-source.js";
@@ -146,11 +146,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
       deliveryTimers.delete(timer);
       void (async () => {
         if ((await store.commandReceipt(command.id))?.result.status === "queued") {
-          const unknown = commandResult(command, "delivery_unknown", "No delivery receipt arrived within 30 seconds; the command was not retried");
+          const unknown = commandResult(command, "delivery_unknown", "No delivery receipt arrived before the deadline; the command was not retried");
           await store.setResult(unknown);
         }
       })().catch(error => console.error(`[abr-server] receipt timeout: ${errorMessage(error)}`));
-    }, 30000);
+    }, commandReceiptTimeout(command));
     deliveryTimers.add(timer);
     if (!sendWire(daemon, { type: "command", command })) {
       const unknown = commandResult(command, "delivery_unknown", "Machine disconnected during submission; command was not retried");

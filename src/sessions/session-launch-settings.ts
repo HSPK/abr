@@ -5,6 +5,8 @@ import { requirePrivate } from "../shared/config.js";
 import { HttpError } from "../shared/service.js";
 import { sessionLaunchSettingsSchema, type SessionLaunchSettings } from "../protocol/machine-workspace-protocol.js";
 
+const modelDefaults = { defaultModel: null, defaultReasoningEffort: null, defaultContextTier: null };
+
 export class SessionLaunchSettingsFile {
   private writing: Promise<unknown> = Promise.resolve();
   constructor(private readonly home: string) {}
@@ -18,10 +20,10 @@ export class SessionLaunchSettingsFile {
       try {
         if ((await file.stat()).size > 4096) throw new Error("Oversized settings");
         const settings = sessionLaunchSettingsSchema.parse(JSON.parse(await file.readFile("utf8")));
-        return { ...settings, defaultLauncher: settings.defaultLauncher ?? "tmux" };
+        return { ...modelDefaults, ...settings, defaultLauncher: settings.defaultLauncher ?? "tmux" };
       } finally { await file.close(); }
     } catch (error) {
-      if (error instanceof Error && "code" in error && error.code === "ENOENT") return { revision: 0, tmux: { mode: "isolated" }, defaultLauncher: "tmux" };
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return { ...modelDefaults, revision: 0, tmux: { mode: "isolated" }, defaultLauncher: "tmux" };
       throw new HttpError(409, "Session launch settings are invalid or inaccessible. Check session-launch-settings.json on the daemon.");
     }
   }
@@ -31,6 +33,12 @@ export class SessionLaunchSettingsFile {
       const previous = await this.read();
       if (settings.revision !== previous.revision) throw new HttpError(409, "Launch settings changed. Reload before saving.");
       const next = { ...previous, ...settings, revision: settings.revision + 1 };
+      if (!next.defaultModel || next.defaultModel === "auto") {
+        next.defaultReasoningEffort = next.defaultContextTier = null;
+      } else if (next.defaultModel !== previous.defaultModel) {
+        next.defaultReasoningEffort = settings.defaultReasoningEffort ?? null;
+        next.defaultContextTier = settings.defaultContextTier ?? null;
+      }
       const path = join(this.home, "session-launch-settings.json"), temporary = `${path}.${randomUUID()}.tmp`;
       try {
         const file = await open(temporary, "wx", 0o600);

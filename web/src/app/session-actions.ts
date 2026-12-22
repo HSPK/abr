@@ -5,7 +5,7 @@ import { RequestFailure, failureMessage } from "../shared/request.ts";
 import { isRecord } from "../shared/guards.ts";
 import { shortId } from "../shared/short-id.ts";
 import type { SyncChange } from "../shared/connection.ts";
-import type { RuntimeState, SessionTarget, NamedSession, PendingCommand } from "./runtime-state.ts";
+import { selectPromptModel, type RuntimeState, type SessionTarget, type NamedSession, type PendingCommand } from "./runtime-state.ts";
 import type { WorkspaceLayout } from "./workspace.ts";
 import type { createRenderer } from "../features/timeline/renderer.tsx";
 import type { ContextTarget, ContextAction } from "./context-types.ts";
@@ -23,12 +23,11 @@ import { MessageControls } from "../features/messages/controller.ts";
 import { createTargetedSubmit } from "./targeted-commands.ts";
 import { createIssueAgent } from "./issue-agent.ts";
 import type { InputComposer } from "../features/composer/controller.ts";
-import type { ImageDrafts } from "../features/composer/images.ts";
 import type { TimelineController } from "../features/timeline/controller.ts";
 import { formulaFormats } from "../features/timeline/math-syntax.ts";
 import { groupSessionProjects, moveProjectId, moveSessionId } from "../domain/model.ts";
 import { sidebarProjects } from "../features/sessions/sidebar-projects.ts";
-import { activeDraft, setDraftSettings } from "../features/sessions/conversation-drafts.ts";
+import { activeDraft, modelCommand, setDraftSettings } from "../features/sessions/conversation-drafts.ts";
 import { issueFromMessage } from "../features/projects/session-issues.tsx";
 import { animateProjectFlip, animateSessionFlip } from "../shared/inventory-reorder.ts";
 import { projectKey, type FavoriteTarget } from "../../../src/protocol/favorites.ts";
@@ -36,7 +35,6 @@ import type { ProjectColorMutation } from "../../../src/protocol/project-colors.
 interface AnnotationEdit { id: string; mode: "name" | "tags"; snapshot: SessionAnnotations }
 interface SessionActionsContext {
   input: InputComposer;
-  images: ImageDrafts;
   timeline: TimelineController;
   storeDraft(): void;
   closeSidebar(): void;
@@ -57,7 +55,7 @@ interface SessionActionsContext {
   persist: () => void;
   renderSessions: () => void;
   renderMachines: () => void;
-  renderTarget: () => void;
+  renderTarget: (inputConfigured?: boolean) => void;
   selectSession: (id: string) => void;
   selectEmbedded(id: string, restored?: SessionTarget): void;
   refreshEmbedded(): void;
@@ -88,9 +86,9 @@ export function createSessionActions(context: SessionActionsContext) {
   }
   const editSubmission = createTargetedSubmit({ state, request, update: context.updateCommand,
     disconnect, refresh: () => manualRefresh({ sessions: true, events: true, commands: true }) });
-  const issueAgent = createIssueAgent({ state, timeline: context.timeline, submit: editSubmission.submit,
-    select: context.selectEmbedded, refresh: context.refreshEmbedded, notify });
-  const sessionCreations = new SessionCreations({ state, issueAgent, release: closeSelection, closeSidebar: context.closeSidebar, renderSessions, selectSession, notify, persist,
+  const issueAgent = createIssueAgent({ state, timeline: context.timeline,
+    select: context.selectEmbedded, refresh: context.refreshEmbedded });
+  const sessionCreations = new SessionCreations({ state, release: closeSelection, closeSidebar: context.closeSidebar, renderSessions, selectSession,
     projectAlias: (machineId, cwd) => aliases.name({ kind: "project", machineId, cwd }),
     markUnread: target => context.setRead(target, true), showDraft: text => { ui.message.value = text; renderTarget(); layout.resizeComposer(); } });
   const sessionRestart = new SessionRestart({ state, request, notify, disconnect, updateCommand: context.updateCommand,
@@ -147,14 +145,14 @@ export function createSessionActions(context: SessionActionsContext) {
   }
 
   function applyModel(modelId: string, reasoningEffort?: string | null, contextTier?: "default" | "long_context") {
-    const session = confirmedTarget() ?? activeDraft();
+    const confirmed = confirmedTarget(), session = confirmed ?? activeDraft();
     const model = modelId.trim();
     if (!session || !modelTarget || session.id !== modelTarget.id || session.generation !== modelTarget.generation ||
         view.composerPanel !== "model" || !view.controls.canChangeModel || !view.controls.modelEnabled) {
       notice("model-error", "The target or connection changed. Reopen model selection for the current session.");
       return;
     }
-    const local = session === activeDraft();
+    const local = !confirmed;
     const option = local || modelCatalogView.binding === `${session.id}\0${session.generation}` ? modelCatalogView.rows.find(item => item.id === model) : undefined;
     if (!option || modelCatalogView.loading || !model || /\s/.test(model)) {
       notice("model-error", "Reopen the picker and select an available model."); return;
@@ -164,13 +162,16 @@ export function createSessionActions(context: SessionActionsContext) {
         notice("model-error", "Choose a reasoning effort advertised by this model."); return;
       }
     }
-    const effort = reasoningEffort === null ? " --reasoning-default" : reasoningEffort === undefined ? "" : ` --reasoning ${reasoningEffort}`;
     if (contextTier !== undefined && !option.contextTiers?.some(tier => tier.id === contextTier)) {
       notice("model-error", "Choose a context length advertised by this model."); return;
     }
-    const command = `/model ${model}${effort}${contextTier === undefined ? "" : ` --context ${contextTier}`}`;
+    const command = modelCommand(model, reasoningEffort, contextTier);
     if (local) {
-      setDraftSettings({ selection: model === "auto" ? undefined : { option, command, reasoningEffort: reasoningEffort ?? undefined, contextTier } });
+      setDraftSettings({ selection: { option, command, reasoningEffort: reasoningEffort ?? undefined, contextTier } });
+      renderTarget();
+    } else if (confirmed?.capabilities.input?.promptModel) {
+      selectPromptModel(state, modelTarget, { id: model,
+        effort: reasoningEffort === null && model !== confirmed.model ? undefined : reasoningEffort, tier: contextTier }, option.name);
       renderTarget();
     } else void context.submitModel(command, modelTarget);
     setComposerPanel("");

@@ -44,7 +44,7 @@ test("bearer tokens are not persisted by JavaScript; authentication uses HttpOnl
 
 test("console declares keyboard-accessible workspace navigation", () => {
   for (const id of ["token", "message"]) assert.ok(shell.includes(`for="${id}"`));
-  assert.match(shell, /InventoryToolbar searchId="session-search"[^>]*label="Search sessions"/);
+  assert.match(shell, /InventoryToolbar searchId="session-search" label=\{issueMode\(\) \? "Search issues" : "Search sessions"\}/);
   assert.match(read("components/inventory.tsx"), /<label[^>]+for=\{props.searchId\}/);
   assert.match(shell, /<nav id="workspace-tabs"[^>]*aria-label="Workspace"/);
   assert.doesNotMatch(html, /id="event-tabs"|id="event-search"|id="search-results"|id="target-title"|id="sessions-heading"/);
@@ -81,5 +81,5 @@ test("tool pills use a neutral baseline and failure tint while chrome has no foc
   assert.doesNotMatch(css, /outline-offset|outline:\s*[1-9]/);
   assert.doesNotMatch(html, /class="overview"|class="route-plate"|class="empty-route"|id="target-meta"/);
   assert.doesNotMatch(html, /Load earlier events|Resume Live|Lock console/i);
-  assert.match(css, /\.connection-dot\.connected \.connection-light/);
+  assert.match(css, /:is\(\.connection-dot, \.connection-state\)\.connected \.connection-light\s*\{\s*background: var\(--connected\)/);
 });

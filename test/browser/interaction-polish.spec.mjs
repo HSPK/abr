@@ -23,6 +23,7 @@ for (const width of [1440, 844, 390, 320]) {
     const compact = width < 820 || width === 844;
     test.use({ viewport: { width, height: width === 844 ? 390 : 1000 }, hasTouch: compact, isMobile: compact });
     test("anchored tips, queue hover and resizing preserve the composer and draft", async ({ page, request }, info) => {
+      if (width === 390) await page.emulateMedia({ colorScheme: "dark" });
       await control(request, "session", { id: PAYMENTS, patch: {
         models: [{ id: "gpt-fixture", name: "Fixture model", supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max"] }, { id: "other", name: "Other model" }],
         usage: { context: { currentTokens: 32000, tokenLimit: 128000, reportedAt: new Date().toISOString() },
@@ -52,7 +53,21 @@ for (const width of [1440, 844, 390, 320]) {
       await page.locator("#model-settings").click();
       await expect(page.locator(".composer-popover")).toBeVisible();
       await expect(page.locator(".composer-popover")).toHaveCSS("opacity", "1");
-      await expect(page.getByRole("button", { name: "Use model", exact: true })).toBeInViewport({ ratio: 1 });
+      const apply = page.getByRole("button", { name: "Use model", exact: true });
+      await expect(apply).toBeInViewport({ ratio: 1 });
+      await expect(apply).toBeDisabled();
+      await expect(apply).toHaveCSS("border-radius", "999px");
+      const other = page.getByRole("button", { name: "Other model", exact: true });
+      if (compact) await other.tap();
+      else await other.click();
+      await expect(apply).toBeEnabled();
+      await expect(apply).toHaveCSS("border-radius", "999px");
+      await expect(other).toHaveCSS("border-radius", "5px");
+      if (!compact) {
+        await apply.hover();
+        await expect(apply).toHaveCSS("border-radius", "999px");
+        await page.mouse.move(0, 0);
+      }
       await expect(page.locator(".modal, .dialog-backdrop")).toHaveCount(0);
       expect(await page.locator("#message-form").boundingBox()).toEqual(before);
       const tip = await page.locator(".composer-popover").boundingBox();

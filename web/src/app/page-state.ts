@@ -70,9 +70,10 @@ export class PageState {
   };
   openProject = (id: string, issueId?: number) => {
     if (view.page === "project" && !allowHistoryChange()) return;
-    const resume = view.page === "project" && view.projectId === id ? "" : projectNavigation.peek(id)?.route ?? "";
+    const sameProject = view.page === "project" && view.projectId === id;
+    const resume = sameProject ? "" : projectNavigation.peek(id)?.route ?? "";
     setView({ projectId: id, projectRoute: issueId ? `/i/${issueId}` : resume });
-    if (view.page === "project") this.options.renderSessions();
+    if (view.page === "project" && !sameProject) this.options.renderSessions();
     this.openWorkspace("project");
     this.schedule();
   };
@@ -82,6 +83,9 @@ export class PageState {
     this.saved = this.storage.read(scope);
     setView("openIssueWindows", this.saved?.openIssueWindows ?? []);
     this.progress = this.progressStorage.read(scope);
+    setView("issueSidebar", this.saved?.issueSidebar ?? { active: this.progress?.issueSidebarActive ?? false });
+    // A restored tab can differ from the last choice made in another tab.
+    if (this.progress) this.progress.issueSidebarActive = view.issueSidebar.active;
     setView("issueWindow", this.progress?.issueWindow ?? { width: null, height: null });
     const restoredExpanded = this.saved
       ? (this.saved.expandedProjects ?? (this.saved.collapsedProjects ? [] : this.progress?.expandedProjects ?? []))
@@ -114,7 +118,8 @@ export class PageState {
       else if (saved.page === "machines" || saved.page === "connections") setView("sidebarGroups", saved.page, true);
       setView("selectedMachine", saved.selectedMachine ?? null);
       setView("selectedAccount", saved.selectedAccount ?? null);
-      ui["session-search"].value = saved.query; state.machineFilter = saved.machine; state.tagFilter = saved.tag;
+      setView({ sessionQuery: saved.query, sessionScroll: saved.sidebarScroll });
+      state.machineFilter = saved.machine; state.tagFilter = saved.tag;
       ui["machine-search"].value = saved.machineQuery; setView("machine", "status", saved.machineStatus);
       if (saved.theme) document.documentElement.dataset.theme = saved.theme;
       else delete document.documentElement.dataset.theme;
@@ -189,6 +194,7 @@ export class PageState {
     this.storage.write(snapshot);
     const progress: SavedReadingState = { version: snapshot.version, scope: snapshot.scope, selection: snapshot.selection,
       reading: snapshot.reading,
+      issueSidebarActive: snapshot.issueSidebar?.active,
       issueWindow: { ...view.issueWindow },
       expandedProjects: snapshot.expandedProjects,
       projectOrder: snapshot.projectOrder, sessionOrder: snapshot.sessionOrder,
@@ -251,11 +257,11 @@ export class PageState {
       filtersOpen: layout.filtersOpen, expandedProjects: [...view.expandedProjects], projectOrder: [...view.projectOrder], sessionOrder: [...view.sessionOrder],
       sidebarWidth: layout.sidebarWidth, composerHeight: layout.composer.manualHeight,
       theme: theme === "light" || theme === "dark" ? theme : null,
-      query: ui["session-search"].value, machine: state.machineFilter, tag: state.tagFilter, status: state.status,
+      query: view.sessionQuery, issueSidebar: { ...view.issueSidebar }, machine: state.machineFilter, tag: state.tagFilter, status: state.status,
       starredOnly: state.starredOnly, sessionAge: state.sessionAge, sessionSort: state.sessionSort,
       machineQuery: ui["machine-search"].value, machineStatus: machineStatus === "online" || machineStatus === "offline" ? machineStatus : "all",
       visibleSessions: state.visibleSessions, visibleMachines: state.visibleMachines,
-      sidebarScroll: sidebar?.getClientRects().length ? sidebar.scrollTop : this.scroll?.sidebarScroll ?? 0,
+      sidebarScroll: sidebar?.getClientRects().length ? sidebar.scrollTop : view.sessionScroll,
       machineScroll: ui["machine-tree-scroll"].getClientRects().length ? ui["machine-tree-scroll"].scrollTop : this.scroll?.machineScroll ?? 0,
       userIndexOpen: timeline.savedView?.indexOpen ?? Boolean(timeline.indexOpen),
       caret: [ui.message.selectionStart, ui.message.selectionEnd], reading,

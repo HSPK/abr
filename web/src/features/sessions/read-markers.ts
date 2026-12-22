@@ -14,12 +14,29 @@ export function createReadMarkers(context: {
 }) {
   const saved = new Map<string, ReadMarker>(), pending = new Map<string, Pending>();
   const failed = new Map<string, string>();
+  let sessionIndex = -1;
+  function currentSession(id: string) {
+    const sessions = context.state.sessions;
+    if (sessions[sessionIndex]?.id !== id) sessionIndex = sessions.findIndex(session => session.id === id);
+    return sessions[sessionIndex];
+  }
   function accept(id: string, marker: ReadMarker) {
     if (marker.revision > (saved.get(id)?.revision ?? 0)) saved.set(id, marker);
   }
   function effective(id: string) {
     const marker = saved.get(id) ?? initial, intent = pending.get(id)?.desired;
     return intent ? { manualUnread: intent.manualUnread, responseId: intent.manualUnread ? marker.responseId : intent.responseId ?? marker.responseId } : marker;
+  }
+  function status(session: Session) {
+    const marker = effective(session.id);
+    return { manualUnread: marker.manualUnread, unread: unreadResponse(session, marker) };
+  }
+  function renderIfChanged(id: string) {
+    const session = currentSession(id);
+    if (!session) return;
+    // Persist in-progress responses even when neither inventory flag changes.
+    const next = status(session);
+    if (session.manualUnread !== next.manualUnread || session.unread !== next.unread) context.render();
   }
   async function send(id: string, entry: Pending, revision: number) {
     try {
@@ -40,17 +57,17 @@ export function createReadMarkers(context: {
       context.notify("Read status could not be synced. Try again from the session menu.");
       context.sync();
     } finally {
-      if (pending.get(id) === entry) { pending.delete(id); context.render(); }
+      if (pending.get(id) === entry) { pending.delete(id); renderIfChanged(id); }
     }
   }
   function set(target: SessionTarget, manualUnread: boolean, automatic = false) {
     if (!context.state.authenticated || context.state.authenticating) return;
-    const session = context.state.sessions.find(s => s.id === target.id && s.generation === target.generation);
-    if (!session) return;
+    const session = currentSession(target.id);
+    if (!session || session.generation !== target.generation) return;
     const id = session.id, responseId = session.lastResponse?.id ?? null, marker = effective(id);
     if (automatic && marker.manualUnread || marker.manualUnread === manualUnread && (manualUnread || responseId === null || marker.responseId === responseId)) return;
     const revision = saved.get(id)?.revision ?? 0;
-    if (automatic && failed.get(id) === JSON.stringify([session.generation, responseId, revision])) return;
+    if (automatic && failed.has(id) && failed.get(id) === JSON.stringify([session.generation, responseId, revision])) return;
     failed.delete(id);
     const desired = { sessionId: id, generation: session.generation, responseId, manualUnread }, entry = pending.get(id);
     if (entry) entry.desired = desired;
@@ -59,18 +76,15 @@ export function createReadMarkers(context: {
       pending.set(id, next);
       void send(id, next, revision);
     }
-    context.render();
+    renderIfChanged(id);
   }
   return {
     set,
-    status(session: Session) {
-      const marker = effective(session.id);
-      return { manualUnread: marker.manualUnread, unread: unreadResponse(session, marker) };
-    },
+    status,
     receive(value: unknown) {
       const parsed = readMarkersSchema.safeParse(value);
       if (!parsed.success) throw new RequestFailure("protocol");
-      for (const [id, marker] of Object.entries(parsed.data)) accept(id, marker);
+      for (const id of Object.keys(parsed.data)) accept(id, parsed.data[id]!);
     },
     reset() { saved.clear(); pending.clear(); failed.clear(); },
   };

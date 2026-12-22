@@ -35,7 +35,7 @@ export function FileToolbar(props: {
   }}>
     <div class="file-navigation-actions">{props.children}</div>
     <span class="file-address">
-      <input ref={input} class="file-path-input" aria-label={props.label} value={address()} title={address()}
+      <input ref={input} class="file-path-input" aria-label={props.label} value={address()}
         autocomplete="off" spellcheck={false} maxLength={4096} disabled={props.disabled}
         onFocus={() => input.select()} onBlur={() => { input.value = address(); }}
         onKeyDown={event => {

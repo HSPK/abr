@@ -45,6 +45,7 @@ function fingerprintParsedCommand(parsed: Command): string {
     parsed.kind === "prompt" ? parsed.mode ?? null : null,
   ];
   if (parsed.kind === "prompt" && parsed.attachments?.length) identity.push(imageIdentity(parsed.attachments));
+  if (parsed.kind === "prompt" && parsed.model) identity.push([parsed.model.id, parsed.model.effort, parsed.model.tier, parsed.model.effort === null]);
   return createHash("sha256").update(JSON.stringify(identity)).digest("hex");
 }
 

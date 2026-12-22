@@ -6,6 +6,21 @@
   --menu-row-height: 34px;
   --menu-item-gap: 2px;
 }
+[aria-expanded] > .ui-icon.icon-caret {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+  stroke: none;
+  opacity: .6;
+  transition: transform var(--motion-hover) var(--ease-out);
+}
+[aria-expanded="false"] > .icon-caret { transform: rotate(-90deg); }
+[aria-expanded]:not([aria-disabled="true"]):focus-visible > .icon-caret { opacity: 1; }
+@media (hover: hover) and (pointer: fine) {
+  [aria-expanded]:not([aria-disabled="true"]):hover > .icon-caret { opacity: 1; }
+}
+[data-folding] { overflow: clip; }
+.fold-body[inert]:not([data-folding]) { display: none; }
 /* Rows paint on the hit target; toolbar actions paint on their inset ::before. */
 :is(.inventory-row, .sidebar-destination, .message-marker, .file-tree-row, .file-search-hit,
     .session-tool-row summary, .session-change-row, .agent-list-row, .todo-item-expandable > summary,
@@ -78,6 +93,33 @@ button.context-item { width: 100%; border-inline: 0; color: inherit; background-
   &:where(button):focus-visible { background: var(--control-focus); }
 }
 .select-control-trigger:focus-visible { background: var(--control-focus); }
+.form-field :is(.select-control-trigger, input[type="text"]) {
+  min-height: var(--field-height);
+  padding: 7px var(--field-padding);
+  font-size: var(--text-list);
+  line-height: var(--line-list);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--raised);
+  transition: border-color var(--motion-hover), background-color var(--motion-hover);
+}
+@media (hover: hover) and (pointer: fine) {
+  .form-field :is(.select-control-trigger, input[type="text"]):hover:where(:not(:disabled)) { border-color: var(--field-edge); }
+}
+.form-field :is(.select-control-trigger, input[type="text"]):is(:focus-visible, [data-expanded]) {
+  border-color: var(--muted);
+  background: var(--hover);
+}
+.form-field .select-control-trigger > span:first-child {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.form-field .select-control-trigger .icon-chevron { color: var(--muted); }
+.form-select-menu { --menu-text: var(--text-list); width: var(--kb-popper-anchor-width); }
+.form-select-menu .select-control-option { line-height: var(--line-list); }
 @media (forced-colors: active) {
   :is(.context-item, .select-control-option)[data-highlighted] { outline: 1px solid Highlight; outline-offset: -1px; }
   :focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }

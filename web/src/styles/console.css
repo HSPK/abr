@@ -55,6 +55,8 @@
 .brand-wordmark { font-size: var(--text-body); font-weight: var(--weight-medium); letter-spacing: -.5px; }
 .brand-mark { display: inline-block; flex: 0 0 auto; width: 26px; height: 26px; background: var(--text); mask: url("/assets/abr.svg") center / contain no-repeat; -webkit-mask: url("/assets/abr.svg") center / contain no-repeat; }
 .app-layout { position: relative; grid-template-rows: minmax(0, 1fr); padding: var(--canvas-top) var(--canvas-right) var(--canvas-bottom) var(--canvas-left); background: var(--canvas); }
+/* Give Home Screen WebKit one opaque top edge to sample across both header panes. */
+:root[data-ios-standalone] .app-layout { position: sticky; top: 0; }
 .inventory-sidebar { display: flex; flex-direction: column; align-self: stretch; height: 100%; min-width: 0; min-height: 0; margin: 0; border-right: 1px solid var(--chrome-line); background: var(--sidebar-bg); }
 :where(.panel-header) {
   --action-icon-size: var(--chrome-icon-size);
@@ -84,7 +86,7 @@
 }
 /* Keep the painted surface centered inside the full mouse and touch target. */
 :is(
-  .panel-header :is(.icon-button, .session-panel-choice, .select-control-trigger, .project-crumb, [role="tab"]),
+  .panel-header :is(.icon-button, .session-panel-choice, .select-control-trigger, :where(button).project-crumb, [role="tab"]),
   .group-action, .group-toggle, .plan-actions .icon-button:where(:not(.chip)),
   :is(.file-workspace-toolbar, .file-document-footer) .button,
   .composer-controls > .button, .draft-destination .select-control-trigger
@@ -274,8 +276,6 @@ body.is-reordering-projects .project-sessions > .inventory-row-shell:not([data-d
 .folder-swatch:is([data-highlighted], :focus-visible) .folder-color-dot { scale: 1.25; }
 .folder-swatch[data-disabled] { opacity: .5; cursor: not-allowed; }
 .project-heading { display: flex; align-items: center; border-radius: var(--radius); }
-.project-heading .project-toggle { flex: 0 0 32px; justify-content: center; }
-.project-heading .project-open { padding-left: 0; flex: 1; }
 .project-rename { flex: 1; min-width: 0; }
 .machine-rename { padding-left: 24px; }
 :is(.machine-rename, .project-rename) .alias-input {
@@ -297,7 +297,6 @@ body.is-reordering-projects .project-sessions > .inventory-row-shell:not([data-d
 .project-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .project-sessions { position: relative; margin-block: var(--row-gap) var(--project-end-gap, 0px); }
 .session-list .inventory-row, .session-list .favorite-toggle { cursor: default; }
-.project-sessions[inert]:not([data-folding]) { display: none; }
 :is(.inventory-row, .select-icon-label, .picker-trigger) .session-indicator { width: 6px; height: 6px; margin-inline: 0; }
 .select-icon-label > .session-indicator + span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .session-card[data-state="offline"]:not([aria-pressed="true"]) .inventory-title { color: var(--muted); }
@@ -330,7 +329,7 @@ body.is-reordering-projects .project-sessions > .inventory-row-shell:not([data-d
 .session-card .session-tags { margin-top: 4px; }
 .session-tag { display: inline-block; flex: 0 1 auto; max-width: 120px; padding: 1px 5px; border-radius: var(--radius); background: var(--surface); color: var(--muted); font-size: var(--text-micro); line-height: var(--line-compact); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .modal:where([role="dialog"]), .context-menu, .select-control-content, .composer-popover,
-.session-filters, .slash-suggestions, .subagent-details-popover, .user-index-panel,
+.slash-suggestions, .subagent-details-popover, .user-index-panel,
 .user-message-preview, .connection-tooltip, .draft-image-preview, .file-find, .terminal-find {
   --surface: var(--popup-inset);
   --hover: var(--popup-hover);
@@ -366,12 +365,12 @@ body.is-reordering-projects .project-sessions > .inventory-row-shell:not([data-d
 .session-tools-panel, .inline-message-editor, .interaction-panel, .message-recovery { animation: veil-in var(--motion-fast) var(--ease-out); }
 .session-tools-panel .registry-scroll, .file-tree-extent, .virtual-rows { animation: none; }
 @supports (transition-behavior: allow-discrete) {
-  .session-filters, .toast, .user-index-panel {
+  .toast, .user-index-panel {
     transition: opacity var(--motion-fast) var(--ease-out), display var(--motion-fast) allow-discrete;
   }
-  :is(.session-filters, .toast, .user-index-panel)[hidden] { opacity: 0; pointer-events: none; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
+  :is(.toast, .user-index-panel)[hidden] { opacity: 0; pointer-events: none; transition-duration: var(--motion-exit); transition-timing-function: var(--ease-in); }
   @starting-style {
-    :is(.session-filters, .toast, .user-index-panel):not([hidden]) { opacity: 0; }
+    :is(.toast, .user-index-panel):not([hidden]) { opacity: 0; }
   }
 }
 .annotation-form { display: grid; gap: 10px; }
@@ -579,7 +578,7 @@ body.is-reordering-projects .project-sessions > .inventory-row-shell:not([data-d
   margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line);
 }
 .model-picker-footer .button { min-height: var(--choice-height); }
-.model-picker-footer .model-apply { padding: 4px 14px; font-weight: var(--weight-medium); }
+.model-picker-footer .model-apply { margin-inline-start: auto; padding: 4px 14px; font-weight: var(--weight-medium); }
 .usage-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; font-size: var(--text-meta); overflow-wrap: anywhere; }
 .usage-note { grid-column: 1 / -1; }
 .usage-details section { display: grid; gap: 6px; }
@@ -602,7 +601,7 @@ body.is-reordering-projects .project-sessions > .inventory-row-shell:not([data-d
 .modal-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
 .modal-heading h2 { font-size: var(--text-ui); font-weight: var(--weight-medium); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .form-dialog { width: min(520px, calc(100vw - 24px)); }
-.modal .dialog-actions { padding: 12px 0 0; }
+.modal .dialog-actions { --chip-hit-slop: 8px; padding: 12px 0 0; }
 .confirmation-dialog > p, .confirmation-dialog > .dialog-target, .confirmation-dialog > .dialog-actions, .confirmation-dialog > form { margin: 12px 16px; }
 .confirmation-dialog > p { font-size: var(--text-list); line-height: var(--leading-prose); }
 .modal.session-close-dialog { width: min(360px, calc(100vw - 24px)); padding: 16px; gap: 12px; overflow-y: auto; overscroll-behavior: none; }

@@ -37,7 +37,11 @@ test("local search and selection reuse inventory projections while fresh snapsho
     state.selection = { id: sessions[2].id, generation: "g1" };
     state.machineFilter = "removed-machine";
     renderer.render(context);
-    const local = { offscreenReads, revision: view.inventoryRevision - revision, matches: view.registry.matches,
+    const firstSearchReads = offscreenReads;
+    offscreenReads = 0;
+    ui["session-search"].value = "session-";
+    renderer.render(context);
+    const local = { firstSearchReads, offscreenReads, revision: view.inventoryRevision - revision, matches: view.registry.matches,
       drafts: view.registry.sessions.filter(session => session.draftState === "draft").map(session => session.id),
       machine: state.machineFilter };
     state.sessions = sessions.map((session, index) => index === 149
@@ -71,7 +75,7 @@ test("local search and selection reuse inventory projections while fresh snapsho
     return { publication, local, updated, repeated, changed, sessionsAfterReset: view.inventorySessions.length };
   });
   expect(result.publication).toEqual({ activityReads: 3, machineLabelReads: 2 });
-  expect(result.local).toEqual({ offscreenReads: 0, revision: 0, matches: 150, drafts: ["session-002"], machine: "all" });
+  expect(result.local).toEqual({ firstSearchReads: 1, offscreenReads: 0, revision: 0, matches: 150, drafts: ["session-002"], machine: "all" });
   expect(result.updated).toEqual({ title: "Updated title", generation: "g2", alias: "New alias", machine: "Renamed workstation",
     connected: false, tags: ["updated"], revision: 1 });
   expect(result.repeated).toEqual({ tags: true, counts: true, scopes: true, revision: 2 });

@@ -139,7 +139,7 @@ for (const width of [1440, 390, 320]) test(`settings is an independent panel and
   await expect(page.locator("#workspace-controls")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Notifications" })).toHaveCount(0);
   await expect(page.locator("#install-app")).toBeVisible();
-  const versionRow = page.getByRole("region", { name: "Application", exact: true }).locator(".settings-row").filter({ hasText: "Web version" });
+  const versionRow = page.getByRole("region", { name: "Application", exact: true }).locator(".preference-row").filter({ hasText: "Web version" });
   const commit = spawnSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" });
   const dirty = spawnSync("git", ["status", "--porcelain"], { encoding: "utf8" }).stdout;
   const suffix = commit.status === 0 ? ` · ${commit.stdout.trim()}${dirty ? "-dirty" : ""}` : "";
@@ -149,11 +149,57 @@ for (const width of [1440, 390, 320]) test(`settings is an independent panel and
   await expect(versionRow.locator("time")).toHaveText(`${builtAt.slice(0, 19).replace("T", " ")} UTC`);
   await expect(page.getByRole("switch", { name: "Hide tool calls" })).toHaveCount(0);
   await expect(page.getByRole("group", { name: "Running indicator style" })).toHaveCount(0);
+  const sessions = page.getByRole("region", { name: "Sessions", exact: true });
+  const machine = sessions.locator("#settings-launch-machine");
+  const launcher = sessions.locator("#settings-launcher");
+  const model = sessions.locator("#settings-launch-model");
+  await expect(model).toBeEnabled();
+  const pairs = [
+    [sessions.locator('label[for="settings-launch-machine"]'), machine],
+    [sessions.getByText("Default launcher", { exact: true }), launcher],
+    [sessions.locator('label[for="settings-launch-model"]'), model],
+    [sessions.locator('label[for="search-time-zone"]'), sessions.locator("#search-time-zone")],
+  ];
+  const rightEdge = await machine.boundingBox();
+  const column = rightEdge.x + rightEdge.width;
+  for (const [label, control] of pairs) {
+    const text = await label.boundingBox(), field = await control.boundingBox();
+    expect(text.x + text.width).toBeLessThan(field.x);
+    expect(text.y + text.height / 2).toBeCloseTo(field.y + field.height / 2, 0);
+    expect(field.x + field.width).toBeCloseTo(column, 0);
+    await expect(control).toHaveCSS("font-size", "13px");
+    await expect(control).toHaveCSS("border-radius", "8px");
+  }
   if (width === 1440) {
-    await page.screenshot({ path: info.outputPath("settings-panel-light.png"), animations: "disabled" });
+    await launcher.hover();
+    await expect.poll(() => launcher.evaluate(el => {
+      const style = getComputedStyle(el);
+      const probe = document.createElement("div");
+      probe.style.cssText = "color:var(--field-edge);background:var(--raised)";
+      el.append(probe);
+      const matches = style.borderColor === getComputedStyle(probe).color &&
+        style.backgroundColor === getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return matches;
+    })).toBe(true);
+  }
+  await launcher.press("Enter");
+  await expect(page.getByRole("option", { name: "Herdr" })).toBeVisible();
+  expect((await page.locator(".form-select-menu").boundingBox()).width).toBeCloseTo(rightEdge.width, 0);
+  await page.keyboard.press("Escape");
+  await expect(launcher).toBeFocused();
+  await model.press("Enter");
+  const picker = page.getByRole("dialog", { name: "Default model selection" });
+  await expect(picker.getByRole("button", { name: "Copilot default", exact: true })).toBeVisible();
+  await expect(picker).toBeInViewport({ ratio: 1 });
+  if (width <= 390) await page.screenshot({ path: info.outputPath("settings-model-picker.png"), animations: "disabled", fullPage: true });
+  await page.keyboard.press("Escape");
+  await expect(model).toBeFocused();
+  if (width === 1440) {
+    await page.screenshot({ path: info.outputPath("settings-panel-light.png"), animations: "disabled", fullPage: true });
   }
   await page.locator("#theme-toggle").click();
-  await page.screenshot({ path: info.outputPath("settings-panel.png"), animations: "disabled" });
+  await page.screenshot({ path: info.outputPath("settings-panel.png"), animations: "disabled", fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.keyboard.press("Escape");
   await expect(page.locator("#settings-page")).toBeHidden();

@@ -10,13 +10,16 @@ const lifetime = 60 * 60 * 1000;
 const capture = (timeline: TimelineController) => {
   let weight = timeline.window.weight + timeline.live.weight + timeline.users.weight + timeline.lifecycle.weight;
   if (weight > maximumEntry) return;
-  const fullEvents: [string, MessageDetail][] = [];
-  for (const entry of timeline.fullEvents.values) {
-    const [id, value] = entry;
+  const fullEvents = { values: new Map<string, MessageDetail>(), weights: new Map<string, number>(),
+    weight: 0, weigh: timeline.fullEvents.weigh };
+  for (const [id, value] of timeline.fullEvents.values) {
     if (!value.event || value.loading) continue;
-    weight += timeline.fullEvents.weights.get(id)!;
+    const bytes = timeline.fullEvents.weights.get(id)!;
+    weight += bytes;
     if (weight > maximumEntry) return;
-    fullEvents.push(entry);
+    fullEvents.values.set(id, value);
+    fullEvents.weights.set(id, bytes);
+    fullEvents.weight += bytes;
   }
   const metadata = {
     at: timeline.cacheAt || Date.now(), historyEpoch: timeline.historyEpoch,
@@ -64,7 +67,16 @@ export class SessionCache {
     timeline.runningTurnBinding = saved.runningTurnBinding;
     timeline.window.restore(saved.events); timeline.live.restore(saved.live); timeline.users.restore(saved.users);
     timeline.lifecycle.restore(saved.lifecycle);
-    for (const [id, value] of saved.fullEvents) timeline.fullEvents.set(id, value);
+    const details = timeline.fullEvents, savedDetails = saved.fullEvents;
+    // Snapshots are consumed once; a cleared cache can take ownership in LRU order.
+    if (!details.values.size && details.weigh === savedDetails.weigh &&
+        savedDetails.values.size <= details.limit && savedDetails.weight <= details.maxWeight) {
+      details.values = savedDetails.values;
+      details.weights = savedDetails.weights;
+      details.weight = savedDetails.weight;
+    } else {
+      for (const [id, value] of savedDetails.values) details.set(id, value);
+    }
     timeline.agents.records = new Map(saved.agents); timeline.agents.launches = new Map(saved.launches);
     timeline.agents.launchIds = new Set(saved.launchIds); timeline.agents.version = saved.agentVersion;
     timeline.liveCursor = saved.liveCursor; timeline.userCursor = saved.userCursor;

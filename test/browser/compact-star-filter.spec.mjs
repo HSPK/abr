@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE } from "./fixtures.mjs";
-import { openSidebar } from "./panels.mjs";
+import { expectMenuSpacing, openSidebar } from "./panels.mjs";
 
 test.beforeEach(async ({ request }) => {
   const reset = await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` } });
@@ -34,18 +34,9 @@ for (const width of [1440, 390, 320]) {
       await page.screenshot({ path: info.outputPath("yellow-stars.png"), animations: "disabled" });
       await page.locator("#filter-toggle").click();
       const popup = page.getByRole("dialog", { name: "Session filters", exact: true });
-      const rows = await popup.locator("#status-filters button").evaluateAll(buttons => buttons.map(button => {
-        const rect = button.getBoundingClientRect(); return { x: rect.x, y: rect.y };
-      }));
-      expect(rows[0].y).toBe(rows[1].y); expect(rows[2].y).toBe(rows[3].y);
-      expect(rows[2].y).toBeGreaterThan(rows[0].y);
-      expect(await popup.locator(".filter-status-label").evaluateAll(labels =>
-        labels.every(label => label.scrollWidth <= label.clientWidth))).toBe(true);
-      expect((await popup.locator("#status-filters").boundingBox()).height).toBeLessThanOrEqual(80);
-      expect((await popup.boundingBox()).height).toBeLessThanOrEqual(260);
+      await expectMenuSpacing(popup.locator(".filter-fields .context-item"));
       await popup.locator("#starred-filter").click();
       await expect(popup.locator("#starred-filter")).toHaveAttribute("aria-pressed", "true");
-      await expect(popup.locator("#filter-all")).toHaveText("1");
       await expect(page.locator(".session-card")).toHaveCount(1);
       await expect(card).toBeVisible();
       await expect(page.locator("#message-form")).toHaveAttribute("aria-label", "Message Documentation build");
@@ -55,6 +46,11 @@ for (const width of [1440, 390, 320]) {
         await yellow(card.locator("..").locator(".favorite-toggle"));
         await page.screenshot({ path: info.outputPath("compact-star-filter-dark.png"), animations: "disabled" });
       }
+      await popup.locator("#status-filter").click();
+      const statuses = popup.locator('#status-filters [role="option"]');
+      await expect(statuses).toHaveCount(4);
+      await expectMenuSpacing(statuses);
+      await expect(popup.locator("#filter-all")).toHaveText("1");
       await popup.locator('[data-status="working"]').click();
       await expect(page.locator("#starred-scope-label")).toHaveText("Starred");
       await expect(page.locator("#filter-toggle")).toHaveAttribute("aria-label", "Filter sessions (2 active)");
@@ -66,6 +62,7 @@ for (const width of [1440, 390, 320]) {
       await expect(page.locator("#status-scope-label")).toHaveText("Working");
       await expect(page.locator(".session-card")).toHaveCount(1);
       await page.locator("#filter-toggle").click();
+      await popup.locator("#status-filter").click();
       await popup.locator('[data-status="offline"]').click();
       await expect(page.locator("#no-sessions")).toBeVisible();
       await page.locator("#clear-status-filter").click();
