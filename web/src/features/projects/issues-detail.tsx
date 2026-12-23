@@ -13,7 +13,7 @@ import { stabilizeMenuPointer } from "../../shared/menu-pointer.ts";
 import { Picker, SearchSelectControl, SelectControl } from "../../components/select-control.tsx";
 import { SessionDot } from "../sessions/session-choice.tsx";
 import { issueChoice, IssueDescription, IssueLabelChips, IssueLabelInput, IssueMenus, IssueMilestone, IssueStatusIcon, parentChoices, QuickIssueStatus } from "./issues-fields.tsx";
-import { IssueAgentStatus, IssueDiscussion, IssueSessions } from "./issues-discussion.tsx";
+import { IssueDiscussion, IssueSessions, watchIssueAgent } from "./issues-discussion.tsx";
 import { CreateIssue, IssueConfirmation } from "./issue-create.tsx";
 import { countSubIssue, dependents, issueIndex, recordActivity, removeIssue, updateIssue } from "./issues-model.ts";
 import { TargetDate } from "./plan-facts.tsx";
@@ -53,17 +53,15 @@ function different(a: IssueEdit[keyof IssueEdit], b: IssueEdit[keyof IssueEdit])
 export function IssueDetail(props: DetailProps) {
   const byId = createMemo(() => issueIndex(props.planning.plan.issues).byId);
   const issue = createMemo(() => byId().get(props.id));
+  watchIssueAgent(props.planning, props.id, issue);
   // Never tear down an existing editor (or its unsaved draft) on maximize.
   const visited = createMemo<boolean>(seen => seen || !(issueAgentOpen() ? view.issueAgent : pendingIssueWindow()?.target)?.maximized, false);
-  return <>
-    <IssueAgentStatus planning={props.planning} id={props.id} issue={issue()} />
-    <Show when={visited()} fallback={
-      <Show when={issueAgentOpen() && issue()}>{item =>
-        <IssueHeader planning={props.planning} issue={item()} parent={byId().get(item().parentId ?? 0)}
-          openParent={props.planning.openIssue} close={props.close} />
-      }</Show>
-    }><IssueContent {...props} issue={issue()} /></Show>
-  </>;
+  return <Show when={visited()} fallback={
+    <Show when={issueAgentOpen() && issue()}>{item =>
+      <IssueHeader planning={props.planning} issue={item()} parent={byId().get(item().parentId ?? 0)}
+        openParent={props.planning.openIssue} close={props.close} />
+    }</Show>
+  }><IssueContent {...props} issue={issue()} /></Show>;
 }
 
 function IssueLayout(props: { inert: boolean; heading: JSX.Element; properties: JSX.Element; children: JSX.Element }) {

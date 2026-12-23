@@ -208,6 +208,10 @@ for (const phone of [false, true]) test.describe(`issue ownership on ${phone ? "
     await register(request, starts[0]);
     await expect.poll(() => commands(request)).toMatchObject([{ sessionId: helper, text: expect.stringContaining("Role: Collaborator") }]);
     await expect.poll(read).toMatchObject({ leadSessionId: PAYMENTS, sessionIds: [PAYMENTS, helper] });
+    const header = page.locator("#sessions-page .conversation-heading");
+    await expect(header).toContainText("Issue session");
+    await expect(header).not.toContainText(/linking|linked session|collaborator/i);
+    await page.screenshot({ path: info.outputPath("collaborator-header.png"), fullPage: true, animations: "disabled" });
     await activate(button("Close agent"));
     await expect(button("Unlink session Payments API")).toBeHidden();
     await expect(lead).toContainText("Payments API");
@@ -569,8 +573,10 @@ test("the issue chat launches on first send and delivers the edited message only
     await route.continue();
   }, { times: 1 });
   try {
+    const linking = page.waitForRequest("**/api/project/issue-session");
     await register(request, launch);
-    await expect(page.locator(".issue-agent-status")).toHaveText("linking");
+    await linking;
+    await expect(page.locator("#sessions-page .conversation-heading")).not.toContainText(/linking|linked session/i);
     await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");
     expect(await commands(request)).toEqual([]);
   } finally { held.resolve(); }
@@ -672,7 +678,7 @@ test("New starts once with the saved issue and leaves unsent edits in Edit befor
   expect(await commands(request)).toEqual([]);
   await page.screenshot({ path: info.outputPath("new-starting.png"), animations: "disabled", fullPage: true });
   await page.getByRole("button", { name: "Close agent" }).click();
-  await startButton.click();
+  await page.getByRole("button", { name: "View starting session" }).click();
   await expect(page.locator(".conversation-status")).toHaveText("Creating");
   await register(request, starts[0]);
   await expect.poll(() => commands(request)).toMatchObject([{ sessionId: sessionId(starts[0]), kind: "prompt", text: initialDraft }]);
@@ -714,6 +720,101 @@ test("closing and reopening an issue chat keeps the edited local draft without c
   await expect.poll(() => starts.length).toBe(1);
   await register(request, starts[0]);
   await expect.poll(() => commands(request)).toMatchObject([{ text: "Not ready" }]);
+});
+
+for (const fault of ["none", "lost workspace reply", "missed changes", "lost start reply", "lost link reply"]) {
+  test(`closing during Herdr startup keeps the issue linked: ${fault}`, async ({ page, request }, info) => {
+    // Use the fixture's real workspace endpoint, launch receipt and registration, not start()'s synthetic receipt.
+    const workspace = `/api/machines/${MACHINE}/workspace`;
+    const control = (path, data) => request.post(`${CONTROL_URL}/${path}`, { headers, data });
+    expect((await control("reset", {})).ok()).toBe(true);
+    const { root, settings } = await (await request.post(workspace, { headers, data: { operation: "session-capabilities" } })).json();
+    expect((await request.post(workspace, { headers, data: { operation: "session-launch-settings",
+      settings: { ...settings, defaultLauncher: "herdr" } } })).ok()).toBe(true);
+    expect((await control("session", { id: PAYMENTS, patch: { cwd: root } })).ok()).toBe(true);
+    const projectUrl = `/api/project?${new URLSearchParams({ machineId: MACHINE, cwd: root })}`;
+    const read = async () => (await request.get(projectUrl, { headers })).json();
+    const plan = { nextIssue: 2, issues: [issue], milestones: [], updates: [], resources: [] };
+    expect((await request.put("/api/project", { headers, data: { ...await read(), plan } })).ok()).toBe(true);
+    let closed = false, workspaceReads = 0;
+    if (fault === "missed changes") await page.routeWebSocket("**/bridge/browser", socket => {
+      socket.connectToServer().onMessage(message => {
+        if (!closed || JSON.parse(message).type !== "changed") socket.send(message);
+      });
+    });
+    const held = Promise.withResolvers(), launches = [], links = [];
+    await page.route("**/api/machines/*/workspace", async route => {
+      const query = route.request().postDataJSON();
+      if (query.operation === "herdr-workspaces") {
+        await held.promise;
+        workspaceReads++;
+        if (workspaceReads === 1 && fault === "lost workspace reply") return route.abort();
+      }
+      if (query.operation === "session-open") {
+        launches.push(query);
+        if (fault === "lost start reply") {
+          expect((await route.fetch()).ok()).toBe(true);
+          return route.abort();
+        }
+      }
+      await route.continue();
+    });
+    await page.route("**/api/project/issue-session", async route => {
+      links.push(route.request().postDataJSON());
+      if (fault !== "lost link reply") return route.continue();
+      expect((await route.fetch()).ok()).toBe(true);
+      await route.abort();
+    });
+    await page.goto("/");
+    await page.locator("#token").fill(TEST_TOKEN);
+    await page.locator("#connect").click();
+    await page.locator(`#session-list [data-project="${root}"] .project-open`).click();
+    await page.getByRole("tab", { name: "Issues" }).click();
+    await page.getByRole("button", { name: `Open issue ${title}`, exact: true }).click();
+    try {
+      await page.getByRole("button", { name: "Start session", exact: true }).click();
+      await expect(page.locator(".conversation-status")).toHaveText("Creating");
+      await page.getByRole("button", { name: "Close agent" }).click();
+      await expect(page.locator("#sessions-page")).toBeHidden();
+      await expect(page.getByRole("button", { name: "View starting session" })).toContainText("Creating");
+      if (fault === "none") await page.screenshot({ path: info.outputPath("herdr-pending.png"), fullPage: true, animations: "disabled" });
+      closed = true;
+    } finally { held.resolve(); }
+    await expect.poll(() => launches.length).toBe(1);
+    expect(launches[0]).toMatchObject({ launcher: "herdr", cwd: root });
+    const id = sessionId(launches[0]);
+    await expect.poll(async () => (await read()).plan.issues[0].sessionIds).toEqual([id]);
+    await expect.poll(() => commands(request)).toMatchObject([{ sessionId: id, generation: "created-session",
+      kind: "prompt", text: expect.stringContaining(`Project: ${root}`) }]);
+    await expect(page.locator(`.issue-link-row[data-session-id="${id}"]`)).toBeVisible();
+    await expect(page.locator("#sessions-page")).toBeHidden();
+    expect(links).toEqual([{ machineId: MACHINE, cwd: root, issueId: 1, sessionId: id, generation: "created-session" }]);
+    expect(workspaceReads).toBe(fault === "lost workspace reply" ? 2 : 1);
+    expect(launches).toHaveLength(1);
+    if (fault === "none") await page.screenshot({ path: info.outputPath("herdr-linked.png"), fullPage: true, animations: "disabled" });
+  });
+}
+
+test("an unconfirmed background launch stays reviewable without starting a second process", async ({ page, request }) => {
+  const held = Promise.withResolvers();
+  const starts = await start(page, request, { openOnly: true });
+  await page.route("**/api/machines/*/workspace", async route => {
+    if (route.request().postDataJSON().operation !== "session-open") return route.fallback();
+    starts.push(route.request().postDataJSON());
+    await held.promise;
+    await route.abort();
+  });
+  try {
+    await page.getByRole("button", { name: "Start session", exact: true }).click();
+    await expect.poll(() => starts.length).toBe(1);
+    await page.getByRole("button", { name: "Close agent" }).click();
+  } finally { held.resolve(); }
+  await page.getByRole("button", { name: "Review session launch" }).click();
+  await expect(page.locator("#sessions-page").getByRole("alert")).toContainText("Check the session list");
+  await expect(page.locator("#message")).toHaveValue(initialDraft);
+  await expect(page.locator("#send")).toBeDisabled();
+  expect(starts).toHaveLength(1);
+  expect(await commands(request)).toEqual([]);
 });
 
 test("closing the starting agent sends the edited message once after linking without stealing focus", async ({ page, request }, info) => {
@@ -762,6 +863,8 @@ test.describe("touch issue launch", () => {
       await expect(page.locator(".conversation-status")).toHaveText("Creating");
       await page.getByRole("button", { name: "Close agent" }).tap();
       await expect(page.locator("#sessions-page")).toBeHidden();
+      await expect(page.getByRole("button", { name: "View starting session" })).toBeInViewport({ ratio: 1 });
+      await page.screenshot({ path: info.outputPath("pending-mobile.png"), fullPage: true, animations: "disabled" });
       expect(starts).toHaveLength(0);
     } finally { held.resolve(); }
     await expect.poll(() => starts.length).toBe(1);
@@ -785,8 +888,9 @@ test("reopening the linked session before confirmation keeps a follow-up separat
     await route.fulfill({ response });
   });
   try {
+    const linking = page.waitForRequest("**/api/project/issue-session");
     await register(request, launch);
-    await expect(page.locator(".issue-agent-status")).toHaveText("linking");
+    await linking;
     await page.getByRole("button", { name: "Close agent" }).click();
     await page.getByRole("button", { name: "Open session Issue session" }).click();
     await page.locator("#message").fill("My next question");

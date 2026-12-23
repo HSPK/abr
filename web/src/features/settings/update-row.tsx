@@ -2,6 +2,7 @@ import { createEffect, createSignal, on, onCleanup, Show } from "solid-js";
 import { newer, type UpdateAction, type UpdateStatus } from "../../../../src/protocol/updates.ts";
 import { view } from "../../app/state.ts";
 import { Button, PreferenceRow } from "../../components/index.ts";
+import { RequestFailure } from "../../shared/request.ts";
 import { setUpdates, updateAvailable, updates, type UpdateRequest } from "./updates.ts";
 
 const progress = {
@@ -39,17 +40,22 @@ export function UpdateRow(props: { request: UpdateRequest; webVersion: string; n
       if (action?.action === "install" && newer(action.version, status.current)) expected = action.version;
       setWarning(!retry && !status.error && expected && newer(expected, status.current)
         ? `Server did not switch to v${expected}. Check the service log.` : "");
-      if (retry && !deadline) deadline = Date.now() + 10 * 60 * 1000;
-    } catch {
+    } catch (error) {
       if (id !== sequence) return;
-      retry = deadline > Date.now();
+      // The server may already be installing. Poll status, never replay the POST.
+      const uncertain = action?.action === "install" && error instanceof RequestFailure &&
+        (error.kind === "network" || error.status >= 500);
+      if (uncertain && newer(action.version, props.webVersion)) expected = action.version;
+      retry = uncertain || deadline > Date.now();
       setWarning(retry ? "Reconnecting to the server…" : "Could not confirm update status. Check again.");
       if (action && !retry && view.page !== "settings") props.notify(warning());
       if (!retry) setUpdates(undefined);
     } finally {
       if (id === sequence) {
-        setPending(false);
-        if (retry && deadline > Date.now()) timer = setTimeout(() => void refresh(), 2000);
+        if (retry && !deadline) deadline = Date.now() + 10 * 60 * 1000;
+        const polling = retry && deadline > Date.now();
+        setPending(polling);
+        if (polling) timer = setTimeout(() => void refresh(), 2000);
         else {
           deadline = 0;
           expected = undefined;

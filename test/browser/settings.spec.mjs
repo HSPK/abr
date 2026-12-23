@@ -102,6 +102,28 @@ test("after a server restart, an unchanged daemon cannot hide Reload Web", async
   await expect(row).toContainText("Skipped (manual update required): desk");
 });
 
+test("a lost install response keeps polling without a second install", async ({ page }) => {
+  const status = { current: manifest.version, latest: "9.12.0", phase: "idle", error: null, daemons: [] };
+  let installs = 0, polls = 0;
+  await page.route("**/api/updates", route => {
+    if (route.request().method() === "POST") {
+      installs++;
+      return route.abort("connectionreset");
+    }
+    if (!installs) return route.fulfill({ json: status });
+    return route.fulfill({ json: ++polls === 1 ? { ...status, phase: "preparing" } : { ...status, current: status.latest } });
+  });
+  await login(page);
+  await page.locator("#workspace-menu-toggle").click();
+  const row = page.locator(".settings-update");
+  await row.getByRole("button", { name: `Update to v${status.latest}` }).click();
+  await expect(row).toContainText("Reconnecting");
+  await expect(row.getByRole("button")).toBeDisabled();
+  await expect(row).toContainText("Preparing");
+  await expect(row.getByRole("button")).toHaveText("Reload Web");
+  expect(installs).toBe(1);
+});
+
 test("checking after a timeout restarts polling without repeating the install", async ({ page }) => {
   const now = Date.now();
   await page.clock.setFixedTime(now);

@@ -444,8 +444,6 @@
 .issue-sessions .issue-link-row { min-width: 0; gap: 4px; }
 .issue-sessions .issue-link-row > :not(.issue-session-pill) { flex: none; }
 .issue-session-pill .session-indicator { margin: 0 1px; }
-.issue-agent-status { font-size: var(--text-caption); color: var(--muted); }
-.issue-agent-status::first-letter { text-transform: uppercase; }
 .workspace-pages.with-issue-agent { position: relative; }
 .with-issue-agent > .session-page {
   position: absolute;
@@ -515,19 +513,7 @@
     & .session-panel-choice { order: 0; }
   }
 }
-@container agent-heading (max-width: 360px) {
-  #issue-agent-actions:has(span) {
-    display: flex;
-    order: 1;
-    flex-basis: 100%;
-    padding-bottom: 4px;
-    color: var(--muted);
-    font-size: var(--text-caption);
-  }
-}
 .with-issue-agent .conversation-heading { gap: 2px; }
-#issue-agent-actions { display: contents; }
-#issue-agent-actions span { flex: none; margin-inline: 3px; white-space: nowrap; }
 @media (max-width: 820px) {
   .with-issue-agent .session-page .panel-header > .icon-button { --panel-header-action-size: 36px; flex-basis: 36px; }
   .with-issue-agent .history-status-slot:not(:has(> :not([hidden]))) { display: none; }

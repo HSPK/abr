@@ -223,7 +223,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   });
   watchDraftModels(state, request);
   const conversations = new ConversationDrafts({ state, request, images, input, aliases, machineRequest, notify, selectSession, closeSelection,
-    projectRequest, issueAgent, timeline, updateReaders, sendBackground,
+    projectRequest, issueAgent, timeline, updateReaders, sendBackground, syncSessions: () => requestSync({ sessions: true }, 0),
     message: ui.message, openWorkspace: () => pageState!.openWorkspace("sessions"), send: target => sendCommand("prompt", target),
     refresh: transferredId => { if (transferredId) renderDraftIndicator(transferredId); controls(); layout.resizeComposer(); } });
   pageState = new PageState({ state, ui, input, layout, timeline, sessionTools, notify, selectSession, setPage, setSidebar,

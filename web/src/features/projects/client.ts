@@ -70,6 +70,10 @@ export function createProjectRequest(request: Request, disconnect: (message: str
             projectKey(receipt.data.machineId, receipt.data.cwd) !== projectKey(link.machineId, link.cwd))
           throw new RequestFailure("protocol");
       } catch (error) {
+        if (version === epoch && error instanceof RequestFailure && (error.kind === "network" || error.status >= 500)) {
+          const project = await send({ machineId: link.machineId, cwd: link.cwd });
+          if (project.plan?.issues.find(issue => issue.id === link.issueId)?.sessionIds.includes(link.sessionId)) return;
+        }
         if (error instanceof RequestFailure && error.kind === "auth") disconnect(failureMessage(error));
         throw error;
       }

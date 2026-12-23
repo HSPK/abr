@@ -1,12 +1,13 @@
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
-import { Portal } from "solid-js/web";
 import { changeIssueSession, issueLead, type ProjectIssue } from "../../../../src/protocol/projects.ts";
 import { issueAgentOpen, view, type SessionRow } from "../../app/state.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { createInventoryFold } from "../../components/inventory.tsx";
 import { Picker } from "../../components/select-control.tsx";
+import { SessionIndicator } from "../../components/session-indicator.tsx";
 import { sortByHistory } from "../../domain/session-recency.ts";
+import { issueLaunchDraft } from "../sessions/conversation-drafts.ts";
 import { sessionChoice, SessionDot } from "../sessions/session-choice.tsx";
 import { stabilizeMenuPointer } from "../../shared/menu-pointer.ts";
 import { textHint } from "../../shared/text-hint.ts";
@@ -25,9 +26,8 @@ function activityTime(at: string) {
   return <time dateTime={at} title={fullTimestamp.format(date)}>{timestamp.format(date)}</time>;
 }
 
-export function IssueAgentStatus(props: { planning: PlanningProps; id: number; issue: ProjectIssue | undefined }) {
-  const p = props.planning;
-  const projectId = view.projectId, issueId = props.id;
+export function watchIssueAgent(p: PlanningProps, issueId: number, issue: () => ProjectIssue | undefined) {
+  const projectId = view.projectId;
   const agent = () => issueAgentOpen() && view.issueAgent?.issueId === issueId && view.issueAgent.projectId === projectId
     ? view.issueAgent : null;
   onCleanup(() => {
@@ -37,15 +37,9 @@ export function IssueAgentStatus(props: { planning: PlanningProps; id: number; i
   createEffect(() => {
     const current = agent();
     if (!current) confirmed = "";
-    else if (props.issue?.sessionIds.includes(current.id)) confirmed = current.id;
-    else if (!props.issue || confirmed === current.id && !p.saving) p.agent.close();
+    else if (issue()?.sessionIds.includes(current.id)) confirmed = current.id;
+    else if (!issue() || confirmed === current.id && !p.saving) p.agent.close();
   });
-  return <Show when={agent()}>{current =>
-    <Portal mount={document.getElementById("issue-agent-actions")!}>
-      <Show when={current().status === "linking"}><span role="status" class="issue-agent-status">linking</span></Show>
-      <Show when={current().status === "ready" && current().id !== issueLead(props.issue)}><span>Collaborator</span></Show>
-    </Portal>
-  }</Show>;
 }
 
 export function IssueSessions(props: { planning: PlanningProps; issue: ProjectIssue; dirty: boolean }) {
@@ -73,6 +67,9 @@ export function IssueSessions(props: { planning: PlanningProps; issue: ProjectIs
   const hasOptions = createMemo(() => assigned() ? management.mounted() && view.projectSessions.some(canAssign) : view.projectSessions.length > 0);
   const options = () => sortByHistory(view.projectSessions.filter(canAssign)).map(sessionChoice);
   const agent = () => issueAgentOpen() ? view.issueAgent : null;
+  const background = createMemo(() => agent() ? undefined : issueLaunchDraft(p.project, props.issue.id));
+  const creating = () => background()?.busy;
+  const failed = () => !!background()?.error;
   const pending = () => ["starting", "linking"].includes(agent()?.status ?? "");
   const launchDisabled = () => p.disabled || p.saving || pending() || props.dirty || full();
   function launch(action: "send" | "edit") {
@@ -133,15 +130,19 @@ export function IssueSessions(props: { planning: PlanningProps; issue: ProjectIs
       <div class="issue-select-pair">
         <Show when={hasOptions()}>
           <Picker id="issue-session" label="Assign session" placeholder="Assign" icon="unassigned" search="Search sessions"
-            options={options()} disabled={p.disabled || p.saving || pending()} onChange={id => { if (id) void link(id, "link"); }} />
+            options={options()} disabled={p.disabled || p.saving || pending() || creating()} onChange={id => { if (id) void link(id, "link"); }} />
         </Show>
-        <Button class="button chip issue-add" aria-label="Start session"
-          title={props.dirty ? "Save the issue first" : undefined}
+        <Button class="button chip issue-add" aria-label={creating() ? "View starting session" : failed() ? "Review session launch" : "Start session"}
+          title={props.dirty ? "Save the issue first" : background()?.error || undefined}
           disabled={launchDisabled()} onClick={() => launch("send")}>
-          <Icon name="plus" />{hasOptions() ? "New" : "New session"}
+          <Show when={creating()} fallback={<>
+            <Icon name={failed() ? "edit" : "plus"} />{failed() ? "Review" : hasOptions() ? "New" : "New session"}
+          </>}>
+            <SessionIndicator state="creating" decorative />Creating…
+          </Show>
         </Button>
         <DropdownMenu placement="bottom-end" gutter={6} modal={false}>
-          <DropdownMenu.Trigger class="button chip icon-button" aria-label="New session options" disabled={launchDisabled()}>
+          <DropdownMenu.Trigger class="button chip icon-button" aria-label="New session options" disabled={launchDisabled() || creating()}>
             <Icon name="chevron" />
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>

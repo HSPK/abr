@@ -40,6 +40,7 @@ interface Context extends Pick<ApplicationActions, "images" | "aliases" | "machi
   message: HTMLTextAreaElement;
   timeline: TimelineController;
   updateReaders(): void;
+  syncSessions(): void;
   openWorkspace(): boolean;
   closeSelection(target: SessionTarget): void;
   refresh(transferredId?: string): void;
@@ -49,6 +50,10 @@ interface Context extends Pick<ApplicationActions, "images" | "aliases" | "machi
 
 const [drafts, setDrafts] = createStore<Record<string, ConversationDraft>>({});
 export const activeDraft = (): ConversationDraft | undefined => drafts[view.activeCreation];
+export function issueLaunchDraft({ machineId, cwd }: Destination, issueId: number, includeEdits = false) {
+  const matches = Object.values(drafts).filter(d => d.issue?.issueId === issueId && d.machineId === machineId && d.cwd === cwd);
+  return matches.find(d => d.busy || d.uncertain || d.error || d.issue?.direct) ?? (includeEdits ? matches[0] : undefined);
+}
 const defaults = new BoundedCache<string, DraftModel>(24, { maxWeight: 64 * 1024, weigh: estimatedBytes });
 export function rememberLaunchModel(machineId: string, settings?: SessionLaunchSettings, models?: ModelOption[]) {
   const id = settings?.defaultModel;
@@ -187,9 +192,8 @@ export class ConversationDrafts {
     const { machineId, cwd, issueId, title } = target;
     if (!state.authenticated || state.signingOut || view.page !== "project" ||
         projectKey(machineId, cwd) !== view.projectId || view.projectRoute !== `/i/${issueId}`) return;
-    const matches = Object.values(drafts).filter(d => d.issue?.issueId === issueId && d.machineId === machineId && d.cwd === cwd);
     // New sends the saved issue, never private edits left in a closed composer.
-    const existing = matches.find(d => d.busy || d.uncertain || d.error || d.issue?.direct) ?? (action === "edit" ? matches[0] : undefined);
+    const existing = issueLaunchDraft(target, issueId, action === "edit");
     if (!existing && Object.keys(drafts).length >= MAX_PENDING_COMMANDS) return this.context.notify("Finish an existing draft first.");
     const id = existing?.id ?? `draft:${++this.sequence}`;
     if (!existing) {
@@ -261,6 +265,15 @@ export class ConversationDrafts {
     const capabilities = prepared?.draft === draft && prepared.machineId === machineId && prepared.expires > performance.now()
       ? prepared.result : undefined;
     if (capabilities) this.prepared = undefined;
+    const preflight = async (query: { operation: "session-capabilities" } | { operation: "herdr-workspaces"; session: "" }) => {
+      try {
+        const cached = query.operation === "session-capabilities" ? capabilities : undefined;
+        return await (cached ?? machineRequest(machineId, query));
+      } catch (error) {
+        if (!draft.issue || !current() || state.signingOut || !(error instanceof RequestFailure) || error.kind !== "network") throw error;
+        return machineRequest(machineId, query);
+      }
+    };
     let requested = false;
     batch(() => {
       setView("composerPanel", "");
@@ -271,7 +284,7 @@ export class ConversationDrafts {
       this.context.refresh();
     });
     try {
-      const caps = await (capabilities ?? machineRequest(machineId, { operation: "session-capabilities" }));
+      const caps = await preflight({ operation: "session-capabilities" });
       if (caps.operation !== "session-capabilities") throw new RequestFailure("protocol");
       if (!current()) return;
       rememberLaunchModel(machineId, caps.settings);
@@ -291,7 +304,7 @@ export class ConversationDrafts {
       let herdr: HerdrTarget | undefined;
       if (launcher === "herdr") {
         if (!caps.herdrSessionSelection) throw new Error("Update the daemon to launch in Herdr.");
-        const spaces = await machineRequest(machineId, { operation: "herdr-workspaces", session: "" });
+        const spaces = await preflight({ operation: "herdr-workspaces", session: "" });
         if (spaces.operation !== "herdr-workspaces" || spaces.session !== "") throw new RequestFailure("protocol");
         const matches = spaces.running ? spaces.spaces.filter(space => space.name === project) : [];
         herdr = { session: "", tab: title ?? pendingSessionTitle(nativeId), space: matches.length === 1
@@ -308,20 +321,46 @@ export class ConversationDrafts {
         if (!view.expandedProjects.includes(key)) setView("expandedProjects", keys => [...keys, key].slice(-1000));
       }
       requested = true;
-      const reply = await machineRequest(machineId, { operation: "session-open", id: nativeId, cwd, launcher,
-        ...(caps.launchNames ? { names: { project, title } } : {}),
-        ...(herdr ? { herdr } : { tmux: caps.settings?.tmux ?? { mode: "isolated" } }) });
+      try {
+        const reply = await machineRequest(machineId, { operation: "session-open", id: nativeId, cwd, launcher,
+          ...(caps.launchNames ? { names: { project, title } } : {}),
+          ...(herdr ? { herdr } : { tmux: caps.settings?.tmux ?? { mode: "isolated" } }) });
+        if (reply.operation !== "session-open" || reply.id !== nativeId || reply.nativeSessionId !== nativeId || reply.launcher !== launcher ||
+            projectKey(machineId, reply.cwd) !== key) throw new RequestFailure("protocol");
+      } catch (error) {
+        if (!draft.issue || !current() || state.signingOut || !(error instanceof RequestFailure) ||
+            !(error.kind === "network" || error.status >= 500)) throw error;
+        // Look up the daemon's committed receipt. Never repeat session-open.
+        const info = await machineRequest(machineId, { operation: "session-launch-info", nativeSessionId: nativeId }).catch(() => null);
+        if (info?.operation !== "session-launch-info" || info.nativeSessionId !== nativeId || info.launch?.launcher !== launcher) throw error;
+      }
       if (!current()) return;
-      if (reply.operation !== "session-open" || reply.id !== nativeId || reply.nativeSessionId !== nativeId || reply.launcher !== launcher ||
-          projectKey(machineId, reply.cwd) !== key) throw new RequestFailure("protocol");
-      const timer = window.setTimeout(() => this.fail(draft, "Session registration timed out.", true), 60000);
-      this.waiting.set(id, { sessionId, cwd, revision, timer });
-      this.register();
+      this.waitForRegistration(draft, sessionId, cwd, revision);
     } catch (error) {
       if (!current()) return;
       const rejected = error instanceof RequestFailure && error.kind === "http" && [400, 403, 404, 413, 429].includes(error.status);
       this.fail(draft, error instanceof Error && !(error instanceof RequestFailure) ? error.message : machineError(error), requested && !rejected);
     }
+  }
+
+  private waitForRegistration(draft: ConversationDraft, sessionId: string, cwd: string, revision: number) {
+    const launch = { sessionId, cwd, revision, timer: 0 };
+    this.waiting.set(draft.id, launch);
+    // Socket notifications normally win. Bound the catch-up reads if a registration change was missed.
+    const deadline = performance.now() + 60000;
+    let delay = draft.issue ? 2000 : 60000;
+    const check = () => {
+      if (this.waiting.get(draft.id) !== launch) return;
+      this.register();
+      if (!this.waiting.has(draft.id)) return;
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) return this.fail(draft, "Session registration timed out.", true);
+      if (draft.issue && !this.context.state.signingOut) this.context.syncSessions();
+      delay = Math.min(delay * 2, 15000);
+      launch.timer = window.setTimeout(check, Math.min(remaining, delay));
+    };
+    launch.timer = window.setTimeout(check, delay);
+    this.register();
   }
 
   private fail(draft: ConversationDraft, message: string, uncertain: boolean) {
@@ -382,9 +421,12 @@ export class ConversationDrafts {
       const canLink = () => drafts[id] === draft && state.authenticated && !state.signingOut && !!registered()?.connected;
       try {
         if (!canLink()) throw new RequestFailure("cancelled");
+        const refresh = view.projectRefresh;
         await this.context.projectRequest.linkIssueSession({ machineId: draft.machineId, cwd: draft.cwd,
           issueId: draft.issue.issueId, sessionId: session.id, generation: session.generation });
         if (!canLink()) throw new RequestFailure("cancelled");
+        if (refresh === view.projectRefresh && view.projectId === projectKey(draft.machineId, draft.cwd))
+          setView("projectRefresh", n => n + 1);
       } catch {
         if (drafts[id] === draft && state.authenticated)
           this.fail(draft, "Session started, but the issue link could not be confirmed.", true);

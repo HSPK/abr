@@ -86,8 +86,15 @@ unit names and template instances are supported. Each process verifies its own
 unit and MainPID before switching. The updater needs GitHub and npm access, tar,
 and the normal Node/native build prerequisites. Close independent workspace
 terminals and let Teams deliveries finish first. Each service verifies the
-release asset digest, stages a locked production install in `$ABR_HOME/releases`,
-and switches via `99-abr-release.conf` without editing the checkout. Updated daemons must
+release asset digest before switching via `99-abr-release.conf` without editing the checkout.
+The updater downloads the compact package only when local fonts, workers and other
+reusable Web assets match its fingerprint exactly. Otherwise it downloads the full
+`abr-runtime.tar.gz`, which remains the package for manual installs and older clients.
+With `flock`, services sharing a private `$ABR_HOME/releases` and the same Node
+environment prepare a release once. When only the application version and code
+change, the next release can hard-link the previous locked dependencies instead
+of reinstalling them. A changed dependency manifest or lockfile requires a fresh
+production install. Updated daemons must
 reconnect at the requested version before the server switches. A failed local
 health check restores the previous unit configuration; already upgraded peers
 are not downgraded. Inspect `journalctl --user -u 'abr-update-*'` for restart errors. This does not update the linked
@@ -111,7 +118,7 @@ For each formal deployment, run `npm run release:version` once (patch by default
 include both package files in the reviewed commit, and push to `main`. From
 that clean checkout run `ABR_RELEASE_NOTES="…" npm run release`. This checks
 and builds the release, packages the runtime, and publishes an exact-commit
-tag and asset with `gh`. Ordinary development pushes do not publish releases.
+tag with both full and compact packages via `gh`. Ordinary development pushes do not publish releases.
 
 ## Agents & Roadmap
 
@@ -135,6 +142,11 @@ For **GitHub Copilot CLI**, `abr` integrates through Copilot's official in-proce
 ## Quick Start
 
 **Requirements:** **Node.js 22.13+** (and Copilot CLI with extension support on each machine where you run Copilot sessions; a standalone server host does not need Copilot).
+
+**macOS:** Use the same build and foreground commands below. Install the Xcode
+Command Line Tools if native dependencies need compiling. For updates, pull the
+new version, run `npm ci && npm run build`, then restart the foreground processes.
+The service commands and automatic installer require Linux user systemd.
 
 ### 1. Install and initialize
 
@@ -383,6 +395,8 @@ Choose **Edit before sending** to open a draft instead. Nothing starts until
 you click **Send**. Unsent edits stay in that draft and are not sent by **New**.
 You can close the issue chat as soon as startup begins. Keep the browser tab
 open: abr delivers the message once the session connects and the issue link is confirmed.
+Click **Creating…** on the issue to reopen the pending session, or **Review**
+to inspect a failed launch without starting another one.
 
 By default, Herdr Spaces and isolated tmux sessions use the project alias or
 directory name. New tabs and windows start with a short ID and adopt the first

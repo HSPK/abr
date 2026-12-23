@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, unlinkSync } from "node:fs";
+import { updateArchiveName, webEntries } from "../dist/updates/release.js";
 import manifest from "../package.json" with { type: "json" };
 
 const repo = "HSPK/abr";
@@ -22,12 +23,25 @@ if (publish) {
 const files = run("git", "ls-files", "src", "extensions/copilot", "web/assets").split("\n")
   .filter(path => !path.startsWith("src/") || path.endsWith(".ts") && !path.endsWith(".d.ts"))
   .map(path => path.replace(/^src\/(.*)\.ts$/, "dist/$1.js"));
-run("tar", "-czf", archive, "package.json", "package-lock.json", "docs/skills/abr/SKILL.md", "docs/session-context/AGENTS.md", "dist/web", "web/manifest.webmanifest",
-  "web/terminal-surface.html", "web/file-preview-surface.html", ...files);
-const digest = createHash("sha256").update(readFileSync(archive)).digest("hex");
-console.log(`${tag} ${commit}  sha256:${digest}  ${archive}`);
+const common = ["package.json", "package-lock.json", "docs/skills/abr/SKILL.md", "docs/session-context/AGENTS.md",
+  "web/manifest.webmanifest", "web/terminal-surface.html", "web/file-preview-surface.html", ...files];
+function pack(path, web) {
+  run("tar", "-czf", path, ...common, ...web);
+  const bytes = readFileSync(path);
+  const digest = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+  console.log(`${tag} ${commit}  ${digest}  ${bytes.length} bytes  ${path}`);
+  return digest;
+}
+const digest = pack(archive, ["dist/web"]);
+const update = `dist/${await updateArchiveName("dist/web/assets", digest)}`;
+pack(update, [...readdirSync("dist/web").filter(name => name !== "assets").map(name => `dist/web/${name}`),
+  ...webEntries.map(name => `dist/web/assets/${name}`)]);
+for (const name of readdirSync("dist")) {
+  if (/^abr-update-[0-9a-f]{64}\.tar\.gz$/.test(name) && `dist/${name}` !== update) unlinkSync(`dist/${name}`);
+}
 if (publish) {
   const notes = process.env.ABR_RELEASE_NOTES;
-  console.log(run("gh", "release", "create", tag, archive, "--repo", repo, "--target", commit, "--title", `abr ${tag}`,
+  console.log(run("gh", "release", "create", tag, archive, `${update}#Automatic update (requires matching local Web assets)`,
+    "--repo", repo, "--target", commit, "--title", `abr ${tag}`,
     "--latest", ...(notes ? ["--notes", notes] : ["--generate-notes"])));
 }

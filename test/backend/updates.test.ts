@@ -1,5 +1,6 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
@@ -11,7 +12,7 @@ import { newer, updateRequest } from "../../dist/protocol/updates.js";
 import { version } from "../../dist/shared/version.js";
 import { switchRuntime } from "../../dist/updates/activate.js";
 import { UpdateCoordinator } from "../../dist/updates/coordinator.js";
-import { downloadRuntime, parseRelease, verifiedArchive } from "../../dist/updates/release.js";
+import { downloadRuntime, latestRelease, parseRelease, unpackRuntime, updateArchiveName, verifiedArchive } from "../../dist/updates/release.js";
 import { manualUpdate } from "../../dist/updates/runtime.js";
 
 const file = { name: "abr-runtime.tar.gz", digest: `sha256:${createHash("sha256").update("abc").digest("hex")}`, size: 3 };
@@ -28,6 +29,24 @@ test("stable release selection compares numeric versions and verifies exact down
   await assert.rejects(verifiedArchive(release, new Response("abd")), /checksum/);
   await assert.rejects(verifiedArchive(release, new Response("abcd")), /size/);
   await assert.rejects(verifiedArchive(release, new Response(null, { status: 404 })), /404/);
+});
+
+test("a transient release check failure retries once, but invalid metadata is final", async t => {
+  const responses = [new Response(null, { status: 503 }), Response.json(metadata), Response.json({ ...metadata, draft: true })];
+  const fetch = t.mock.method(globalThis, "fetch", async () => responses.shift());
+  assert.deepEqual(await latestRelease(), release);
+  await assert.rejects(latestRelease(), /Invalid stable/);
+  assert.equal(fetch.mock.callCount(), 3);
+});
+
+test("release metadata recovers after one timeout", async t => {
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    if (++calls === 1) throw new DOMException("timeout", "TimeoutError");
+    return Response.json(metadata);
+  });
+  assert.deepEqual(await latestRelease(), release);
+  assert.equal(calls, 2);
 });
 
 test("a timeout mid-download retries the same release from scratch with a fresh signal", async t => {
@@ -59,6 +78,88 @@ test("a transient gateway failure can retry but a bad digest or missing release 
   await assert.rejects(downloadRuntime(release), /checksum/);
   await assert.rejects(downloadRuntime(release), /404/);
   assert.equal(fetch.mock.callCount(), 4);
+});
+
+const staging = { skip: process.platform !== "linux" || spawnSync("flock", ["--version"]).status !== 0 };
+
+async function runtimeFixture(t: TestContext) {
+  const home = await mkdtemp(join(tmpdir(), "abr-prepare-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const source = join(home, "fixture");
+  const assets = join(source, "dist/web/assets");
+  await mkdir(assets, { recursive: true });
+  await writeFile(join(source, "dist/cli.js"), `console.log(require("../package.json").version)`);
+  await writeFile(join(source, "install.js"), `
+    const fs = require("node:fs");
+    fs.mkdirSync("node_modules", { recursive: true });
+    fs.writeFileSync("node_modules/installed", require("./package.json").version);
+  `);
+  const archives = new Map<string, Buffer>();
+  function archive(name: string, files: string[]) {
+    const bytes = execFileSync("tar", ["-czf", "-", ...files, "install.js", "package.json", "package-lock.json"], { cwd: source });
+    archives.set(name, bytes);
+    return { name, size: bytes.length, digest: `sha256:${createHash("sha256").update(bytes).digest("hex")}` };
+  }
+  async function pack(version: string, license = "MIT", worker = "shared") {
+    const pkg = { name: "fixture", version, scripts: { install: "node install.js" } };
+    await writeFile(join(source, "package.json"), JSON.stringify(pkg));
+    await writeFile(join(source, "package-lock.json"), JSON.stringify({
+      name: pkg.name, version, lockfileVersion: 3, packages: { "": { name: pkg.name, version, license } },
+    }));
+    await writeFile(join(assets, "worker.js"), worker);
+    await writeFile(join(assets, "app.js"), version);
+    const full = archive(file.name, ["dist"]);
+    const compact = archive(await updateArchiveName(assets, full.digest), ["dist/cli.js", "dist/web/assets/app.js"]);
+    return parseRelease({ ...metadata, tag_name: `v${version}`, assets: [full, compact] });
+  }
+  const reads: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    const name = url.split("/").at(-1)!;
+    reads.push(name);
+    const bytes = archives.get(name);
+    return bytes ? new Response(new Uint8Array(bytes)) : new Response(null, { status: 404 });
+  });
+  const prepare = (target: typeof release) => unpackRuntime(home, target, performance.now() + 60000);
+  return { pack, prepare, reads, archives };
+}
+
+test("paired services share completed installs and reuse dependencies only for an unchanged lock", staging, async t => {
+  const { pack, prepare, reads } = await runtimeFixture(t);
+  const first = await pack("1.0.0");
+  const [server, daemon] = await Promise.all([prepare(first), prepare(first)]);
+  assert.equal(server, daemon);
+  assert.equal(reads.length, 1);
+  const patch = await prepare(await pack("1.0.1"));
+  assert.notEqual(patch, server);
+  await rm(server, { recursive: true });
+  assert.equal(await readFile(join(patch, "node_modules/installed"), "utf8"), "1.0.0");
+  const changed = await pack("1.0.2", "ISC");
+  await assert.rejects(prepare({ ...changed, digest: first.digest }), /checksum/);
+  const next = await prepare(changed);
+  assert.equal(await readFile(join(next, "node_modules/installed"), "utf8"), "1.0.2");
+});
+
+test("compact updates verify the download, retain matching Web assets and fall back on changed bytes", staging, async t => {
+  const { pack, prepare, reads, archives } = await runtimeFixture(t);
+  const initial = await prepare(await pack("1.0.0"));
+  const patch = await pack("1.0.1");
+  assert.ok(patch.update);
+  await assert.rejects(prepare({ ...patch, update: { ...patch.update, digest: file.digest } }), /checksum/);
+  const installed = await prepare(patch);
+  assert.deepEqual(reads, [file.name, patch.update.name, patch.update.name]);
+  await rm(initial, { recursive: true });
+  const worker = join(installed, "dist/web/assets/worker.js");
+  assert.equal(await readFile(worker, "utf8"), "shared");
+  assert.equal(await readFile(join(installed, "dist/web/assets/app.js"), "utf8"), "1.0.1");
+  const next = await prepare(await pack("1.0.2", "MIT", "edited"));
+  assert.equal(reads.at(-1), file.name);
+  assert.equal(await readFile(join(next, "dist/web/assets/worker.js"), "utf8"), "edited");
+  assert.equal(await readFile(worker, "utf8"), "shared");
+  const missing = await pack("1.0.3", "MIT", "edited");
+  assert.ok(missing.update);
+  archives.delete(missing.update.name);
+  await prepare(missing);
+  assert.deepEqual(reads.slice(-2), [missing.update.name, file.name]);
 });
 
 test("failed health check restores the previous service drop-in before restarting", async t => {

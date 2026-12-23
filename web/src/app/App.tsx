@@ -333,7 +333,6 @@ export function App() {
                         aria-label={view.connection.degraded ? view.connection.reason : view.connection.label}><span class="connection-light" aria-hidden="true" /></button>
                     </Show>
                     <Button id="history-status-retry" class="button icon-button" aria-label="Reload" hidden><Icon name="refresh" /></Button>
-                    <div id="issue-agent-actions" hidden={!issueAgentOpen()} />
                     <Show when={activeDraft() && !issueAgentOpen()}><DraftActions settings={() => actions.openWorkspace("settings")} /></Show>
                     <Button id="session-actions-toggle" class="button icon-button" aria-label="Session actions" aria-haspopup="menu" aria-expanded="false" hidden={!view.selected} onClick={event => actions.showSelectedMenu(event.currentTarget)}><Icon name="ellipsis" /></Button>
                     <Show when={issueAgentOpen() && !controlsOnTools()}><WindowControls /></Show>

@@ -6,7 +6,8 @@ export type UpdateRequest = (action?: UpdateAction) => Promise<UpdateStatus>;
 export function createUpdateRequest(request: Request, disconnect: (message: string) => void): UpdateRequest {
   return async action => {
     try {
-      const data = await request("/api/updates", action ? { method: "POST", body: action } : {});
+      const data = await request("/api/updates", action ? { method: "POST", body: action,
+        ...(action.action === "check" && { timeoutMs: 25000 }) } : {});
       const parsed = updateStatus.safeParse(data);
       if (!parsed.success) throw new RequestFailure("protocol");
       return parsed.data;
