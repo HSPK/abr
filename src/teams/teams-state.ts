@@ -34,7 +34,7 @@ export class TeamsStateFile {
     const accounts: string[] = [];
     let scanned = 0;
     for await (const entry of await opendir(home)) {
-      if (++scanned > 4096) throw new Error("Too many abr metadata files to restore Teams connections.");
+      if (++scanned > 4096) throw new Error("Too many erga metadata files to restore Teams connections.");
       const match = /^teams-state-([a-f0-9]{64})\.json$/.exec(entry.name);
       if (!match) continue;
       if (accounts.length >= 1024) throw new Error("Too many saved Teams accounts.");

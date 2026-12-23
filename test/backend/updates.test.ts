@@ -15,7 +15,7 @@ import { UpdateCoordinator } from "../../dist/updates/coordinator.js";
 import { downloadRuntime, latestRelease, parseRelease, unpackRuntime, updateArchiveName, verifiedArchive } from "../../dist/updates/release.js";
 import { manualUpdate } from "../../dist/updates/runtime.js";
 
-const file = { name: "abr-runtime.tar.gz", digest: `sha256:${createHash("sha256").update("abc").digest("hex")}`, size: 3 };
+const file = { name: "erga-runtime.tar.gz", digest: `sha256:${createHash("sha256").update("abc").digest("hex")}`, size: 3 };
 const metadata = { draft: false, prerelease: false, tag_name: "v9.10.0", assets: [file] };
 const release = parseRelease(metadata);
 
@@ -52,7 +52,7 @@ test("release metadata recovers after one timeout", async t => {
 test("a timeout mid-download retries the same release from scratch with a fresh signal", async t => {
   const signals: AbortSignal[] = [];
   t.mock.method(globalThis, "fetch", async (url: string, options: { signal: AbortSignal }) => {
-    assert.equal(url, "https://github.com/HSPK/abr/releases/download/v9.10.0/abr-runtime.tar.gz");
+    assert.equal(url, "https://github.com/HSPK/erga/releases/download/v9.10.0/erga-runtime.tar.gz");
     signals.push(options.signal);
     if (signals.length > 1) return new Response("abc");
     return new Response(new ReadableStream({
@@ -163,7 +163,7 @@ test("compact updates verify the download, retain matching Web assets and fall b
 });
 
 test("failed health check restores the previous service drop-in before restarting", async t => {
-  const directory = await mkdtemp(join(tmpdir(), "abr-update-"));
+  const directory = await mkdtemp(join(tmpdir(), "erga-update-"));
   t.after(() => rm(directory, { recursive: true }));
   const path = join(directory, "override.conf");
   await writeFile(path, "previous");
@@ -177,11 +177,11 @@ async function skillFixture(t: TestContext) {
   const runtime = await mkdtemp(join(tmpdir(), "abr-skill-update-"));
   t.after(() => rm(runtime, { recursive: true, force: true }));
   const copilotHome = join(runtime, "custom copilot home");
-  const installed = join(copilotHome, "skills", "abr", "SKILL.md");
-  const next = join(runtime, "docs", "skills", "abr");
+  const installed = join(copilotHome, "skills", "erga", "SKILL.md");
+  const next = join(runtime, "docs", "skills", "erga");
   await mkdir(next, { recursive: true });
   await writeFile(join(next, "SKILL.md"), "updated skill");
-  const previous = await readFile(new URL("../../docs/skills/abr/SKILL.md", import.meta.url), "utf8");
+  const previous = await readFile(new URL("../../docs/skills/erga/SKILL.md", import.meta.url), "utf8");
   const activate = (verify = async () => {}) =>
     switchRuntime(join(runtime, "override.conf"), "new", async () => {}, verify, { runtime, copilotHome });
   return { activate, copilotHome, installed, previous };
@@ -189,7 +189,7 @@ async function skillFixture(t: TestContext) {
 
 test("a managed daemon updates the installed skill only after a successful health check", async t => {
   const { activate, copilotHome, installed, previous } = await skillFixture(t);
-  await mkdir(join(copilotHome, "skills", "abr"), { recursive: true });
+  await mkdir(join(copilotHome, "skills", "erga"), { recursive: true });
   await writeFile(installed, previous);
   await assert.rejects(activate(async () => { throw new Error("unhealthy"); }), /unhealthy/);
   assert.equal(await readFile(installed, "utf8"), previous);
@@ -201,10 +201,10 @@ test("automatic updates leave absent, customized and linked skills alone", async
   const { activate, copilotHome, installed, previous } = await skillFixture(t);
   await activate();
   await assert.rejects(readFile(installed), { code: "ENOENT" });
-  await mkdir(join(copilotHome, "skills", "abr"), { recursive: true });
-  await writeFile(installed, previous.replace("name: abr", "name: dev"));
+  await mkdir(join(copilotHome, "skills", "erga"), { recursive: true });
+  await writeFile(installed, previous.replace("name: erga", "name: dev"));
   await activate();
-  assert.equal(await readFile(installed, "utf8"), previous.replace("name: abr", "name: dev"));
+  assert.equal(await readFile(installed, "utf8"), previous.replace("name: erga", "name: dev"));
   await rm(installed);
   const linked = join(copilotHome, "linked.md");
   await writeFile(linked, previous);

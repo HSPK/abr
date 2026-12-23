@@ -104,7 +104,7 @@ export function inputOptions(session?: InputSession): InputSettings {
     modes: presentedModes.map((mode) => legacy ? { ...inputModes[mode], label: "Legacy send" } : inputModes[mode]),
     defaultMode: nativeSending ? "immediate" : input?.defaultMode ?? "auto",
     commands: visibleSlashCommands(input?.slashCommands ?? []).map((command) => ({ ...command, arguments: Boolean(command.usage?.includes(" ")) })),
-    hint: legacy ? "Reload abr extension to enable all input modes." : "",
+    hint: legacy ? "Reload erga extension to enable all input modes." : "",
   };
 }
 

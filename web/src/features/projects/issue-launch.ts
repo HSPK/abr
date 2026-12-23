@@ -59,6 +59,6 @@ export function issueTask(project: Project, issue: ProjectIssue): IssueLaunch {
   });
   const body = issueMessage(issue.description, images?.map(image => imageToken(image.name)) ?? []);
   const role = issueLead(issue) ? "Assist the lead. Unless given a specific task, review independently and report findings in an issue comment. Do not change issue status." : "";
-  const draft = [`Work on abr issue ${key}: ${issue.title}`, context.join("\n"), role, body].filter(Boolean).join("\n\n");
+  const draft = [`Work on erga issue ${key}: ${issue.title}`, context.join("\n"), role, body].filter(Boolean).join("\n\n");
   return { machineId, cwd, issueId: issue.id, title, draft, images };
 }

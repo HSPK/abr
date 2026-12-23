@@ -13,7 +13,7 @@ import { latestRelease, preparationTimeoutMs, unpackRuntime } from "./release.js
 
 const run = promisify(execFile);
 export const manualUpdate = (name: ServiceName) =>
-  `Automatic updates require abr ${name} run as the main process of a persistent user systemd service.`;
+  `Automatic updates require erga ${name} run as the main process of a persistent user systemd service.`;
 function quote(value: string) {
   if (/[\x00-\x1f]/.test(value)) throw new Error("Unsupported service argument.");
   return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%")}"`;
@@ -48,7 +48,7 @@ export class RuntimeUpdate {
         this.prepared = { version: target, digest: release.digest, directory, unit };
       }
     } catch (error) {
-      console.error(`[abr-${this.name}] update preparation:`, error);
+      console.error(`[erga-${this.name}] update preparation:`, error);
       throw new Error(error instanceof Error && !("code" in error) ? error.message : "Runtime preparation failed. Check the service log.");
     } finally { this.preparing = false; }
   }
@@ -60,7 +60,7 @@ export class RuntimeUpdate {
       const unit = await this.checkUnit();
       if (unit !== this.prepared.unit) throw new Error("Service changed after preparation.");
       const file = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "systemd", "user",
-        `${unit}.d`, "99-abr-release.conf");
+        `${unit}.d`, "99-erga-release.conf");
       const args = [process.execPath, join(this.prepared.directory, "dist/cli.js"), ...process.argv.slice(2)];
       const content = `[Service]\nExecStart=\nExecStart=:${args.map(quote).join(" ")}\n`;
       const { host, port } = this.options;
@@ -69,13 +69,13 @@ export class RuntimeUpdate {
       const copilotHome = process.env.COPILOT_HOME ?? join(homedir(), ".copilot");
       const skill = this.name === "daemon" && copilotHome.trim() ? [this.prepared.directory, resolve(copilotHome)] : [];
       guard();
-      await run("systemd-run", ["--user", "--collect", "--quiet", `--unit=abr-update-${this.name}-${process.pid}`,
+      await run("systemd-run", ["--user", "--collect", "--quiet", `--unit=erga-update-${this.name}-${process.pid}`,
         process.execPath, fileURLToPath(new URL("./activate.js", import.meta.url)), this.name, String(process.pid),
         file, content, `${url}/health`, target, ...skill], { timeout: 10000 });
       setTimeout(() => { this.activating = false; }, 120000).unref();
     } catch (error) {
       this.activating = false;
-      console.error(`[abr-${this.name}] activation:`, error);
+      console.error(`[erga-${this.name}] activation:`, error);
       throw new Error(error instanceof Error && !("code" in error) ? error.message : "Could not start the service update. Check the service log.");
     }
   }

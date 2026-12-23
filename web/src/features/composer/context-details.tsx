@@ -68,7 +68,7 @@ export function ContextComposition(props: { actions: () => ApplicationActions })
         onClick={() => props.actions().sessionTools.refresh("context")}><Icon name="refresh" /></Button>
     </header>
     <div class="context-composition-body">
-      <Show when={available()} fallback={<p class="field-help">Update abr and reload its extension to view context composition.</p>}>
+      <Show when={available()} fallback={<p class="field-help">Update erga and reload its extension to view context composition.</p>}>
         <Show when={!sessionToolsView.online || slot().error}>
           <p class="field-help" role="status">{!sessionToolsView.online ? "Offline" : "Context composition is unavailable."}</p>
         </Show>

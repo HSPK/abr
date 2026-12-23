@@ -41,7 +41,7 @@ export class BrowserPwa {
     });
     if (isSecureContext && "serviceWorker" in navigator) {
       void navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" }).catch(error => {
-        console.warn("[abr PWA] service worker registration failed", error);
+        console.warn("[erga PWA] service worker registration failed", error);
       });
     }
   }
@@ -52,7 +52,7 @@ export class BrowserPwa {
     setPwaView("canPrompt", false);
     try { await event.prompt(); await event.userChoice; }
     catch (error) {
-      console.warn("[abr PWA] install prompt failed", error);
+      console.warn("[erga PWA] install prompt failed", error);
     }
   }
 }

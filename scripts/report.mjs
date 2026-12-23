@@ -47,9 +47,9 @@ export async function render(state) {
     `<li><time>${escape(item.at)}</time> <strong>${escape(item.component)}: ${escape(item.status)}</strong><pre>${escape(item.detail)}</pre></li>`).join("");
   const html = `<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="refresh" content="30"><title>abr implementation report</title>
+<meta http-equiv="refresh" content="30"><title>erga implementation report</title>
 <style>body{font:16px system-ui;background:#0d1117;color:#e6edf3;max-width:1200px;margin:40px auto;padding:0 24px}h1{color:#79c0ff}table{width:100%;border-collapse:collapse}td,th{padding:12px;text-align:left;border-bottom:1px solid #30363d;vertical-align:top}pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#a6b3c3}.done,.passed{color:#3fb950}.failed,.blocked{color:#f85149}.in_progress{color:#d29922}time{color:#8b949e}li{margin:22px 0}progress{width:100%}</style>
-<h1>abr / Agent Bridge</h1>
+<h1>erga</h1>
 <p>Implementation and observation window: <strong>${escape(state.start)} — ${escape(state.end)}</strong></p>
 <p>Last recorded update: ${escape(state.updatedAt)}. Elapsed: ${elapsed.toFixed(1)} minutes. Updates describe observed results, not estimated completion.</p>
 <progress value="${Math.min(30, elapsed)}" max="30"></progress>

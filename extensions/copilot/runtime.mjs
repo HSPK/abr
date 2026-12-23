@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { link, lstat, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { isIP } from "node:net";
-import { homedir } from "node:os";
+import { configHome } from "./config-home.mjs";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
@@ -19,7 +19,7 @@ import { dispatchMessageControl, messageControlIdentity } from "./message-contro
 
 if (typeof extensionManifest.version !== "string" || extensionManifest.version.length > 64 ||
     !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(extensionManifest.version)) {
-  throw new Error("Invalid abr extension version");
+  throw new Error("Invalid erga extension version");
 }
 
 const uuid = /^(?:[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/i;
@@ -28,58 +28,58 @@ const object = (value) => value !== null && typeof value === "object" && !Array.
 const text = (value, maximum) => typeof value === "string" && value.length > 0 && value.length <= maximum;
 const missing = (error) => error?.code === "ENOENT";
 const describe = (error) => (error instanceof Error ? error.message : String(error)).slice(0, 1000);
-const stderr = (message) => process.stderr.write(`[abr] ${message.replace(/[\r\n]/g, " ")}\n`);
+const stderr = (message) => process.stderr.write(`[erga] ${message.replace(/[\r\n]/g, " ")}\n`);
 
 async function privatePath(path, directory) {
   const info = await lstat(path);
   if (directory ? !info.isDirectory() : !info.isFile()) {
-    throw new Error(`Expected a non-linked abr ${directory ? "directory" : "file"}: ${path}`);
+    throw new Error(`Expected a non-linked erga ${directory ? "directory" : "file"}: ${path}`);
   }
   if (process.platform !== "win32" && (info.mode & 0o077) !== 0) {
-    throw new Error(`abr requires private permissions on ${path}; use ${directory ? "0700" : "0600"}`);
+    throw new Error(`erga requires private permissions on ${path}; use ${directory ? "0700" : "0600"}`);
   }
-  if (process.getuid && info.uid !== process.getuid()) throw new Error(`abr path must be owned by the current user: ${path}`);
+  if (process.getuid && info.uid !== process.getuid()) throw new Error(`erga path must be owned by the current user: ${path}`);
   return info;
 }
 
 export function daemonUrl(endpoint) {
   let host = endpoint.host;
-  if (!text(host, 253)) throw new Error("Invalid abr daemon host");
+  if (!text(host, 253)) throw new Error("Invalid erga daemon host");
   if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
   if (host.includes(":")) {
-    if (isIP(host) !== 6) throw new Error("Invalid abr IPv6 host");
+    if (isIP(host) !== 6) throw new Error("Invalid erga IPv6 host");
     host = `[${host}]`;
   } else if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i.test(host)) {
-    throw new Error("Invalid abr daemon host");
+    throw new Error("Invalid erga daemon host");
   }
   if (!Number.isInteger(endpoint.port) || endpoint.port < 1 || endpoint.port > 65535) {
-    throw new Error("Invalid abr daemon port");
+    throw new Error("Invalid erga daemon port");
   }
   return new URL(`ws://${host}:${endpoint.port}/bridge/extension`).href;
 }
 
-export async function readExtensionConfig(home = process.env.ABR_HOME ?? join(homedir(), ".config", "abr")) {
-  if (!text(home, 4096)) throw new Error("ABR_HOME must not be empty");
+export async function readExtensionConfig(home = configHome()) {
+  if (!text(home, 4096)) throw new Error("ERGA_HOME must not be empty");
   try {
     await privatePath(home, true);
     const path = join(home, "config.json");
-    if ((await privatePath(path, false)).size > 65536) throw new Error("abr configuration is too large");
+    if ((await privatePath(path, false)).size > 65536) throw new Error("erga configuration is too large");
     const config = JSON.parse(await readFile(path, "utf8"));
     if (!object(config) || config.version !== 1 || typeof config.machineId !== "string" || !uuid.test(config.machineId)) {
-      throw new Error("Invalid abr configuration version or machineId");
+      throw new Error("Invalid erga configuration version or machineId");
     }
     for (const name of ["daemon", "server"]) {
       const endpoint = config[name];
       if (!object(endpoint) || typeof endpoint.token !== "string" || !/^[a-f0-9]{64}$/.test(endpoint.token)) {
-        throw new Error(`Invalid abr ${name} configuration`);
+        throw new Error(`Invalid erga ${name} configuration`);
       }
       daemonUrl(endpoint);
     }
     return config;
   } catch (error) {
-    if (missing(error)) throw new Error("abr is not initialized. Run `abr init` first.");
+    if (missing(error)) throw new Error("erga is not initialized. Run `erga init` first.");
     // Do not include JSON parser errors: they can contain credential fragments.
-    if (error instanceof SyntaxError) throw new Error("Invalid JSON in abr configuration");
+    if (error instanceof SyntaxError) throw new Error("Invalid JSON in erga configuration");
     throw error;
   }
 }
@@ -108,7 +108,7 @@ async function writeReceipt(directory, path, record, exclusive) {
 
 async function readReceipt(path) {
   try {
-    if ((await privatePath(path, false)).size > 131072) throw new Error("Oversized abr command receipt");
+    if ((await privatePath(path, false)).size > 131072) throw new Error("Oversized erga command receipt");
     const record = JSON.parse(await readFile(path, "utf8"));
     if (!object(record) || record.version !== 1 || !/^[a-f0-9]{64}$/.test(record.fingerprint) ||
         !object(record.result) || !uuid.test(record.result.commandId) || !statuses.has(record.result.status) ||
@@ -116,12 +116,12 @@ async function readReceipt(path) {
         (record.result.error !== undefined && (typeof record.result.error !== "string" || record.result.error.length > 4096)) ||
         (record.result.output !== undefined && (typeof record.result.output !== "string" || record.result.output.length > 8192)) ||
         (record.result.mode !== undefined && !["auto", "enqueue", "immediate"].includes(record.result.mode))) {
-      throw new Error("Invalid abr command receipt; refusing to retry");
+      throw new Error("Invalid erga command receipt; refusing to retry");
     }
     return record;
   } catch (error) {
     if (missing(error)) return undefined;
-    if (error instanceof SyntaxError) throw new Error("Corrupt abr command receipt; refusing to retry");
+    if (error instanceof SyntaxError) throw new Error("Corrupt erga command receipt; refusing to retry");
     throw error;
   }
 }
@@ -144,7 +144,7 @@ function publicUser(status) {
 export async function startBridge({
   session,
   closeHost,
-  home = process.env.ABR_HOME ?? join(homedir(), ".config", "abr"),
+  home = configHome(),
   cwd,
   title,
   log = stderr,
@@ -161,9 +161,10 @@ export async function startBridge({
   modelWaitMs = promptModelWaitMs,
   metadataTimeoutMs = 3000,
 }) {
-  if (typeof globalThis.WebSocket !== "function") throw new Error("abr requires Node.js 22 with native WebSocket support");
+  if (typeof globalThis.WebSocket !== "function") throw new Error("erga requires Node.js 22 with native WebSocket support");
   const config = await readExtensionConfig(home);
-  const secrets = [config.daemon.token, config.server.token, process.env.ABR_DAEMON_TOKEN, process.env.ABR_SERVER_TOKEN]
+  const secrets = [config.daemon.token, config.server.token, process.env.ERGA_DAEMON_TOKEN, process.env.ERGA_SERVER_TOKEN,
+    process.env.ABR_DAEMON_TOKEN, process.env.ABR_SERVER_TOKEN]
     .filter((value) => typeof value === "string" && value.length >= 8);
   const toolContexts = new Map();
   const agentContexts = new Map();
@@ -181,7 +182,7 @@ export async function startBridge({
     metadataWarnings.add(key);
     log(`Copilot public metadata ${key}: ${reason}; unavailable fields remain absent`);
   }
-  if (!Number.isSafeInteger(metadataTimeoutMs) || metadataTimeoutMs <= 0) throw new Error("Invalid abr metadata timeout");
+  if (!Number.isSafeInteger(metadataTimeoutMs) || metadataTimeoutMs <= 0) throw new Error("Invalid erga metadata timeout");
   async function readMetadata(owner, method, label, ...args) {
     if (failedMetadata.has(label) || unsettledFailures.has(label)) return undefined;
     if (typeof owner?.[method] !== "function") {
@@ -297,9 +298,9 @@ export async function startBridge({
   title = detailSnapshot(title, secrets).text.trim().slice(0, 512);
   if (!text(session.sessionId, 256) || typeof cwd !== "string" || cwd.length > 4096) throw new Error("Invalid Copilot session identity or cwd");
   for (const value of [reconnectMinMs, reconnectMaxMs, heartbeatMs, handshakeMs, maxPendingEvents, maxPendingBytes, maxCommands, maxQueuedCommands, commandTimeoutMs, modelWaitMs]) {
-    if (!Number.isSafeInteger(value) || value <= 0) throw new Error("Invalid abr bridge limit");
+    if (!Number.isSafeInteger(value) || value <= 0) throw new Error("Invalid erga bridge limit");
   }
-  if (!Number.isSafeInteger(shutdownGraceMs) || shutdownGraceMs < 0) throw new Error("Invalid abr shutdown grace period");
+  if (!Number.isSafeInteger(shutdownGraceMs) || shutdownGraceMs < 0) throw new Error("Invalid erga shutdown grace period");
   const generation = randomUUID();
   const deadlines = new Set();
   async function deadline(work, timeoutMs = commandTimeoutMs) {

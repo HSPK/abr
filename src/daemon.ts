@@ -81,7 +81,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
   let preparedFor: WebSocket | undefined;
   const deliveryTimers = new Set<NodeJS.Timeout>();
   const nativeHistory = new NativeHistoryReader({
-    secrets: [options.token, options.upstream?.token, process.env.ABR_SERVER_TOKEN],
+    secrets: [options.token, options.upstream?.token, process.env.ERGA_SERVER_TOKEN, process.env.ABR_SERVER_TOKEN],
     canReadToolDetails: async () => (await loadExtensionSettings(options.home)).captureToolDetails,
     onChange: (nativeSessionId) => {
       if (!stopping) {
@@ -117,7 +117,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
   };
   const server = createHttpService({
     token: options.token, store, submit, historyRead: readHistory,
-    interactionRead: interactionProxy.read, inspectionRead: readInspection, name: "abr-daemon",
+    interactionRead: interactionProxy.read, inspectionRead: readInspection, name: "erga-daemon",
   });
   const inspectionRequests = new Set<string>();
   const interactionRequests = new Set<string>();
@@ -187,7 +187,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     if (stopping || inventoryCheck) return;
     inventoryCheck = setTimeout(() => {
       inventoryCheck = undefined;
-      void checkInventory().catch(error => console.error(`[abr-daemon] inventory check: ${boundedError(error)}`));
+      void checkInventory().catch(error => console.error(`[erga-daemon] inventory check: ${boundedError(error)}`));
     }, 100);
   }
 
@@ -330,7 +330,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
         if ((await store.commandReceipt(command.id))?.result.status === "queued") {
           await publishResult(commandResult(command, "delivery_unknown", "No delivery receipt arrived before the deadline; command was not retried"));
         }
-      })().catch(error => console.error(`[abr-daemon] receipt timeout: ${errorMessage(error)}`));
+      })().catch(error => console.error(`[erga-daemon] receipt timeout: ${errorMessage(error)}`));
     }, commandReceiptTimeout(command));
     deliveryTimers.add(timer);
     if (!sendWire(extension, { type: "command", command })) {
@@ -448,13 +448,13 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
           if (current) publishSession({ ...current, connected: true, updatedAt: new Date().toISOString() });
         } else throw new Error("Unexpected extension message");
       } catch (error) {
-        if (error instanceof PersistenceError) { console.error(`[abr-daemon] ${error.message}`); return; }
-        console.error(`[abr-daemon] extension protocol: ${errorMessage(error)}`);
+        if (error instanceof PersistenceError) { console.error(`[erga-daemon] ${error.message}`); return; }
+        console.error(`[erga-daemon] extension protocol: ${errorMessage(error)}`);
         sendWire(socket, { type: "error", error: "Invalid extension message" });
         socket.close(1008, "Invalid extension message");
       }
     });
-    socket.on("error", (error) => console.error(`[abr-daemon] extension socket: ${error.message}`));
+    socket.on("error", (error) => console.error(`[erga-daemon] extension socket: ${error.message}`));
     socket.on("close", () => {
       clearTimeout(registrationTimeout);
       interactionProxy.invalidate(socket);
@@ -468,8 +468,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
           if (current) publishSession({ ...current, connected: false, activity: "unknown", updatedAt: new Date().toISOString() });
           void store.markUnconfirmed(new Set([session.id]), "Extension disconnected before confirming delivery; no automatic retry").then(async () => {
             if (upstream && !stopping) await replayResults(upstream);
-          }).catch(() => console.error("[abr-daemon] disconnect receipts were not durably confirmed"));
-        } catch (error) { if (error instanceof PersistenceError) console.error(`[abr-daemon] ${error.message}`); else throw error; }
+          }).catch(() => console.error("[erga-daemon] disconnect receipts were not durably confirmed"));
+        } catch (error) { if (error instanceof PersistenceError) console.error(`[erga-daemon] ${error.message}`); else throw error; }
       }
     });
   });
@@ -504,7 +504,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
       }
       sendWire(socket, base);
       for (const session of overflow) sendWire(socket, { type: "session", session });
-      void replayResults(socket).catch(() => console.error("[abr-daemon] restored receipts are not durably confirmed"));
+      void replayResults(socket).catch(() => console.error("[erga-daemon] restored receipts are not durably confirmed"));
     });
     socket.on("message", (data) => {
       try {
@@ -569,16 +569,16 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
         } else if (message.type === "terminal-read-request") {
           handleTerminalReadRequest(socket, message);
         } else if (message.type === "error") {
-          console.error(`[abr-daemon] upstream: ${message.error}`);
+          console.error(`[erga-daemon] upstream: ${message.error}`);
         } else if (message.type !== "heartbeat") {
           throw new Error("Unexpected server message");
         }
       } catch (error) {
-        console.error(`[abr-daemon] upstream protocol: ${errorMessage(error)}`);
+        console.error(`[erga-daemon] upstream protocol: ${errorMessage(error)}`);
         socket.close(1008, "Invalid server message");
       }
     });
-    socket.on("error", (error) => console.error(`[abr-daemon] upstream connection: ${error.message}`));
+    socket.on("error", (error) => console.error(`[erga-daemon] upstream connection: ${error.message}`));
     socket.on("close", () => {
       if (upstream !== socket) return;
       workspace?.disconnectTerminals();

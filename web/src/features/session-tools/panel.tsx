@@ -244,7 +244,7 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions; ch
       <div class="registry-scroll session-tools-list" hidden={view.sessionPanel === "files" || view.sessionPanel === "agents"}>
         <Show when={available()} fallback={<EmptyState message={view.sessionPanel === "memory"
           ? "This Copilot SDK does not expose memory entries yet."
-          : "This session does not expose this panel. Update the CLI or reload the updated abr extension."} />}>
+          : "This session does not expose this panel. Update the CLI or reload the updated erga extension."} />}>
           <Show when={view.sessionPanel === "todos"} fallback={<>
             <For each={matches()}>{row => {
               const rowProgress = () => progress(row.status);

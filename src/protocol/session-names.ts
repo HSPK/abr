@@ -4,11 +4,11 @@ export function launchLabel(value: string, limit = 128) {
 }
 
 export function launchProject(cwd: string, alias?: string) {
-  return launchLabel(alias ?? "") || launchLabel(cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? "") || "abr";
+  return launchLabel(alias ?? "") || launchLabel(cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? "") || "erga";
 }
 
 export function managerSessionName(project: string) {
-  return project.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^[-_]+/, "").slice(0, 64).replace(/-+$/, "") || "abr";
+  return project.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^[-_]+/, "").slice(0, 64).replace(/-+$/, "") || "erga";
 }
 
 export function pendingSessionTitle(id: string) {

@@ -58,7 +58,7 @@ export function Navigation(props: { actions: () => ApplicationActions; children:
   return <>
     <div id="navigation-rail" class="panel-header sidebar-brand">
       <SidebarToggle id="session-pin" actions={props.actions} />
-      <span>abr</span>
+      <span>erga</span>
       <button type="button" id="connection-status" class={`connection-dot${view.connection.connected ? " connected" : view.connection.reconnecting ? " reconnecting" : ""}${view.connection.degraded ? " degraded" : ""}`}
         hidden={view.connection.connected && !view.connection.degraded} aria-description="Reconnect to the server"
         title={view.connection.degraded ? view.connection.reason : view.connection.label}

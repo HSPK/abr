@@ -192,7 +192,7 @@ test("losing model inspection cancels a pending refresh and restoring it reloads
     await expect.poll(() => typeof release).toBe("function");
     await control(request, "session", { id: PAYMENTS, patch: { capabilities: { ...session.capabilities,
       inspection: session.capabilities.inspection.filter(kind => kind !== "models") } } });
-    await expect(page.locator("#composer-details")).toContainText("Reload the updated abr extension");
+    await expect(page.locator("#composer-details")).toContainText("Reload the updated erga extension");
     await expect(page.locator(".model-options")).toHaveAttribute("aria-busy", "false");
     release(); release = undefined;
     await page.unrouteAll({ behavior: "wait" });

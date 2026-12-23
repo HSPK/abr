@@ -200,7 +200,7 @@ export function toolFieldFilename(toolCallId: string, field: string) {
   if (typeof toolCallId !== "string" || !toolCallId) throw new TypeError("A tool call ID is required");
   if (!["arguments", "output", "error"].includes(field)) throw new TypeError("Unsupported tool field");
   const id = toolCallId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
-  return `abr-${id}-${field}.txt`;
+  return `erga-${id}-${field}.txt`;
 }
 
 export function mergeToolView(tool: ToolView, details?: ToolView): ToolView {
@@ -256,7 +256,7 @@ export function lifecycleEvent(event: BridgeEvent) {
   const data = event.data ?? {};
   const subject = data.agentId || data.parentToolCallId ? "Subagent" : "Copilot session";
   if (event.type === "bridge.detached" || (event.type === "session.shutdown" && data.shutdownType === "extension_stop")) {
-    return { label: "Extension disconnected", detail: "The abr extension stopped or reloaded. Copilot may still be running.", quiet: true };
+    return { label: "Extension disconnected", detail: "The erga extension stopped or reloaded. Copilot may still be running.", quiet: true };
   }
   switch (event.type) {
     case "permission.requested": return { label: "Permission requested", quiet: true };

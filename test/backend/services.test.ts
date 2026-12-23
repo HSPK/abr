@@ -27,15 +27,22 @@ test("service lifecycle targets only the named user unit and checks the resultin
   const run = async (args: string[]) => {
     calls.push(args);
     if (args[0] !== "show") { state = args[0] === "stop" ? "inactive" : "active"; return ""; }
-    return `LoadState=loaded\nActiveState=${state}\nSubState=${state === "active" ? "running" : "dead"}\nMainPID=${state === "active" ? 123 : 0}\nResult=success\nUnitFileState=enabled\nFragmentPath=/private/abr-server.service\n`;
+    return `LoadState=loaded\nActiveState=${state}\nSubState=${state === "active" ? "running" : "dead"}\nMainPID=${state === "active" ? 123 : 0}\nResult=success\nUnitFileState=enabled\nFragmentPath=/private/erga-server.service\n`;
   };
   assert.equal((await manageService("server", "start", run)).pid, 123);
   assert.equal((await manageService("server", "restart", run)).state, "active");
   assert.equal((await manageService("server", "stop", run)).state, "inactive");
   assert.deepEqual(calls.filter(args => args[0] !== "show"), [
-    ["start", "abr-server.service"], ["restart", "abr-server.service"], ["stop", "abr-server.service"],
+    ["start", "erga-server.service"], ["restart", "erga-server.service"], ["stop", "erga-server.service"],
   ]);
-  assert.ok(calls.every(args => args[1] === "abr-server.service"));
+  assert.ok(calls.every(args => args[1] === "erga-server.service"));
+});
+
+test("service commands still target an existing abr unit after upgrading", async () => {
+  const status = await serviceStatus("daemon", async args => args[1] === "abr-daemon.service"
+    ? "LoadState=loaded\nActiveState=active\nMainPID=42\n" : "LoadState=not-found\nActiveState=inactive\n");
+  assert.equal(status.unit, "abr-daemon.service");
+  assert.equal(status.pid, 42);
 });
 
 test("missing units, failed starts and invalid status responses are explicit", async () => {

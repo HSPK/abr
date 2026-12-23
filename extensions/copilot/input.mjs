@@ -73,7 +73,7 @@ export function modelContextOptions(model) {
 export function promptSyntaxError(text) {
   if (text.trimStart().startsWith("/")) return "Slash commands require kind: slash; use /help for supported commands";
   if (text.trimStart().startsWith("!")) return "Shell escapes (! commands) require the local Copilot terminal. Enter an ordinary-language prompt instead.";
-  if (/(?:^|\s)@(?:\S|$)/u.test(text)) return "Native @ file/attachment expansion is not supported by abr input. Write paths as ordinary text or attach files in the local Copilot terminal.";
+  if (/(?:^|\s)@(?:\S|$)/u.test(text)) return "Native @ file/attachment expansion is not supported by erga input. Write paths as ordinary text or attach files in the local Copilot terminal.";
 }
 
 export const promptModelWaitMs = 120_000;
@@ -135,7 +135,7 @@ export async function inputCapabilities(session, timeoutMs = 3000, closeHost, me
     local, extensionRead, commandRead, discoverMessageControls(session, timeoutMs, snapshot),
   ]);
   const slashCommands = [
-    { name: "help", description: "Show commands supported by abr web input", usage: "/help" },
+    { name: "help", description: "Show commands supported by erga web input", usage: "/help" },
     { name: "status", description: "Show session activity and input delivery state", usage: "/status" },
   ];
   if (typeof closeHost === "function" && isLocal) {
@@ -409,7 +409,7 @@ export async function dispatchSlash(session, parsed, capabilities, activity, sig
     return { status: "completed", output: "Native extension reload returned. Check the session's loaded version after reconnect; no prompt was sent." };
   }
   if (name === "exit") {
-    if (input !== "--all-sessions") throw new InputRejected("Close ends all sessions in this CLI process. Refresh abr to confirm, or use /exit --all-sessions. Nothing was closed.");
+    if (input !== "--all-sessions") throw new InputRejected("Close ends all sessions in this CLI process. Refresh erga to confirm, or use /exit --all-sessions. Nothing was closed.");
     if (typeof closeHost !== "function" || !await localSessionAvailable(session)) {
       throw new InputRejected("Direct session close is unavailable; nothing was queued");
     }
@@ -435,7 +435,7 @@ export async function dispatchSlash(session, parsed, capabilities, activity, sig
     return {
       status: "completed",
       output: bounded([
-        "abr web commands (not the full terminal command set):",
+        "erga web commands (not the full terminal command set):",
         ...visibleSlashCommands(capabilities.slashCommands).map((entry) => `${entry.usage} — ${entry.description}`),
         "Ordinary input starts or steers like the local CLI without cancelling work. Only Queue requests queueing; auto is a compatibility alias for immediate.",
         "Shell escapes (!), @ file expansion, and attachment payloads require the local terminal; ordinary paths may be written as text.",
@@ -466,7 +466,7 @@ export async function dispatchSlash(session, parsed, capabilities, activity, sig
     signal?.throwIfAborted();
     const result = await modeRpc.set({ mode: target });
     if (result?.confirmation || ["confirmation_required", "cancelled"].includes(result?.status)) {
-      throw new InputRejected("Mode switch needs confirmation or was not applied; complete /mode in the local Copilot terminal. No approval was supplied by abr.");
+      throw new InputRejected("Mode switch needs confirmation or was not applied; complete /mode in the local Copilot terminal. No approval was supplied by erga.");
     }
     if (result?.modeApplied === false) {
       throw new InputRejected(typeof result.message === "string" && result.message.trim()
@@ -531,7 +531,7 @@ export async function dispatchSlash(session, parsed, capabilities, activity, sig
     ...(contextTier === undefined ? {} : { contextTier }),
   });
   if (result.confirmation || ["confirmation_required", "cancelled"].includes(result.status)) {
-    throw new InputRejected("Model switch needs confirmation or was not applied; complete /model in the local Copilot terminal. No approval was supplied by abr.");
+    throw new InputRejected("Model switch needs confirmation or was not applied; complete /model in the local Copilot terminal. No approval was supplied by erga.");
   }
   if (result.deferred) {
     return { status: "accepted", output: "Model change admitted to Copilot's queue; the active model is unchanged until that queue drains." };

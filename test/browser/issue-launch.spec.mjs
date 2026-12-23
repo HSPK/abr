@@ -11,7 +11,7 @@ const issue = { id: 1, title, description, priority: "High", status: "Todo", lab
   sessionIds: [], relations: [], activity: [] };
 const project = async request => (await request.get(url, { headers })).json();
 const sessionId = launch => `${MACHINE}:extension:${launch.id}`;
-const draftHeader = `Work on abr issue PAYMENTS-1: ${title}
+const draftHeader = `Work on erga issue PAYMENTS-1: ${title}
 
 Machine: ${MACHINE}
 Project: ${cwd}

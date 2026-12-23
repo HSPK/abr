@@ -240,7 +240,7 @@ for (const width of [1440, 390]) test(`context menus preserve annotations and dr
 test("extension-only grouped chat list and vertical navigation replace the page header", async ({ page, request }) => {
   await control(request, "session", { id: DOCS, patch: { cwd: "/workspace/services/payments-api" } });
   await login(page, false);
-  await expect(page).toHaveTitle("Agent Bridge");
+  await expect(page).toHaveTitle("erga");
   await expect(page.locator('link[rel="icon"][type="image/png"]')).toHaveAttribute("href", "/assets/abr-favicon.png");
   await expect(page.locator("header:visible, .topbar")).toHaveCount(0);
   await expect(page.getByRole("navigation", { name: "Workspace" })).toBeVisible();

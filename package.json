@@ -1,13 +1,30 @@
 {
-  "name": "agent-bridge",
-  "version": "0.1.15",
-  "description": "Non-invasive Copilot session bridge",
+  "name": "erga",
+  "version": "0.1.16",
+  "description": "Get Your Work Done. Manage projects, issues and Copilot CLI sessions across machines.",
   "type": "module",
-  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HSPK/erga.git"
+  },
+  "files": [
+    "dist/*.js",
+    "dist/{cli,history,http,protocol,sessions,shared,storage,teams,updates,workspace}/*.js",
+    "dist/web",
+    "extensions/copilot/*.mjs",
+    "extensions/copilot/version.json",
+    "docs/skills/erga/SKILL.md",
+    "docs/session-context/AGENTS.md",
+    "web/assets",
+    "web/manifest.webmanifest",
+    "web/terminal-surface.html",
+    "web/file-preview-surface.html"
+  ],
   "engines": {
     "node": ">=22.13"
   },
   "bin": {
+    "erga": "dist/cli.js",
     "abr": "dist/cli.js"
   },
   "scripts": {

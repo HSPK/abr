@@ -33,7 +33,7 @@ export function failureMessage(error: unknown) {
       if (error.kind === "auth") return "Your session is no longer valid. Sign in again.";
       if (error.code === "storage_unavailable") return "Server storage is busy or unavailable.";
       if (error.code === "request_timeout") return "The request timed out before its response was received.";
-      if (error.kind === "protocol") return "The server returned an incompatible response. Restart the updated abr server and reload this page.";
+      if (error.kind === "protocol") return "The server returned an incompatible response. Restart the updated erga server and reload this page.";
       if (error.kind === "network") return "Server unreachable";
       if (error.status === 403) return "This session does not permit that operation.";
       if (error.status === 409) return "The target changed or is no longer available. Confirm the current session before sending.";

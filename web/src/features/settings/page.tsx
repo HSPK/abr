@@ -67,7 +67,7 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
     if (pwaView.installed) return;
     if (pwaView.ios) return pwaView.iosSafari ? "In Safari, tap Share then Add to Home Screen." : "Open in Safari, then tap Share and Add to Home Screen.";
     if (!pwaView.secure) return "Requires HTTPS or localhost.";
-    if (!pwaView.canPrompt) return "Use your browser menu to add abr to your home screen.";
+    if (!pwaView.canPrompt) return "Use your browser menu to add erga to your home screen.";
   };
 
   return <section id="settings-page" class="page-panel settings-page" role="region" aria-labelledby="settings-heading" hidden={view.page !== "settings"}>
@@ -113,7 +113,7 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
             description={<p class="field-help">Built <time dateTime={builtAt}>{builtAt.slice(0, 19).replace("T", " ")} UTC</time></p>}>
             <code class="settings-code">v{version}{git && ` · ${git}`}</code>
           </PreferenceRow>
-          <PreferenceRow label="Install abr"
+          <PreferenceRow label="Install erga"
             description={<Show when={installHelp()}>{help => <p class="field-help">{help()}</p>}</Show>}>
             <Button id="install-app" class="button secondary" disabled={pwaView.installed || !pwaView.canPrompt}
               onClick={() => void props.actions().pwa.install()}>

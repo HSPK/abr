@@ -8,7 +8,7 @@ type Runner = (args: string[]) => Promise<string>;
 const execute = promisify(execFile);
 
 async function systemctl(args: string[]): Promise<string> {
-  if (process.platform !== "linux") throw new Error("Service management requires Linux systemd. Use `abr server run` or `abr daemon run` for foreground operation.");
+  if (process.platform !== "linux") throw new Error("Service management requires Linux systemd. Use `erga server run` or `erga daemon run` for foreground operation.");
   try {
     return (await execute("systemctl", ["--user", "--no-pager", ...args], { timeout: 15000, maxBuffer: 65536 })).stdout;
   } catch (error) {
@@ -41,8 +41,7 @@ export async function owningService(cgroup: string, pid: number, run: Runner = s
       fields.Transient === "no" && main === pid) return unit;
 }
 
-export async function serviceStatus(name: ServiceName, run: Runner = systemctl) {
-  const unit = `abr-${name}.service`;
+async function unitStatus(unit: string, run: Runner) {
   const { fields, pid } = await unitProperties(unit, run);
   return {
     unit, installed: fields.LoadState !== "not-found", loadState: fields.LoadState,
@@ -51,13 +50,20 @@ export async function serviceStatus(name: ServiceName, run: Runner = systemctl) 
   };
 }
 
+export async function serviceStatus(name: ServiceName, run: Runner = systemctl) {
+  const current = await unitStatus(`erga-${name}.service`, run);
+  if (current.installed) return current;
+  const legacy = await unitStatus(`abr-${name}.service`, run);
+  return legacy.installed ? legacy : current;
+}
+
 export async function manageService(name: ServiceName, operation: ServiceOperation, run: Runner = systemctl) {
   const before = await serviceStatus(name, run);
   if (operation === "status") return before;
-  if (!before.installed) throw new Error(`${before.unit} is not installed. Install this systemd user unit first, or use \`abr ${name} run\` in the foreground.`);
+  if (!before.installed) throw new Error(`${before.unit} is not installed. Install this systemd user unit first, or use \`erga ${name} run\` in the foreground.`);
   await run([operation, before.unit]);
   if (operation !== "stop") await delay(250);
-  const after = await serviceStatus(name, run);
+  const after = await unitStatus(before.unit, run);
   if (operation === "stop" ? after.state !== "inactive" : after.state !== "active" || after.pid <= 0) {
     throw new Error(`${before.unit}: ${after.state}/${after.substate} (${after.result ?? "no result"}). Inspect \`journalctl --user -u ${before.unit}\`.`);
   }

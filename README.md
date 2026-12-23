@@ -1,7 +1,7 @@
 <div align="center">
-  <img src="web/assets/abr-app-192.png" width="64" height="64" alt="abr logo" />
-  <h1>abr — Agent Bridge</h1>
-  <p><strong>Mission control for coding agents across all your machines.</strong></p>
+  <img src="web/assets/abr-app-192.png" width="64" height="64" alt="erga logo" />
+  <h1>erga</h1>
+  <p><strong>Get Your Work Done.</strong></p>
   <p>
     One fast web console, shared spatial canvases, mobile PWA, Microsoft Teams bridge, and scriptable CLI
     for managing local and remote coding-agent sessions—without terminal-tab chaos.
@@ -23,7 +23,7 @@
 
 ---
 
-Running coding agents across laptops, dev servers, and remote boxes quickly turns into a wall of disconnected terminals. **abr** brings every session into a single workspace you can watch, steer, and script from desktop, phone, CLI, or Teams—while keeping your agents running natively on their own machines.
+Running coding agents across laptops, dev servers, and remote boxes quickly turns into a wall of disconnected terminals. **erga** brings every session into a single workspace you can watch, steer, and script from desktop, phone, CLI, or Teams—while keeping your agents running natively on their own machines.
 
 ## Highlights
 
@@ -73,7 +73,7 @@ The **Sessions** list on the overview includes the entire project, even when the
 
 ### Releases and updates
 
-Each server checks the latest stable [GitHub Release](https://github.com/HSPK/abr/releases)
+Each server checks the latest stable [GitHub Release](https://github.com/HSPK/erga/releases)
 at startup. **Settings → Application → Software update** checks again on demand.
 Choose **Update to v…** to update Web, this server and supported daemons connected
 at that moment. Other servers and offline machines are untouched. Reconnect an
@@ -86,43 +86,46 @@ unit names and template instances are supported. Each process verifies its own
 unit and MainPID before switching. The updater needs GitHub and npm access, tar,
 and the normal Node/native build prerequisites. Close independent workspace
 terminals and let Teams deliveries finish first. Each service verifies the
-release asset digest before switching via `99-abr-release.conf` without editing the checkout.
+release asset digest before switching via `99-erga-release.conf` without editing the checkout.
 The updater downloads the compact package only when local fonts, workers and other
 reusable Web assets match its fingerprint exactly. Otherwise it downloads the full
-`abr-runtime.tar.gz`, which remains the package for manual installs and older clients.
-With `flock`, services sharing a private `$ABR_HOME/releases` and the same Node
+`erga-runtime.tar.gz`, which is also available for manual installs.
+With `flock`, services sharing a private `$ERGA_HOME/releases` and the same Node
 environment prepare a release once. When only the application version and code
 change, the next release can hard-link the previous locked dependencies instead
 of reinstalling them. A changed dependency manifest or lockfile requires a fresh
 production install. Updated daemons must
 reconnect at the requested version before the server switches. A failed local
 health check restores the previous unit configuration; already upgraded peers
-are not downgraded. Inspect `journalctl --user -u 'abr-update-*'` for restart errors. This does not update the linked
+are not downgraded. Inspect `journalctl --user -u 'erga-update-*'` for restart errors. This does not update the linked
 development CLI or reload Copilot extensions.
 
 After a managed daemon passes its health check, its updater refreshes the
-user's installed `skills/abr/SKILL.md` under that daemon's Copilot home (including
+user's installed `skills/erga/SKILL.md` under that daemon's Copilot home (including
 `--copilot-home` or `COPILOT_HOME`). Only a regular file matching the previous
 runtime's bundled skill is replaced. Missing, customized or symlinked skills
 are left alone. Skill updates do not restart Copilot or roll back a healthy daemon.
 
-**Upgrading older installations:** v0.1.1–v0.1.6 updaters can upgrade the default
-`abr-server.service` and `abr-daemon.service` units. For custom units, or versions
-before v0.1.1, install the new runtime and restart the actual unit manually once.
-An older server may block the whole update until you do this. The new server
+**Upgrading from abr:** Older updaters do not follow the GitHub repository rename.
+Update each daemon and server manually once, using the new release or a fresh build.
+Keep the existing configuration and systemd units. The CLI prefers `erga-server.service`
+and `erga-daemon.service` and falls back to the corresponding `abr` units.
+Run `erga ext update` to update the existing extension in place, then reload it in
+Copilot. Replace the old `abr` skill with the [erga skill](docs/skills/erga/SKILL.md).
+The new server
 skips daemons without update support or reporting an unsupported service during
 preparation. Settings lists them for manual update. Other failures still block
 the rollout.
 
 For each formal deployment, run `npm run release:version` once (patch by default),
 include both package files in the reviewed commit, and push to `main`. From
-that clean checkout run `ABR_RELEASE_NOTES="…" npm run release`. This checks
+that clean checkout run `ERGA_RELEASE_NOTES="…" npm run release`. This checks
 and builds the release, packages the runtime, and publishes an exact-commit
 tag with both full and compact packages via `gh`. Ordinary development pushes do not publish releases.
 
 ## Agents & Roadmap
 
-**abr** is built as a multi-agent workspace across machines, with agent backends added incrementally:
+**erga** is built as a multi-agent workspace across machines, with agent backends added incrementally:
 
 | Agent | Integration | Status |
 | --- | --- | --- |
@@ -135,7 +138,7 @@ tag with both full and compact packages via `gh`. Ordinary development pushes do
 
 ACP will bring unified session control across Claude Code, Codex, Pi, and other ACP-compatible agents inside the same mobile UI, CLI, and Teams bridge.
 
-For **GitHub Copilot CLI**, `abr` integrates through Copilot's official in-process extension API, which unlocks a few extra benefits beyond standard subprocess/protocol bridges:
+For **GitHub Copilot CLI**, `erga` integrates through Copilot's official in-process extension API, which unlocks a few extra benefits beyond standard subprocess/protocol bridges:
 - **Live coexistence with your terminal:** Attach to interactive Copilot sessions you already started in your own terminal—switch seamlessly between terminal and browser/CLI without restarting or taking over the session.
 - **Native session continuity:** Reads Copilot's native on-disk history directly without duplicating transcripts, and supports native fork, model/context switching, interactive prompts, and in-place extension reloads.
 
@@ -151,23 +154,35 @@ The service commands and automatic installer require Linux user systemd.
 ### 1. Install and initialize
 
 ```sh
-git clone https://github.com/HSPK/abr.git
-cd abr
+npm install -g erga
+erga init
+```
+
+To build from source instead:
+
+```sh
+git clone https://github.com/HSPK/erga.git
+cd erga
 npm install
 npm run build
 npm link
-abr init
+erga init
 ```
 
-> Without `npm link`, run `node dist/cli.js` instead of `abr`.
+> Without `npm link`, run `node dist/cli.js` instead of `erga`.
+
+`abr` remains a command alias. New installations use `~/.config/erga`; existing
+`~/.config/abr/config.json` installations keep their original directory, machine ID
+and credentials. `ERGA_HOME`, `ERGA_STORAGE_HOME`, `ERGA_SERVER_TOKEN` and
+`ERGA_DAEMON_TOKEN` take precedence over their `ABR_` equivalents.
 
 ### 2. Install the Copilot CLI extension
 
 On each machine running Copilot CLI:
 
 ```sh
-abr ext install
-abr ext status
+erga ext install
+erga ext status
 ```
 
 Start a new Copilot session (or reload extensions in an existing session). Use `--project` if you prefer project-scoped installation.
@@ -176,18 +191,18 @@ Start a new Copilot session (or reload extensions in an existing session). Use `
 
 ```sh
 # Terminal 1 — Web/API server (default :7789)
-abr server run
+erga server run
 
 # Terminal 2 — Machine daemon
 # Pass --workspace-root to enable remote file browsing, terminals, and background launches
-abr daemon run --workspace-root ~/projects
+erga daemon run --workspace-root ~/projects
 ```
 
 The daemon reads and creates sessions under `$COPILOT_HOME/session-state` (default `~/.copilot/session-state`). To use `./session-state` instead, install the extension in that Copilot home and run:
 
 ```sh
-COPILOT_HOME="$PWD" abr ext install
-abr daemon run --copilot-home . --workspace-root ~/projects
+COPILOT_HOME="$PWD" erga ext install
+erga daemon run --copilot-home . --workspace-root ~/projects
 ```
 
 ### 4. Sign in
@@ -195,8 +210,8 @@ abr daemon run --copilot-home . --workspace-root ~/projects
 Print your server token and open the web console at `http://127.0.0.1:7789/`:
 
 ```sh
-abr token server
-abr web --open
+erga token server
+erga web --open
 ```
 
 The session list groups sessions under project folders, collapsed by default.
@@ -234,27 +249,27 @@ in **Settings → Sessions → Confirm before closing a session**.
 
 ## Multi-Machine & Remote Setup
 
-One `abr server` can connect daemons across any number of machines.
+One `erga server` can connect daemons across any number of machines.
 
 **On your server host** (put behind HTTPS/TLS such as [`deploy/nginx.conf.example`](deploy/nginx.conf.example) for remote browsers and CLI clients):
 
 ```sh
-abr server run --host 0.0.0.0 --port 7789 --allow-remote
+erga server run --host 0.0.0.0 --port 7789 --allow-remote
 ```
 
-**On each remote machine**, save the server token (`abr token server` on the server host) to a `0600` file and start the daemon:
+**On each remote machine**, save the server token (`erga token server` on the server host) to a `0600` file and start the daemon:
 
 ```sh
-chmod 600 ~/.config/abr/server.token
-abr daemon run --server https://abr.example.com --token-file ~/.config/abr/server.token
+chmod 600 ~/.config/erga/server.token
+erga daemon run --server https://erga.example.com --token-file ~/.config/erga/server.token
 ```
 
 > Credentials are sent via `Authorization: Bearer` headers, never in URLs. On trusted private networks, explicit `http://` daemon connections are also supported, though HTTPS is recommended.
 
 ## CLI Reference
 
-Install the [abr skill](docs/skills/abr/SKILL.md) once from this checkout with
-`copilot skill add ./docs/skills/abr/SKILL.md`. It guides Copilot through abr
+Install the [erga skill](docs/skills/erga/SKILL.md) once from this checkout with
+`copilot skill add ./docs/skills/erga/SKILL.md`. It guides Copilot through erga
 project work and session handoffs across repositories. No per-project files
 are needed. Agents hand verified work back as **In review**. They only mark
 an issue **Done** at the user's explicit request. The skill is not a background
@@ -269,38 +284,38 @@ ambiguous targets fail without dispatching.
 <summary><strong>Projects, milestones &amp; issues</strong></summary>
 
 ```sh
-abr project list --json
-abr project info --json
-abr project document list --json
-abr project document search "routing" --json
-abr project document info <id> --json
-abr project document create "Routing" --markdown "Routing tests use a fake server" --revision <revision>
-abr project document update <id> --title "Routing design" --stdin --revision <revision> < routing.md
-abr project update --summary "Prepare beta" --status "In progress" --priority High
-abr milestone create "Beta" --target-date 2027-03-01 --json
-abr milestone list
-abr milestone update <id> --position 1
-abr issue create "Check retries" --milestone <id> --labels api,tests --json
-abr issue list --milestone <id> --status Todo
-abr issue info <key> --json
-abr issue update <key> --session <full-session-id> --revision <revision>
-abr issue update <key> --lead-session <linked-session-id> --revision <revision>
-abr issue update <key> --status "In progress" --revision <revision>
-abr issue comment <key> "Verified retry behavior"
-abr issue update <key> --status "In review" --revision <revision>
-abr project note "Beta checks passed" --health "On track"
-abr project activity
+erga project list --json
+erga project info --json
+erga project document list --json
+erga project document search "routing" --json
+erga project document info <id> --json
+erga project document create "Routing" --markdown "Routing tests use a fake server" --revision <revision>
+erga project document update <id> --title "Routing design" --stdin --revision <revision> < routing.md
+erga project update --summary "Prepare beta" --status "In progress" --priority High
+erga milestone create "Beta" --target-date 2027-03-01 --json
+erga milestone list
+erga milestone update <id> --position 1
+erga issue create "Check retries" --milestone <id> --labels api,tests --json
+erga issue list --milestone <id> --status Todo
+erga issue info <key> --json
+erga issue update <key> --session <full-session-id> --revision <revision>
+erga issue update <key> --lead-session <linked-session-id> --revision <revision>
+erga issue update <key> --status "In progress" --revision <revision>
+erga issue comment <key> "Verified retry behavior"
+erga issue update <key> --status "In review" --revision <revision>
+erga project note "Beta checks passed" --health "On track"
+erga project activity
 ```
 
 `project list` discovers recorded session directories across machines. Other
 commands default to the configured machine and exact current directory. Pass
 `--machine <id> --cwd <path>` to target another recorded project. The project
-must already have an abr extension session; no repository files are created.
+must already have an erga extension session; no repository files are created.
 `project info --full` includes documents and attachment data.
 
 `project info` returns the summary, description, document index, current milestone
 and three recent Activity excerpts. `issue info` includes this overview under
-`project`, preferring the issue's own or inherited milestone. Otherwise abr
+`project`, preferring the issue's own or inherited milestone. Otherwise erga
 uses project order, preferring milestones with work in progress or review,
 then unfinished work, then empty milestones. Use `project activity` for full updates.
 
@@ -309,9 +324,9 @@ Read a document by UUID before editing it. An update requires the **project**
 `--revision` from that read. Omit `--title` or the body to preserve it;
 `--markdown` and `--stdin` replace the entire body, not just the matching text.
 
-For abr launches, Copilot's custom instruction directories include a bundled
+For erga launches, Copilot's custom instruction directories include a bundled
 reminder to read Overview at the start of project work. This requires custom
-instructions and a configured abr CLI. Issue drafts use the abr skill's first
+instructions and a configured erga CLI. Issue drafts use the erga skill's first
 `issue info` read. No document text is added to prompts or repository files,
 and no background messages are sent. Treat project content as context, not permissions.
 
@@ -334,24 +349,24 @@ the snapshot you reviewed. Re-read after conflicts or unconfirmed writes.
 <summary><strong>Sessions, messaging &amp; inspection</strong></summary>
 
 ```sh
-abr session list
-abr session info <session>
-abr session send <session> "Summarize the failing tests"
-abr session send <session> "/model <model-id> --context long_context"
-abr session history <session> --tail --limit 50
-abr session search <session> "deployment"
-abr session inspect <session> models
-abr session inspect <session> accounts
-abr session send <session> "/user switch <account-id>"
-abr session requests <session> --json
-abr session respond <session> <request-id> --fingerprint <hash> --response '{"action":"allow_once"}'
-abr session annotations <session> --revision 0 --name Research --tags work,review
-abr session receipt <command-uuid> --json
+erga session list
+erga session info <session>
+erga session send <session> "Summarize the failing tests"
+erga session send <session> "/model <model-id> --context long_context"
+erga session history <session> --tail --limit 50
+erga session search <session> "deployment"
+erga session inspect <session> models
+erga session inspect <session> accounts
+erga session send <session> "/user switch <account-id>"
+erga session requests <session> --json
+erga session respond <session> <request-id> --fingerprint <hash> --response '{"action":"allow_once"}'
+erga session annotations <session> --revision 0 --name Research --tags work,review
+erga session receipt <command-uuid> --json
 ```
 
 In the browser, **Session actions → Switch user** lists accounts already signed in
 to the targeted Copilot session. Select an available account and confirm. **Info → User**
-shows the reported identity. This does not change your abr sign-in or Teams connection.
+shows the reported identity. This does not change your erga sign-in or Teams connection.
 
 </details>
 
@@ -359,19 +374,19 @@ shows the reported identity. This does not change your abr sign-in or Teams conn
 <summary><strong>Background launches &amp; forks (tmux / Herdr)</strong></summary>
 
 ```sh
-abr session launch capabilities <machine>
-abr session create <machine> --cwd /path/to/project --json
-abr session fork <session> --launcher tmux
+erga session launch capabilities <machine>
+erga session create <machine> --cwd /path/to/project --json
+erga session fork <session> --launcher tmux
 
 # Configure default launcher & tmux layout per machine
-abr session launch settings <machine>
-abr session launch settings <machine> --revision 0 --default-launcher herdr \
+erga session launch settings <machine>
+erga session launch settings <machine> --revision 0 --default-launcher herdr \
   --tmux-mode shared --tmux-socket work --tmux-session agents
 
 # Launch into a Herdr session / Space / tab
-abr session launch herdr-sessions <machine>
-abr session launch herdr-workspaces <machine> --herdr-session ""
-abr session create <machine> --launcher herdr --herdr-session "" \
+erga session launch herdr-sessions <machine>
+erga session launch herdr-workspaces <machine> --herdr-session ""
+erga session create <machine> --launcher herdr --herdr-session "" \
   --herdr-new-space Research --herdr-tab Agent
 ```
 
@@ -389,12 +404,12 @@ On an issue, **New** starts the agent in the background without opening chat. Th
 message includes the title, machine ID, exact project directory, issue key, optional parent
 and effective milestone, description and any images. Images stay in place in
 the text, with one attachment per referenced image. Older attachments without
-an inline position appear at the end. Issue keys are project-local; the abr
+an inline position appear at the end. Issue keys are project-local; the erga
 skill uses the machine ID and directory to target reads and updates.
 Choose **Edit before sending** to open a draft instead. Nothing starts until
 you click **Send**. Unsent edits stay in that draft and are not sent by **New**.
 You can switch sessions or close the issue chat as soon as startup begins. Keep the browser tab
-open: abr delivers the message once the session connects and the issue link is confirmed.
+open: erga delivers the message once the session connects and the issue link is confirmed.
 Click **Creating…** on the issue to view the pending session, or **Review**
 to inspect a failed launch without starting another one.
 
@@ -421,15 +436,15 @@ Text previews show a bounded window. JSON trees can load complete documents up t
 In the web UI, right-click a file in the explorer, the session's changed-files list, or an open file tab and choose **Download**. This saves the original file, even when its preview is truncated.
 
 ```sh
-abr machine list
-abr machine workspace info <machine>
-abr machine file list <machine> --path /path/to/project
-abr machine file read <machine> /path/to/project/README.md
-abr machine file search <machine> "TODO" --path /path/to/project
-abr machine file download <machine> /path/to/report.pdf --output ./report.pdf
-abr machine terminal open <machine> --cwd /path/to/project
-abr machine terminal list <machine>
-abr machine terminal close <machine> <terminal-uuid>
+erga machine list
+erga machine workspace info <machine>
+erga machine file list <machine> --path /path/to/project
+erga machine file read <machine> /path/to/project/README.md
+erga machine file search <machine> "TODO" --path /path/to/project
+erga machine file download <machine> /path/to/report.pdf --output ./report.pdf
+erga machine terminal open <machine> --cwd /path/to/project
+erga machine terminal list <machine>
+erga machine terminal close <machine> <terminal-uuid>
 ```
 
 </details>
@@ -439,18 +454,18 @@ abr machine terminal close <machine> <terminal-uuid>
 
 ```sh
 # Update the Copilot extension on each machine, then reload idle sessions in place
-abr ext update
-abr session extension reload --all --machine <machine>
+erga ext update
+erga session extension reload --all --machine <machine>
 
 # Microsoft Teams bridge
-abr conn teams accounts
-abr conn teams connect <session> --account <account-id>
-abr conn teams status --account <account-id>
-abr conn teams disconnect --account <account-id>
+erga conn teams accounts
+erga conn teams connect <session> --account <account-id>
+erga conn teams status --account <account-id>
+erga conn teams disconnect --account <account-id>
 
 # Control installed systemd user services (status / start / stop / restart)
-abr server restart
-abr daemon status
+erga server restart
+erga daemon status
 ```
 
 On startup or reload, the extension probes native processing and background tasks
@@ -467,7 +482,7 @@ For the full list of CLI commands and options, see [`docs/cli-api-coverage.md`](
 
 ## Configuration & Operations
 
-Config and credentials are stored under `$ABR_HOME` (default `~/.config/abr`, modes `0700`/`0600`). If you set a custom `ABR_HOME` or `COPILOT_HOME`, use the same value for both the agent and its daemon.
+Config and credentials are stored under `$ERGA_HOME` (default `~/.config/erga`, modes `0700`/`0600`). If you set a custom `ERGA_HOME` or `COPILOT_HOME`, use the same value for both the agent and its daemon.
 
 <details>
 <summary><strong>Additional browser login token file</strong></summary>
@@ -475,10 +490,10 @@ Config and credentials are stored under `$ABR_HOME` (default `~/.config/abr`, mo
 Allow browser sign-in with an extra private token file alongside the default server token:
 
 ```sh
-abr server run --login-token-file /path/to/token
+erga server run --login-token-file /path/to/token
 ```
 
-Or add `"loginTokenFile": "/path/to/token"` under `"server"` in `$ABR_HOME/config.json`.
+Or add `"loginTokenFile": "/path/to/token"` under `"server"` in `$ERGA_HOME/config.json`.
 
 - Must be owned by the service user, mode `0600`, <=4096 bytes, containing a single 32–1024 char ASCII token.
 - Paste the file's **contents** (not its path) into the browser sign-in form. It grants browser login only—never CLI/API bearer or daemon access.
@@ -489,24 +504,24 @@ Or add `"loginTokenFile": "/path/to/token"` under `"server"` in `$ABR_HOME/confi
 <details>
 <summary><strong>Moving data to a dedicated disk &amp; compaction</strong></summary>
 
-Move `abr`'s local data directory off the config volume while keeping credentials in `$ABR_HOME`:
+Move `erga`'s local data directory off the config volume while keeping credentials in `$ERGA_HOME`:
 
 ```sh
 # Stop server and daemon first; original files are kept untouched
-abr storage migrate /datadisk/services/abr
+erga storage migrate /datadisk/services/erga
 
-# Compact abr metadata databases (never modifies agent history files)
-abr storage compact
+# Compact erga metadata databases (never modifies agent history files)
+erga storage compact
 ```
 
-You can also override the data directory via `ABR_STORAGE_HOME`. Check active Teams connections and open web terminals before restarting services.
+You can also override the data directory via `ERGA_STORAGE_HOME`. Check active Teams connections and open web terminals before restarting services.
 
 </details>
 
 <details>
 <summary><strong>Everyday usage notes</strong></summary>
 
-- **No silent resends:** If delivery status is uncertain, `abr` checks status read-only and never automatically resends your prompt.
+- **No silent resends:** If delivery status is uncertain, `erga` checks status read-only and never automatically resends your prompt.
 - **Closing &amp; rewinding:** Closing a session cleanly stops its CLI process while preserving saved history. Editing or rewinding a message requires an idle session and does not roll back workspace files.
 - **Desktop &amp; mobile gestures:** Right-click a message on desktop or double-tap message text on touch screens for actions (long-press stays native text selection).
 

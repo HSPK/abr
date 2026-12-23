@@ -75,7 +75,7 @@ export function App() {
   const filterCount = () => issueMode() ? issueScopes().length : view.registry.activeFilters;
   const filterLabel = () => issueMode() ? "Filter sidebar issues" : "Filter sessions";
   const title = createMemo(workspaceTitle);
-  createEffect(() => { document.title = title() || "Agent Bridge"; });
+  createEffect(() => { document.title = title() || "erga"; });
   const documents = createDocumentWorkspace();
   let sessionViewport!: HTMLDivElement;
   createEffect(on(() => !issueMode() && view.sidebarExpanded && view.sidebarGroups.sessions, shown => {
@@ -193,8 +193,8 @@ export function App() {
       </section>
       <section id="auth-screen" class="auth-screen" aria-labelledby="auth-title" hidden={view.signedIn || !view.auth.required}>
         <form id="auth-form" class="auth-card" method="post">
-          <div class="auth-brand"><BrandMark /><span>abr</span></div>
-          <h1 id="auth-title" class="visually-hidden">Sign in to abr</h1>
+          <div class="auth-brand"><BrandMark /><span>erga</span></div>
+          <h1 id="auth-title" class="visually-hidden">Sign in to erga</h1>
           <span id="server-origin" class="auth-origin">{location.host}</span>
           <label for="token" class="visually-hidden">Server access token</label>
           <div class="auth-entry">

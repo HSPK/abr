@@ -60,7 +60,7 @@ export function MachineBrowser(props: { actions: () => ApplicationActions }) {
     <div id="machine-tree-scroll" class="registry-scroll machine-tree-scroll" ref={inventoryScrollEdges}>
       <MachineList selected={view.page === "machines" ? view.selectedMachine : null} select={select} />
       <EmptyState hidden={view.machine.matches > 0} loading={Boolean(view.refreshing)}
-        messageId="no-machines" message={view.machine.total ? "No machines match these filters." : "No machines recorded. Connect an abr daemon to this server."}
+        messageId="no-machines" message={view.machine.total ? "No machines match these filters." : "No machines recorded. Connect an erga daemon to this server."}
         actions={<Button id="clear-machine-search" class="button secondary" hidden={view.machine.matches > 0 || !view.machine.filtered}>Clear machine filters</Button>} />
       <Button id="more-machines" class="button load-sessions" hidden={view.machine.rows.length >= view.machine.matches}>Show more machines</Button>
     </div>

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { initialize, loadConfig, loadExtensionSettings, readLoginTokenFile, readTokenFile, setToolDetailCapture, storageHome } from "../../dist/shared/config.js";
 
 test("private storage placement changes only database location and rejects invalid settings", async t => {
-  const home = await mkdtemp(join(tmpdir(), "abr-storage-config-"));
+  const home = await mkdtemp(join(tmpdir(), "erga-storage-config-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const credentials = await initialize(home);
   assert.equal(await storageHome(home), home);
@@ -25,7 +25,7 @@ test("private storage placement changes only database location and rejects inval
 });
 
 test("initialization preserves identities and protects credentials", async () => {
-  const home = await mkdtemp(join(tmpdir(), "abr-config-"));
+  const home = await mkdtemp(join(tmpdir(), "erga-config-"));
   try {
     const first = await initialize(home);
     const second = await initialize(home);
@@ -39,7 +39,7 @@ test("initialization preserves identities and protects credentials", async () =>
 });
 
 test("server login token file configuration preserves both original access tokens", async context => {
-  const home = await mkdtemp(join(tmpdir(), "abr-login-config-"));
+  const home = await mkdtemp(join(tmpdir(), "erga-login-config-"));
   context.after(() => rm(home, { recursive: true, force: true }));
   const original = await initialize(home);
   const loginTokenFile = join(home, "browser-token");
@@ -53,12 +53,12 @@ test("server login token file configuration preserves both original access token
 });
 
 test("login token files accept private non-hex bearer tokens without relaxing regular access-token validation", async context => {
-  const home = await mkdtemp(join(tmpdir(), "abr-login-token-")), path = join(home, "token");
+  const home = await mkdtemp(join(tmpdir(), "erga-login-token-")), path = join(home, "token");
   context.after(() => rm(home, { recursive: true, force: true }));
   const token = "BrowserOnly-Token_".repeat(4) + ".~+/==";
   await writeFile(path, `${token}\r\n`, { mode: 0o600 });
   assert.equal(await readLoginTokenFile(path), token);
-  await assert.rejects(readTokenFile(path), /64-character abr hexadecimal token/);
+  await assert.rejects(readTokenFile(path), /64-character erga hexadecimal token/);
   for (const invalid of ["", "too-short", "x".repeat(1025), "x".repeat(32) + "\ny", "x".repeat(32) + " y",
     "x".repeat(32) + "é", "x".repeat(32) + "\u0000", "x".repeat(32) + "=y"]) {
     await writeFile(path, invalid);
@@ -71,19 +71,19 @@ test("login token files accept private non-hex bearer tokens without relaxing re
     await chmod(path, 0o644);
     await assert.rejects(readLoginTokenFile(path), /private permissions/);
   }
-  await assert.rejects(readLoginTokenFile(home), /Invalid abr configuration file/);
+  await assert.rejects(readLoginTokenFile(home), /Invalid erga configuration file/);
   await assert.rejects(readLoginTokenFile(join(home, "missing")), { code: "ENOENT" });
 });
 
 test("missing configuration gives an actionable error", async () => {
-  const home = await mkdtemp(join(tmpdir(), "abr-uninitialized-"));
-  try { await assert.rejects(() => loadConfig(home), /abr init/); }
+  const home = await mkdtemp(join(tmpdir(), "erga-uninitialized-"));
+  try { await assert.rejects(() => loadConfig(home), /erga init/); }
   finally { await rm(home, { recursive: true, force: true }); }
 });
 
 test("configuration refuses group/world-readable credentials", async () => {
   if (process.platform === "win32") return;
-  const home = await mkdtemp(join(tmpdir(), "abr-private-"));
+  const home = await mkdtemp(join(tmpdir(), "erga-private-"));
   try {
     await initialize(home);
     await chmod(join(home, "config.json"), 0o644);
@@ -92,7 +92,7 @@ test("configuration refuses group/world-readable credentials", async () => {
 });
 
 test("tool detail capture is an explicit private setting and does not rewrite credentials", async () => {
-  const home = await mkdtemp(join(tmpdir(), "abr-details-"));
+  const home = await mkdtemp(join(tmpdir(), "erga-details-"));
   try {
     const original = await initialize(home);
     assert.equal((await loadExtensionSettings(home)).captureToolDetails, false);

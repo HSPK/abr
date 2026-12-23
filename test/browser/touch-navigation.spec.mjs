@@ -28,7 +28,7 @@ test("sidebar close button leaves room before the brand after touch and keyboard
   await page.keyboard.press("Tab");
   await expect(pin).toBeFocused();
   expect(await highlight()).not.toBe("rgba(0, 0, 0, 0)");
-  const brand = page.locator("#navigation-rail").getByText("abr", { exact: true });
+  const brand = page.locator("#navigation-rail").getByText("erga", { exact: true });
   const [button, text] = await Promise.all([pin.boundingBox(), brand.boundingBox()]);
   expect(text.x - button.x - button.width).toBeGreaterThanOrEqual(6);
   await page.screenshot({ path: info.outputPath("sidebar-brand-focus.png"), animations: "disabled" });
@@ -392,7 +392,7 @@ test("a message double tap opens copy actions while a single tap leaves them clo
   expect((await control(request, "commands")).commands).toHaveLength(0);
 });
 
-test("long pressing message text keeps native selection and never opens abr actions", async ({ page, request }) => {
+test("long pressing message text keeps native selection and never opens erga actions", async ({ page, request }) => {
   await login(page);
   const content = page.locator(".event.user .event-content").first();
   await content.scrollIntoViewIfNeeded();

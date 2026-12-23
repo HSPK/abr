@@ -567,7 +567,7 @@ export function createRenderer({ onAgentOpen, onToolOpen, onToolRead, onToolClos
     const warnings = [];
     if (tool.detailLoading) warnings.push("Loading recorded tool details…");
     else if (tool.detailError) warnings.push(tool.detailError);
-    else if (tool.detailsCaptured === false) warnings.push("Tool detail reading is disabled on this machine. Enable it with abr ext details on, then retry.");
+    else if (tool.detailsCaptured === false) warnings.push("Tool detail reading is disabled on this machine. Enable it with erga ext details on, then retry.");
     else if (tool.arguments === undefined && tool.output === undefined && tool.error === undefined) warnings.push("No input or output details were recorded for this call.");
     if (tool.detailsTruncated) warnings.push("Details were truncated at the capture limit.");
     return warnings.join(" ");

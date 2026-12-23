@@ -22,7 +22,7 @@ export function TaskDetails(props: { task: BackgroundTask; actions: () => Applic
     if (props.task.type !== "shell") return;
     if (!sessionToolsView.online || !sessionToolsView.shellDetails) {
       setDetail(undefined);
-      setNotice(sessionToolsView.online ? "Update and reload the abr extension to view shell details." : "Shell details unavailable offline.");
+      setNotice(sessionToolsView.online ? "Update and reload the erga extension to view shell details." : "Shell details unavailable offline.");
       return;
     }
     const slot = sessionToolsView.slots.tasks;
@@ -35,7 +35,7 @@ export function TaskDetails(props: { task: BackgroundTask; actions: () => Applic
     void props.actions().sessionTools.readShellDetail({ id, startedAt }, controller.signal).then(result => {
       if (controller.signal.aborted) return;
       setDetail(result?.disabled ? undefined : result);
-      setNotice(result?.disabled ? "Tool details are disabled. Enable with abr ext details on." : result ? "" : "Shell details unavailable. Refresh to retry.");
+      setNotice(result?.disabled ? "Tool details are disabled. Enable with erga ext details on." : result ? "" : "Shell details unavailable. Refresh to retry.");
     });
   });
   return <div class="background-detail">

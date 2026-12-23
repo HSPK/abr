@@ -141,7 +141,7 @@ for (const width of [1440, 390, 320]) test(`fork rejection uses a compact readab
       .map(property => [property, style[property]]));
   });
   const reference = await appearance(connection);
-  const detail = `This version of abr cannot use the Copilot runtime's native protocol. No fork was requested.\n<aside>Plain text, not markup</aside>\n${"protocol-detail-".repeat(45)}`;
+  const detail = `This version of erga cannot use the Copilot runtime's native protocol. No fork was requested.\n<aside>Plain text, not markup</aside>\n${"protocol-detail-".repeat(45)}`;
   let attempts = 0;
   await page.route("**/api/machines/*/workspace", route => {
     if (route.request().postDataJSON()?.operation !== "session-fork") return route.continue();

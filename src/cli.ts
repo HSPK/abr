@@ -20,7 +20,7 @@ import { registerSessionLaunchCommands } from "./cli/session-launch-cli.js";
 import { registerSessionToolsCommands } from "./cli/session-tools-cli.js";
 import { registerSessionExtensionCommands } from "./cli/session-extension-cli.js";
 
-const program = new CliCommand().name("abr").description("Agent Bridge")
+const program = new CliCommand().name("erga").description("Get Your Work Done. Manage projects, issues and Copilot CLI sessions across machines.")
   .version(version).showHelpAfterError();
 
 program.command("init").description("Initialize configuration").option("--json", "Output JSON")
@@ -48,7 +48,7 @@ storage.command("migrate").argument("<directory>", "Absolute database destinatio
       "Original databases were kept. Start the server and daemon to use the new location.");
   });
 storage.command("compact").description("Compact bridge storage").option("--json", "Output JSON")
-  .option("--drop-history", "Delete obsolete abr history copies")
+  .option("--drop-history", "Delete obsolete erga history copies")
   .action(async (options: { dropHistory?: boolean; json?: boolean }) => {
     const { compactStorage } = await import("./storage/storage-maintenance.js");
     const databases = await compactStorage(configHome(), { dropHistory: options.dropHistory === true });
@@ -130,7 +130,7 @@ registerServiceCommands(program, "daemon", async options => {
     const { startDaemon } = await import("./daemon.js");
     const config = await loadConfig();
     const token = options.tokenFile ? await readTokenFile(options.tokenFile) :
-      process.env.ABR_SERVER_TOKEN ?? config.server.token;
+      process.env.ERGA_SERVER_TOKEN ?? process.env.ABR_SERVER_TOKEN ?? config.server.token;
     const upstream = options.offline ? undefined : { url: options.server ?? endpointUrl(config.server), token };
     const service = await startDaemon({
       ...config.daemon, host: options.host ?? config.daemon.host, port: options.port ?? config.daemon.port,
@@ -144,7 +144,8 @@ async function clientFor(options: { server?: string; local?: boolean; tokenFile?
   const config = await loadConfig();
   const endpoint = options.local ? config.daemon : config.server;
   const token = options.tokenFile ? await readTokenFile(options.tokenFile) :
-    (options.local ? process.env.ABR_DAEMON_TOKEN : process.env.ABR_SERVER_TOKEN) ?? endpoint.token;
+    (options.local ? process.env.ERGA_DAEMON_TOKEN ?? process.env.ABR_DAEMON_TOKEN
+      : process.env.ERGA_SERVER_TOKEN ?? process.env.ABR_SERVER_TOKEN) ?? endpoint.token;
   return new AbrClient(options.server ?? endpointUrl(endpoint), token);
 }
 
@@ -163,7 +164,7 @@ program.command("web").description("Show or open Web UI")
     const client = await clientFor(options);
     await client.sessions();
     if (options.json) printJson({ url: `${client.url}/` });
-    else printFields("Web", [["URL", `${client.url}/`]], "Use abr token server to retrieve your sign-in token.");
+    else printFields("Web", [["URL", `${client.url}/`]], "Use erga token server to retrieve your sign-in token.");
     if (options.open) {
       if (process.platform === "win32") throw new Error("Open the printed URL in your browser; --open currently supports Linux and macOS");
       await promisify(execFile)(process.platform === "darwin" ? "open" : "xdg-open", [`${client.url}/`]);
@@ -171,6 +172,6 @@ program.command("web").description("Show or open Web UI")
   });
 
 program.parseAsync().catch((error: unknown) => {
-  console.error(`abr: ${plainTerminalText(errorMessage(error))}`);
+  console.error(`erga: ${plainTerminalText(errorMessage(error))}`);
   process.exitCode = 1;
 });

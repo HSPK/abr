@@ -2,11 +2,36 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 
 const execute = promisify(execFile);
+test("erga keeps an existing abr identity and updates its extension in place", async context => {
+  const home = await mkdtemp(join(tmpdir(), "erga-upgrade-"));
+  context.after(() => rm(home, { recursive: true, force: true }));
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home, COPILOT_HOME: join(home, "copilot") };
+  delete env.ABR_HOME;
+  delete env.ERGA_HOME;
+  const cli = async (...args: string[]) => JSON.parse((await execute(process.execPath,
+    [fileURLToPath(new URL("../../dist/cli.js", import.meta.url)), ...args, "--json"], { env })).stdout);
+  const fresh = await cli("init");
+  assert.equal(fresh.path, join(home, ".config", "erga", "config.json"));
+  const identity = JSON.parse(await readFile(fresh.path, "utf8")).machineId;
+  const legacy = join(home, ".config", "abr");
+  await rename(dirname(fresh.path), legacy);
+  const upgraded = await cli("init");
+  assert.equal(upgraded.path, join(legacy, "config.json"));
+  assert.equal(JSON.parse(await readFile(upgraded.path, "utf8")).machineId, identity);
+  await cli("ext", "install");
+  const root = join(home, "copilot", "extensions");
+  await rename(join(root, "erga"), join(root, "abr"));
+  await cli("ext", "update");
+  assert.equal((await cli("ext", "status")).path, join(root, "abr", "extension.mjs"));
+  await assert.rejects(readFile(join(root, "erga", "extension.mjs")), { code: "ENOENT" });
+});
+
 test("ext commands install, identify and update without the removed extension alias", async context => {
   const home = await mkdtemp(join(process.cwd(), ".abr-cli-extension-"));
   context.after(() => rm(home, { recursive: true, force: true }));

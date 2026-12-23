@@ -1,6 +1,6 @@
-# Agent Bridge (abr)
+# erga
 
-abr connects official Copilot CLI extensions to an authenticated browser/CLI.
+erga connects official Copilot CLI extensions to an authenticated browser/CLI.
 [README.md](../README.md) covers installation and usage; this guide records
 development conventions. Do not patch Copilot or reintroduce process/tmux/Herdr
 discovery; managers launch sessions, while the
@@ -138,8 +138,8 @@ belong in the HTTP asset map.
 
 ## Trust and UI
 
-`$ABR_HOME` defaults to `~/.config/abr`; directory/credential modes are `0700`/`0600`.
-Copilot and daemon must share custom `ABR_HOME`/`COPILOT_HOME`. Server and daemon
+`$ERGA_HOME` defaults to `~/.config/erga`; directory/credential modes are `0700`/`0600`.
+Copilot and daemon must share custom `ERGA_HOME`/`COPILOT_HOME`. Server and daemon
 credentials are distinct; access is single-owner. Browser credentials use opaque
 HttpOnly cookies, never URLs or local/session storage. Enforce same-origin cookie
 mutations/sockets and TLS remotely. Tool-detail redaction is best effort, not DLP.
@@ -167,15 +167,15 @@ For every formal deployment, increment the package and lockfile version with
 `npm run release:version` and publish the reviewed main commit with
 `npm run release` and release notes. See README → Releases and updates.
 
-For abr, publish completed changes to the existing deployment after the relevant
+For erga, publish completed changes to the existing deployment after the relevant
 checks pass; do not wait for a separate release request. For frontend-only
 changes, publish the built web assets without restarting services.
 
 Build before updating services. Check active Teams delivery and independent
 terminals before restarting; do not end them without authorization. Backend
 protocol updates must precede new extension installation/reload. Installing copies
-files; existing sessions need their own reload. `abr ext status` compares installed
+files; existing sessions need their own reload. `erga ext status` compares installed
 and bundled versions, while session Info reports the loaded version.
 
-Use `abr ext`, `abr session`, `abr conn teams` and explicit `server run`/`daemon run`.
+Use `erga ext`, `erga session`, `erga conn teams` and explicit `server run`/`daemon run`.
 The interactive `connect` client, top-level `list` and `extension` alias are removed.

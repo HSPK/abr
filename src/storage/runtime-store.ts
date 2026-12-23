@@ -70,7 +70,7 @@ export class RuntimeStore {
   }
   onChange(listener: (change: StoreChange) => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   private changed(change: StoreChange) {
-    for (const listener of this.listeners) try { listener(change); } catch { console.error("[abr-store] change listener failed"); }
+    for (const listener of this.listeners) try { listener(change); } catch { console.error("[erga-store] change listener failed"); }
   }
   notifyHistoryChanged(sessionId: string) { this.changed({ type: "events", sessionId }); }
   getProject(target: ProjectTarget) { return this.persistence.call("getProject", [target]); }

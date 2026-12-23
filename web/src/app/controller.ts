@@ -520,7 +520,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     });
     let message = "";
     if (!session) message = "This session is no longer listed. Choose an available session; no instruction will be redirected automatically.";
-    else if (!session.capabilities.read) message = "Load the abr extension in this session to read its conversation and send messages.";
+    else if (!session.capabilities.read) message = "Load the erga extension in this session to read its conversation and send messages.";
     notice("session-notice", message);
     if (session && !session.capabilities.read) ui["history-empty"].textContent = "No conversation available for this source.";
     controls();

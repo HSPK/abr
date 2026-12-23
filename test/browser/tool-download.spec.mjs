@@ -64,7 +64,7 @@ for (const width of [1440, 390, 320]) {
       if (width <= 820) await save.tap();
       else await save.click();
       const download = await pending;
-      expect(download.suggestedFilename()).toBe("abr-badge-0-output.txt");
+      expect(download.suggestedFilename()).toBe("erga-badge-0-output.txt");
       const path = info.outputPath("displayed-output.txt");
       await download.saveAs(path);
       expect(await download.failure()).toBeNull();
@@ -97,7 +97,7 @@ test("all recorded field types and a different call receive their own text filen
     const pending = page.waitForEvent("download");
     await dialog.getByRole("button", { name: `Save ${field} as text`, exact: true }).click();
     const download = await pending;
-    expect(download.suggestedFilename()).toBe(`abr-badge-0-${field}.txt`);
+    expect(download.suggestedFilename()).toBe(`erga-badge-0-${field}.txt`);
     const path = info.outputPath(`${field}.txt`);
     await download.saveAs(path);
     expect(await readFile(path, "utf8")).toBe(displayed);
@@ -109,7 +109,7 @@ test("all recorded field types and a different call receive their own text filen
   const pending = page.waitForEvent("download");
   await dialog.getByRole("button", { name: "Save output as text", exact: true }).click();
   const download = await pending;
-  expect(download.suggestedFilename()).toBe("abr-badge-1-output.txt");
+  expect(download.suggestedFilename()).toBe("erga-badge-1-output.txt");
   const path = info.outputPath("other-call.txt");
   await download.saveAs(path);
   expect(await readFile(path, "utf8")).toBe("Completed output for view");

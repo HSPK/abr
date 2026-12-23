@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "abr — Agent Bridge",
-  "short_name": "abr",
-  "description": "Access your GitHub Copilot CLI sessions.",
+  "name": "erga",
+  "short_name": "erga",
+  "description": "Get Your Work Done. Manage projects, issues and Copilot CLI sessions across machines.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

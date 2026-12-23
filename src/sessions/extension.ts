@@ -1,4 +1,4 @@
-import { constants } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import { link, lstat, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
@@ -12,7 +12,7 @@ export interface ExtensionOptions {
   force?: boolean;
 }
 
-const managedFiles = ["version.json", "message-content.mjs", "message-images.mjs", "citations.mjs", "image-input.mjs", "tool-details.mjs", "event-data.mjs", "input.mjs", "host-lifecycle.mjs", "message-controls.mjs", "interactions.mjs", "interaction-reads.mjs", "context-inspection.mjs", "environment-inspection.mjs", "session-inspection.mjs", "runtime.mjs", "extension.mjs"] as const;
+const managedFiles = ["version.json", "config-home.mjs", "message-content.mjs", "message-images.mjs", "citations.mjs", "image-input.mjs", "tool-details.mjs", "event-data.mjs", "input.mjs", "host-lifecycle.mjs", "message-controls.mjs", "interactions.mjs", "interaction-reads.mjs", "context-inspection.mjs", "environment-inspection.mjs", "session-inspection.mjs", "runtime.mjs", "extension.mjs"] as const;
 
 function source(name: string): URL {
   return new URL(`../../extensions/copilot/${name}`, import.meta.url);
@@ -22,12 +22,13 @@ function extensionPath(options: ExtensionOptions): string {
   if (options.scope !== undefined && options.scope !== "user" && options.scope !== "project") {
     throw new Error("Extension scope must be user or project");
   }
-  if (options.scope === "project") {
-    return join(resolve(options.projectDir ?? process.cwd()), ".github", "extensions", "abr", "extension.mjs");
-  }
-  const home = process.env.COPILOT_HOME ?? join(homedir(), ".copilot");
+  const home = options.scope === "project" ? join(resolve(options.projectDir ?? process.cwd()), ".github")
+    : process.env.COPILOT_HOME ?? join(homedir(), ".copilot");
   if (!home.trim()) throw new Error("COPILOT_HOME must not be empty");
-  return join(resolve(home), "extensions", "abr", "extension.mjs");
+  const root = join(resolve(home), "extensions");
+  // Installing a second copy would register each Copilot session twice.
+  const legacy = join(root, "abr", "extension.mjs");
+  return existsSync(legacy) ? legacy : join(root, "erga", "extension.mjs");
 }
 
 function missing(error: unknown): boolean {
@@ -54,7 +55,7 @@ export async function installExtension(options: ExtensionOptions = {}): Promise<
     const contents = await readFile(source(name));
     const previous = await installedContents(target);
     if (previous && !previous.equals(contents) && !options.force) {
-      throw new Error(`Extension differs from abr's bundled version: ${target}; use --force to replace it`);
+      throw new Error(`Extension differs from erga's bundled version: ${target}; use --force to replace it`);
     }
     return { path: target, contents, unchanged: previous?.equals(contents) ?? false };
   }));

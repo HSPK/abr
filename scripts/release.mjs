@@ -4,9 +4,9 @@ import { readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { updateArchiveName, webEntries } from "../dist/updates/release.js";
 import manifest from "../package.json" with { type: "json" };
 
-const repo = "HSPK/abr";
+const repo = "HSPK/erga";
 const tag = `v${manifest.version}`;
-const archive = "dist/abr-runtime.tar.gz";
+const archive = "dist/erga-runtime.tar.gz";
 const run = (command, ...args) => execFileSync(command, args, { encoding: "utf8" }).trim();
 const publish = process.argv.includes("--publish");
 const commit = run("git", "rev-parse", "HEAD");
@@ -23,7 +23,7 @@ if (publish) {
 const files = run("git", "ls-files", "src", "extensions/copilot", "web/assets").split("\n")
   .filter(path => !path.startsWith("src/") || path.endsWith(".ts") && !path.endsWith(".d.ts"))
   .map(path => path.replace(/^src\/(.*)\.ts$/, "dist/$1.js"));
-const common = ["package.json", "package-lock.json", "docs/skills/abr/SKILL.md", "docs/session-context/AGENTS.md",
+const common = ["package.json", "package-lock.json", "docs/skills/erga/SKILL.md", "docs/session-context/AGENTS.md",
   "web/manifest.webmanifest", "web/terminal-surface.html", "web/file-preview-surface.html", ...files];
 function pack(path, web) {
   run("tar", "-czf", path, ...common, ...web);
@@ -37,11 +37,11 @@ const update = `dist/${await updateArchiveName("dist/web/assets", digest)}`;
 pack(update, [...readdirSync("dist/web").filter(name => name !== "assets").map(name => `dist/web/${name}`),
   ...webEntries.map(name => `dist/web/assets/${name}`)]);
 for (const name of readdirSync("dist")) {
-  if (/^abr-update-[0-9a-f]{64}\.tar\.gz$/.test(name) && `dist/${name}` !== update) unlinkSync(`dist/${name}`);
+  if (/^erga-update-[0-9a-f]{64}\.tar\.gz$/.test(name) && `dist/${name}` !== update) unlinkSync(`dist/${name}`);
 }
 if (publish) {
-  const notes = process.env.ABR_RELEASE_NOTES;
+  const notes = process.env.ERGA_RELEASE_NOTES ?? process.env.ABR_RELEASE_NOTES;
   console.log(run("gh", "release", "create", tag, archive, `${update}#Automatic update (requires matching local Web assets)`,
-    "--repo", repo, "--target", commit, "--title", `abr ${tag}`,
+    "--repo", repo, "--target", commit, "--title", `erga ${tag}`,
     "--latest", ...(notes ? ["--notes", notes] : ["--generate-notes"])));
 }

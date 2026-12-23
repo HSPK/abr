@@ -107,7 +107,7 @@ export class StoreReader {
 
   /** Log only operation identity and queue state, never command content. */
   private timeoutError(job: ReadJob): PersistenceError {
-    console.error(`[abr-store] receipt read timed out: method=${job.call.method} queued=${this.queue.size}`);
+    console.error(`[erga-store] receipt read timed out: method=${job.call.method} queued=${this.queue.size}`);
     return new PersistenceError("Receipt read timed out. Delivery is still being confirmed; nothing was resent.");
   }
 
@@ -115,7 +115,7 @@ export class StoreReader {
   private fail(message: string): void {
     if (this.failure || this.closed) return;
     this.failure = new PersistenceError(message);
-    console.error(`[abr-store] ${message}`);
+    console.error(`[erga-store] ${message}`);
     this.rejectPending(this.failure);
   }
 

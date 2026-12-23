@@ -124,7 +124,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
         throw new HttpError(409, "Update the owning daemon to use file search and preview assets");
       }
       return machineWorkspace.call(machineId, query);
-    }), name: "abr-server", web: true,
+    }), name: "erga-server", web: true,
   });
 
   async function submit(command: Command, waitForReceipt = false): Promise<CommandResult> {
@@ -150,7 +150,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
           const unknown = commandResult(command, "delivery_unknown", "No delivery receipt arrived before the deadline; the command was not retried");
           await store.setResult(unknown);
         }
-      })().catch(error => console.error(`[abr-server] receipt timeout: ${errorMessage(error)}`));
+      })().catch(error => console.error(`[erga-server] receipt timeout: ${errorMessage(error)}`));
     }, commandReceiptTimeout(command));
     deliveryTimers.add(timer);
     if (!sendWire(daemon, { type: "command", command })) {
@@ -186,7 +186,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
         browserAuth.authenticate(request, { requireOrigin: true });
       } catch (error) {
         const status = error instanceof WebAuthError || error instanceof PersistenceError ? error.status : 500;
-        if (!(error instanceof WebAuthError)) console.error("[abr-server] browser authentication unavailable");
+        if (!(error instanceof WebAuthError)) console.error("[erga-server] browser authentication unavailable");
         socket.end(`HTTP/1.1 ${status} ${status === 403 ? "Forbidden" : status === 401 ? "Unauthorized" : status === 503 ? "Service Unavailable" : "Internal Server Error"}\r\nConnection: close\r\n\r\n`);
         return;
       }
@@ -320,8 +320,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
         }
         store.touchMachine(machineId);
       } catch (error) {
-        if (error instanceof PersistenceError) { console.error(`[abr-server] ${error.message}`); return; }
-        console.error(`[abr-server] bridge protocol: ${errorMessage(error)}`);
+        if (error instanceof PersistenceError) { console.error(`[erga-server] ${error.message}`); return; }
+        console.error(`[erga-server] bridge protocol: ${errorMessage(error)}`);
         sendWire(socket, { type: "error", error: "Invalid bridge message" });
         socket.close(1008, "Invalid bridge message");
       }
@@ -329,9 +329,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
     socket.on("pong", () => {
       const machineId = sessionsBySocket.get(socket);
       try { if (machineId && daemons.get(machineId) === socket) store.touchMachine(machineId); }
-      catch (error) { if (error instanceof PersistenceError) console.error(`[abr-server] ${error.message}`); else throw error; }
+      catch (error) { if (error instanceof PersistenceError) console.error(`[erga-server] ${error.message}`); else throw error; }
     });
-    socket.on("error", (error) => console.error(`[abr-server] socket: ${error.message}`));
+    socket.on("error", (error) => console.error(`[erga-server] socket: ${error.message}`));
     socket.on("close", () => {
       clearTimeout(registrationTimeout);
       historyProxy.invalidate(socket);
@@ -348,8 +348,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
           store.disconnectMachine(machineId);
           const offline = store.offline(machineId);
           void store.markUnconfirmed(new Set(offline.map((session) => session.id)), "Machine disconnected before confirming delivery; no automatic retry")
-            .catch(error => console.error(`[abr-server] disconnect receipts: ${errorMessage(error)}`));
-        } catch (error) { if (error instanceof PersistenceError) console.error(`[abr-server] ${error.message}`); else throw error; }
+            .catch(error => console.error(`[erga-server] disconnect receipts: ${errorMessage(error)}`));
+        } catch (error) { if (error instanceof PersistenceError) console.error(`[erga-server] ${error.message}`); else throw error; }
       }
     });
   });

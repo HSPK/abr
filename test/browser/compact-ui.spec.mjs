@@ -136,10 +136,13 @@ for (const width of [1440, 390]) {
 }
 
 for (const width of [1440, 390, 320]) {
-  test(`minimal sign-in and compact session rows fit at ${width}px`, async ({ page }) => {
+  test(`minimal sign-in and compact session rows fit at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/");
     await expect(page.locator("#auth-screen .brand-mark")).toBeVisible();
+    await expect(page.locator(".auth-brand")).toHaveText("erga");
+    await expect(page).toHaveTitle("erga");
+    await page.screenshot({ path: info.outputPath("sign-in.png"), fullPage: true });
     await expect(page.locator("#auth-screen h1")).not.toBeInViewport();
     await expect(page.locator("#token-help")).toHaveCount(0);
     const icon = await page.request.get("/assets/abr.svg");

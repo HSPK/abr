@@ -30,7 +30,7 @@ const azureToken: TeamsCredentialReader = (signal, account) => new Promise((reso
       ...(account ? ["--subscription", account.subscription] : [])],
     { timeout: 15000, maxBuffer: 64 * 1024, encoding: "utf8", windowsHide: true, signal, shell: process.platform === "win32" },
     (error, stdout) => {
-      if (error) reject(new TeamsError("Azure login unavailable. Install Azure CLI on the abr server and run az login with your Teams work account."));
+      if (error) reject(new TeamsError("Azure login unavailable. Install Azure CLI on the erga server and run az login with your Teams work account."));
       else resolve(stdout.trim());
     });
 });
@@ -81,7 +81,7 @@ export class TeamsClient implements TeamsTransport {
     try { claims = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")); }
     catch { throw new TeamsError("Azure CLI returned an invalid Teams credential. Run az login again."); }
     const parsed = z.object({ oid: z.string().uuid(), tid: z.string().uuid(), exp: z.number().int() }).safeParse(claims);
-    if (!parsed.success || parsed.data.exp * 1000 <= Date.now() + 10000) throw new TeamsError("Azure login has expired. Run az login on the abr server.");
+    if (!parsed.success || parsed.data.exp * 1000 <= Date.now() + 10000) throw new TeamsError("Azure login has expired. Run az login on the erga server.");
     const identity = { oid: parsed.data.oid, tenant: parsed.data.tid };
     if (this.selection) {
       const account = this.selection.account;
@@ -124,7 +124,7 @@ export class TeamsClient implements TeamsTransport {
         await response.body?.cancel();
         if ([401, 403].includes(response.status)) {
           this.cached = undefined;
-          throw new TeamsError("Teams authorization failed. Check az login and CorpNet/VPN on the abr server.", false, response.status);
+          throw new TeamsError("Teams authorization failed. Check az login and CorpNet/VPN on the erga server.", false, response.status);
         }
         throw new TeamsError(`Teams service returned HTTP ${response.status}.`, response.status === 429 || response.status >= 500, response.status);
       }
@@ -145,7 +145,7 @@ export class TeamsClient implements TeamsTransport {
     } catch (error) {
       signal.throwIfAborted();
       if (error instanceof TeamsError) throw error;
-      throw new TeamsError("Teams service unreachable. Check CorpNet/VPN on the abr server.", true);
+      throw new TeamsError("Teams service unreachable. Check CorpNet/VPN on the erga server.", true);
     }
   }
 

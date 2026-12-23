@@ -129,7 +129,7 @@ for (const width of [1440, 390]) test(`browser title follows the active workspac
   await page.goForward();
   await expect(page).toHaveTitle("Settings");
   await page.locator("#disconnect").click();
-  await expect(page).toHaveTitle("Agent Bridge");
+  await expect(page).toHaveTitle("erga");
   await expect(page).toHaveURL("/");
 });
 

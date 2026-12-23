@@ -322,12 +322,14 @@ test("the installed app shows a public offline fallback without conversation con
   expect(manifestResponse.status()).toBe(200);
   expect(manifestResponse.headers()["content-type"]).toContain("application/manifest+json");
   const manifest = await manifestResponse.json();
+  expect(manifest.name).toBe("erga");
+  expect(manifest.short_name).toBe("erga");
   expect(manifest.display).toBe("standalone");
   expect(manifest.icons.some((icon) => icon.purpose === "maskable")).toBe(true);
   for (const icon of manifest.icons) expect((await request.get(icon.src)).ok()).toBe(true);
   await expect(page.locator('meta[name="apple-mobile-web-app-capable"]')).toHaveAttribute("content", "yes");
   await expect(page.locator('meta[name="mobile-web-app-capable"]')).toHaveAttribute("content", "yes");
-  await expect(page.locator('meta[name="apple-mobile-web-app-title"]')).toHaveAttribute("content", "abr");
+  await expect(page.locator('meta[name="apple-mobile-web-app-title"]')).toHaveAttribute("content", "erga");
   const touchIconHref = await page.locator('link[rel="apple-touch-icon"]').getAttribute("href");
   expect(touchIconHref).toBe("/assets/abr-app-512.png");
   expect((await request.get(touchIconHref)).ok()).toBe(true);

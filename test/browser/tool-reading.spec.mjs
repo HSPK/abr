@@ -134,7 +134,7 @@ test("details disabled by configuration are read again on retry and reopening", 
   await login(page);
   await page.locator('[data-tool-call-id="badge-0"] .tool-badge').click();
   await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
-  await expect(page.locator("#tool-dialog")).toContainText("disabled on this machine. Enable it with abr ext details on");
+  await expect(page.locator("#tool-dialog")).toContainText("disabled on this machine. Enable it with erga ext details on");
   disabled = false;
   await page.getByRole("button", { name: /Retry details/i }).click();
   await expect(page.locator('#tool-dialog [data-tool-field="output"] pre')).toHaveText(output);

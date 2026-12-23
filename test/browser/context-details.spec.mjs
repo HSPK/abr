@@ -107,7 +107,7 @@ test("unreported and unsupported context never become zero-filled success", asyn
   await page.locator("#message").press("Enter");
   expect((await control(request, "commands")).commands).toHaveLength(0);
   await open(page);
-  await expect(details).toContainText("Update abr and reload its extension");
+  await expect(details).toContainText("Update erga and reload its extension");
   await expect(details.getByRole("button", { name: "Refresh context composition" })).toBeDisabled();
   await expect(details.getByRole("meter")).toHaveCount(0);
 });

@@ -58,7 +58,7 @@ export class BrowserSync {
       if (error instanceof WebAuthError) {
         this.closeClient(socket, error.status === 401 ? 4401 : 1008, "Browser session is no longer authenticated");
       } else {
-        console.error("[abr-server] browser authentication failed");
+        console.error("[erga-server] browser authentication failed");
         this.closeClient(socket, 1011, "Browser authentication failed");
       }
       return false;
@@ -88,7 +88,7 @@ export class BrowserSync {
       }
     });
     socket.on("error", () => {
-      console.error("[abr-server] browser socket failed");
+      console.error("[erga-server] browser socket failed");
       this.closeClient(socket, 1011, "Browser socket failed");
     });
     socket.on("close", () => {
@@ -165,7 +165,7 @@ export class BrowserSync {
     }
     socket.send(frame, (error) => {
       if (!error) return;
-      console.error("[abr-server] browser send failed");
+      console.error("[erga-server] browser send failed");
       this.closeClient(socket, 1011, "Browser send failed");
     });
   }

@@ -9,7 +9,11 @@ import { manualUpdate, type RuntimeUpdate } from "./runtime.js";
 
 type Peer = UpdateStatus["daemons"][number] & { socket: WebSocket };
 type Pending = { peer: Peer; target: string; activate: boolean; finish: (error?: string) => void };
-const legacyManualUpdate = "Automatic updates require abr-daemon.service under user systemd.";
+const manualDaemonUpdates = new Set([
+  "Automatic updates require abr-daemon.service under user systemd.",
+  "Automatic updates require abr daemon run as the main process of a persistent user systemd service.",
+  manualUpdate("daemon"),
+]);
 
 export class UpdateCoordinator {
   private readonly peers = new Map<string, Peer>();
@@ -42,7 +46,7 @@ export class UpdateCoordinator {
   receive(socket: WebSocket, reply: UpdateReply) {
     const request = this.pending.get(reply.id);
     if (request?.peer.socket !== socket) return;
-    if (!request.activate && (reply.error === legacyManualUpdate || reply.error === manualUpdate("daemon"))) {
+    if (!request.activate && reply.error && manualDaemonUpdates.has(reply.error)) {
       // Older Web clients already treat a null version as manual-only. Reprobe on reconnect.
       request.peer.version = null;
       request.finish();

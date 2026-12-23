@@ -12,7 +12,7 @@ export function registerSessionExtensionCommands(group: Command, clientFor: Clie
     .option("--all", "Target all connected extension sessions from one inventory snapshot")
     .option("--machine <machine>", "Restrict --all to a machine ID, hostname or unique ID match")
     .option("--json", "Output JSON")
-    .addHelpText("after", "\nAt most 64 targets. Busy, offline, stale and unsupported targets are not sent.\nReload affects every extension in each selected session, not only abr.\nReceipts are not proof of the loaded version. Check session info after reconnect; no automatic retries.")
+    .addHelpText("after", "\nAt most 64 targets. Busy, offline, stale and unsupported targets are not sent.\nReload affects every extension in each selected session, not only erga.\nReceipts are not proof of the loaded version. Check session info after reconnect; no automatic retries.")
     .action(async (targets: string[], _options, command: Command) => {
       const options = command.optsWithGlobals<ClientOptions & { all?: boolean; machine?: string }>();
       if (Boolean(options.all) === Boolean(targets.length)) throw new Error("Choose explicit session targets or --all, not both");

@@ -188,7 +188,7 @@ export class SessionLauncher {
       launchNames: true as const, ...(this.options.resolveForkSource ? { fork: true as const } : {}), settings, launchers };
     if (process.platform === "win32") return { ...base, available: false, reason: "Background session launching requires Linux or macOS." };
     if (!await this.executable()) return { ...base, available: false, reason: "Install Copilot CLI on this machine." };
-    if (!await this.installed()) return { ...base, available: false, reason: "Install the abr extension for this machine's user first." };
+    if (!await this.installed()) return { ...base, available: false, reason: "Install the erga extension for this machine's user first." };
     const [tmux, herdr, scope] = await Promise.all([this.executable("tmux"), this.executable("herdr"), this.userScope()]);
     for (const [index, binary] of [[0, tmux], [1, herdr]] as const) {
       const reason = await this.launcherReason(binary, scope, launchers[index]!.id);
@@ -208,7 +208,7 @@ export class SessionLauncher {
   }
   private nativeEnvironment() {
     const env = this.environment();
-    return { ...env, ABR_HOME: this.home, COPILOT_HOME: this.nativeHome,
+    return { ...env, ERGA_HOME: this.home, ABR_HOME: this.home, COPILOT_HOME: this.nativeHome,
       PATH: [dirname(process.execPath), env.PATH ?? process.env.PATH ?? ""].join(delimiter) };
   }
   async recentSessions(cwd: string) {
@@ -310,7 +310,7 @@ export class SessionLauncher {
       this.executable(), this.executable(launcher), this.userScope(), this.installed(),
     ]);
     if (!executable) throw new HttpError(409, "Install Copilot CLI on this machine.");
-    if (!installed) throw new HttpError(409, "Install the abr extension for this machine's user first.");
+    if (!installed) throw new HttpError(409, "Install the erga extension for this machine's user first.");
     const reason = await this.launcherReason(manager, scope, launcher);
     if (reason || !manager || scope === undefined) throw new HttpError(409, reason ?? "Launch method is no longer available.");
     const resumedTitle = resume ? await this.validateResume(executable, resume, cwd) : undefined;
@@ -343,7 +343,7 @@ export class SessionLauncher {
     }
     const env = this.environment();
     const instructions = resolve(import.meta.dirname, "../../docs/session-context");
-    const bridgeEnv = { ABR_HOME: this.home, COPILOT_HOME: this.nativeHome,
+    const bridgeEnv = { ERGA_HOME: this.home, ABR_HOME: this.home, COPILOT_HOME: this.nativeHome,
       ...(!instructions.includes(",") && {
         COPILOT_CUSTOM_INSTRUCTIONS_DIRS: [env.COPILOT_CUSTOM_INSTRUCTIONS_DIRS, instructions].filter(Boolean).join(","),
       }),
@@ -392,7 +392,7 @@ export class SessionLauncher {
     if (launcher === "tmux") {
       const socket = tmux.mode === "shared" ? tmux.socket : namespace;
       const stem = launchLabel(project, 55).replace(/[^\p{L}\p{N}_-]+/gu, "-").replace(/^-+|-+$/g, "");
-      const name = tmux.mode === "shared" ? tmux.session : `${stem || "abr"}-${launchId.slice(0, 8)}`;
+      const name = tmux.mode === "shared" ? tmux.session : `${stem || "erga"}-${launchId.slice(0, 8)}`;
       const previous = this.queues.get(socket) ?? Promise.resolve();
       const operation = previous.catch(() => {}).then(async () => {
         await beforeLaunch();

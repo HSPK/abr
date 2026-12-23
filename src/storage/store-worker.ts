@@ -125,7 +125,7 @@ port.on("message", (message: { type: string; id: number; changes?: MetadataChang
         error = cause instanceof CommandConflictError ? { status: 409, message: cause.message }
           : cause instanceof PendingInputError ? { status: 429, message: cause.message }
           : { status: 503, message: "Metadata operation failed. Check disk health and permissions; nothing was retried." };
-        if (error.status === 503) console.error(`[abr-store] database operation failed: method=${message.call.method}`,
+        if (error.status === 503) console.error(`[erga-store] database operation failed: method=${message.call.method}`,
           cause instanceof Error ? cause.name : "unknown error",
           cause instanceof Error && "errcode" in cause ? cause.errcode : "");
       }

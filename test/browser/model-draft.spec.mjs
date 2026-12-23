@@ -348,8 +348,8 @@ test("context confirmation rejection retains the old capacity and never resends 
   const { commands } = await control(request, "commands");
   expect(commands[0].text).toBe("/model other-model --reasoning high --context default");
   await control(request, "command-result", { commandId: commands[0].id, status: "rejected",
-    error: "Model switch needs confirmation in the local Copilot terminal. No approval was supplied by abr." });
-  await expect(page.locator("#command-feedback")).toContainText("No approval was supplied by abr.");
+    error: "Model switch needs confirmation in the local Copilot terminal. No approval was supplied by erga." });
+  await expect(page.locator("#command-feedback")).toContainText("No approval was supplied by erga.");
   await page.locator("#model-settings").click();
   await page.locator("#usage-toggle").click();
   await expect(page.getByLabel("Current context length: 256,000 tokens", { exact: true })).toBeVisible();

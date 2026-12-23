@@ -12,7 +12,7 @@ interface DecodedImage { source: CanvasImageSource; width: number; height: numbe
 const previews = new WeakMap<ImageAttachment, { full: Blob; thumbnail: Blob }>();
 export const [imageView, setImageView] = createStore({
   items: [] as { id: string; url: string; name: string }[], supported: false, enabled: false, busy: false, binding: "",
-  hint: "Reload the abr extension to enable images" as string | undefined,
+  hint: "Reload the erga extension to enable images" as string | undefined,
 });
 const canvasBlob = (canvas: HTMLCanvasElement, type: string, quality?: number) =>
   new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("Cannot encode this image.")), type, quality));

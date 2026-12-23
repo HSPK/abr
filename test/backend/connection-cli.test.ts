@@ -15,7 +15,7 @@ import type { ConnectionDelivery } from "../../dist/protocol/connection-delivery
 const execute = promisify(execFile), cliPath = fileURLToPath(new URL("../../dist/cli.js", import.meta.url));
 
 test("connection CLI checks without sending and sends exact text directly to the pinned Teams connection", async context => {
-  const home = await mkdtemp(join(process.cwd(), ".abr-connection-cli-")), config = await initialize(home);
+  const home = await mkdtemp(join(process.cwd(), ".erga-connection-cli-")), config = await initialize(home);
   const connection: TeamsStatus = { status: "connected", revision: randomUUID(), sequence: 1, serverHost: "fixture-server",
     sessionId: "machine:extension:one", generation: "one", busy: false };
   let health: TeamsHealth = { status: "reachable", accountMatches: true }, outcome: ConnectionDelivery["status"] = "sent";
@@ -140,8 +140,8 @@ test("connection command groups expose explicit Teams operations and reject loca
   assert.match(await cli("conn", "--help"), /teams.*Teams connection/);
   assert.match(await cli("conn", "teams", "--help"), /check.*Check Teams connection/);
   assert.match(await cli("conn", "teams", "send", "--help"), /<message>/);
-  await assert.rejects(cli("conn"), /Usage: abr conn/);
-  await assert.rejects(cli("conn", "teams"), /Usage: abr conn teams/);
+  await assert.rejects(cli("conn"), /Usage: erga conn/);
+  await assert.rejects(cli("conn", "teams"), /Usage: erga conn teams/);
   await assert.rejects(cli("conn", "teams", "send"), /missing required argument/);
   await assert.rejects(cli("conn", "--local", "teams", "check"), /unknown option/);
 });

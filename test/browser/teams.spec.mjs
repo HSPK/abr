@@ -259,7 +259,7 @@ test("numbered Teams setup keeps connection controls reachable on a short phone 
   expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath("teams-steps-short-phone.png"), animations: "disabled" });
 });
-test("Teams inbox routes through the real abr command path and sends only the correlated final reply", async ({ page, request }) => {
+test("Teams inbox routes through the real erga command path and sends only the correlated final reply", async ({ page, request }) => {
   await login(page, request);
   await open(page);
   await page.locator("#teams-dialog").getByRole("button", { name: "Connect Teams", exact: true }).click();
@@ -287,7 +287,7 @@ test("Teams inbox routes through the real abr command path and sends only the co
 
 test("Teams displays Azure login failures and rejects stale session confirmation", async ({ page, request }) => {
   await login(page, request);
-  await control(request, "teams", { error: "Run az login on the abr server." });
+  await control(request, "teams", { error: "Run az login on the erga server." });
   await open(page);
   const dialog = page.locator("#teams-dialog");
   await dialog.getByRole("button", { name: "Connect Teams", exact: true }).click();

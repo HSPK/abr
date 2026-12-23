@@ -51,7 +51,7 @@ export class AbrClient {
     const data: unknown = await response.json();
     if (!response.ok) {
       const parsed = z.object({ error: z.string() }).safeParse(data);
-      throw new ClientHttpError(response.status, `abr HTTP ${response.status}: ${parsed.success ? parsed.data.error : "Unexpected server response"}`);
+      throw new ClientHttpError(response.status, `erga HTTP ${response.status}: ${parsed.success ? parsed.data.error : "Unexpected server response"}`);
     }
     return schema.parse(data);
   }
@@ -208,7 +208,7 @@ export class AbrClient {
     if (!text.trim() || text.length > 8192) throw new Error("Enter a Teams message between 1 and 8,192 characters");
     const connection = await this.teamsStatus(accountId);
     if (connection.status !== "connected" || !connection.sessionId || !connection.generation) {
-      throw new Error("Teams is not connected. Use Connect Teams in abr first; nothing was sent.");
+      throw new Error("Teams is not connected. Use Connect Teams in erga first; nothing was sent.");
     }
     const query = teamsSendSchema.parse({ id: randomUUID(), expectedRevision: connection.revision,
       sessionId: connection.sessionId, generation: connection.generation, text, ...(accountId ? { accountId } : {}) });

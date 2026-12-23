@@ -1,4 +1,4 @@
-# ABR
+# erga
 
 Follow `.github/copilot-instructions.md` and the existing components and design tokens.
 

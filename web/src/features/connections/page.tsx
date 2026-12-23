@@ -53,7 +53,7 @@ function ConnectionList(props: { controller: ConnectionsController; select(id: s
     if (view.selectedAccount && current.accounts && !current.loading && !current.error && !current.accounts.error &&
         !accounts().includes(view.selectedAccount)) setView("selectedAccount", null);
   });
-  const accountNote = () => state().accounts?.error || (state().accounts?.status === "signed_out" ? "No cached account. Run az login on the abr server."
+  const accountNote = () => state().accounts?.error || (state().accounts?.status === "signed_out" ? "No cached account. Run az login on the erga server."
     : state().accounts?.status === "no_user" ? "No selectable user account. Sign in with your Teams account." : "");
   return <div id="connection-list-panel" class="connection-browser" aria-busy={state().loading}>
     <InventoryToolbar searchId="connection-search" label="Search connections by account or ID" icon={<Icon name="search" />}

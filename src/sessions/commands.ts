@@ -51,10 +51,10 @@ export function validateTarget(store: Pick<BridgeStore, "getSession" | "pendingP
   }
   if (!session.capabilities[command.kind === "interrupt" ? "interrupt" : "prompt"]) throw new HttpError(403, "Session does not support this operation");
   if (command.kind === "prompt") {
-    if (command.model && !session.capabilities.input?.promptModel) throw new HttpError(403, "Reload the abr extension to send with a selected model");
+    if (command.model && !session.capabilities.input?.promptModel) throw new HttpError(403, "Reload the erga extension to send with a selected model");
     if (!command.text.trim() && !command.attachments?.length) throw new HttpError(400, "Prompt must not be empty");
     if (command.attachments?.length) {
-      if (!session.capabilities.input?.images) throw new HttpError(403, "Reload the abr extension to enable image input");
+      if (!session.capabilities.input?.images) throw new HttpError(403, "Reload the erga extension to enable image input");
       if (session.models?.find(model => model.id === (command.model?.id ?? session.model))?.supportsImages === false) throw new HttpError(400, "The selected model does not support images");
       if (store.pendingPayloadBytes() + Buffer.byteLength(JSON.stringify(command)) > MAX_PENDING_INPUT_BYTES) {
         throw new HttpError(429, "Too much input is awaiting delivery. Wait before sending more images.");
@@ -64,7 +64,7 @@ export function validateTarget(store: Pick<BridgeStore, "getSession" | "pendingP
     if (syntaxError) throw new HttpError(400, syntaxError);
     if (command.mode !== undefined && command.mode !== "auto" &&
         !session.capabilities.input?.modes.includes(command.mode)) {
-      throw new HttpError(403, "This session does not advertise that input mode; update/reload the abr extension locally or use automatic input");
+      throw new HttpError(403, "This session does not advertise that input mode; update/reload the erga extension locally or use automatic input");
     }
   } else if (command.kind === "slash") {
     const name = /^\/([a-z][a-z0-9-]*)(?:\s|$)/i.exec(command.text.trim())?.[1]?.toLowerCase();
@@ -72,7 +72,7 @@ export function validateTarget(store: Pick<BridgeStore, "getSession" | "pendingP
     if (!name) throw new HttpError(400, "Use a slash command such as /help or /model");
     if (session.adapter !== "extension" || !session.capabilities.input?.slashCommands.some((item) => item.name === name)) {
       throw new HttpError(403, name === "extensions"
-        ? "This session does not advertise extension reload. Update its abr extension files and reload once in Copilot to enable this control."
+        ? "This session does not advertise extension reload. Update its erga extension files and reload once in Copilot to enable this control."
         : "Unsupported web slash command; see the session's supported commands or use the local Copilot terminal");
     }
     if (name === "extensions") {

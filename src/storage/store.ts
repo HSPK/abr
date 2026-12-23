@@ -416,7 +416,7 @@ export class BridgeStore {
       try { listener(change); }
       catch {
         // An observer cannot turn an already committed write into a failed mutation.
-        console.error("[abr-store] change listener failed");
+        console.error("[erga-store] change listener failed");
       }
     }
   }
@@ -1332,14 +1332,14 @@ export class BridgeStore {
         try { outcomes.push({ id: write.id, result: this.setResult(write.result, false) }); }
         catch (error) {
           if (!(error instanceof CommandConflictError) && !(error instanceof ZodError)) throw error;
-          console.error("[abr-store] receipt update failed:", error instanceof Error ? error.name : "unknown error");
+          console.error("[erga-store] receipt update failed:", error instanceof Error ? error.name : "unknown error");
           outcomes.push({ id: write.id, error: { status: 503, message: "Receipt persistence failed. Check disk health; nothing was resent." } });
         }
       }
       this.db.exec("COMMIT");
     } catch (error) {
       try { this.db.exec("ROLLBACK"); }
-      catch (rollbackError) { console.error("[abr-store] receipt batch rollback failed:", rollbackError); }
+      catch (rollbackError) { console.error("[erga-store] receipt batch rollback failed:", rollbackError); }
       throw error;
     }
     if (counter.get()!.count !== before) this.changed({ type: "commands" });

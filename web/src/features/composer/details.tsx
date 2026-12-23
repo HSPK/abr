@@ -303,7 +303,7 @@ export function ModelChoices(props: {
           <Show when={rows().length} fallback={
             <p class="field-help model-catalog-empty" role="status">
               {catalog.loading ? "Loading models…" : catalog.error || (!catalog.supported
-                ? "Update abr and reload this session's extension to fetch models."
+                ? "Update erga and reload this session's extension to fetch models."
                 : !catalog.online ? "Reconnect this session to load models." : "No models returned. Reopen the picker to try again.")}
             </p>
           }>
@@ -312,7 +312,7 @@ export function ModelChoices(props: {
           </Show>
         </div>
         <Show when={rows().length && catalog.error}><p class="field-help" role="alert">{catalog.error}</p></Show>
-        <Show when={rows().length && !catalog.supported}><p class="field-help">Reload the updated abr extension to enable model refresh.</p></Show>
+        <Show when={rows().length && !catalog.supported}><p class="field-help">Reload the updated erga extension to enable model refresh.</p></Show>
         <Show when={catalog.truncated}><p class="field-help">The model list is shortened.</p></Show>
       </section>
       <Show when={efforts().length} fallback={

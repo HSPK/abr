@@ -77,5 +77,5 @@ export function registerConnectionCommands(program: CliCommand, clientFor: Clien
       ]);
       if (result.status !== "sent") process.exitCode = 1;
     });
-  teams.addHelpText("after", "\nUses the abr server's Teams configuration. Send creates a new bot message, not a Copilot prompt. No automatic retries.");
+  teams.addHelpText("after", "\nUses the erga server's Teams configuration. Send creates a new bot message, not a Copilot prompt. No automatic retries.");
 }

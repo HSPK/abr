@@ -52,7 +52,7 @@ async function checkIdentity(database: DatabasePath): Promise<void> {
 async function lockDatabase(database: DatabasePath): Promise<LockedDatabase> {
   await checkIdentity(database);
   const original = new DatabaseSync(database.path);
-  const busy = () => new Error(`Database is open or busy: ${database.database}; stop the abr server and daemon before compacting`);
+  const busy = () => new Error(`Database is open or busy: ${database.database}; stop the erga server and daemon before compacting`);
   try {
     original.exec("PRAGMA busy_timeout=0");
     // Leaving WAL requires its other connections to close, including idle BridgeStores.
@@ -146,7 +146,9 @@ async function prepareReplacement(database: LockedDatabase, tables: string[]): P
 /** Copy offline databases under retained source locks, then switch their location. */
 export async function migrateStorage(home: string, target: string): Promise<{ directory: string; databases: string[] }> {
   if (!isAbsolute(target)) throw new Error("Storage migration requires an absolute destination");
-  if (process.env.ABR_STORAGE_HOME !== undefined) throw new Error("Unset ABR_STORAGE_HOME before persisting a storage migration");
+  if (process.env.ERGA_STORAGE_HOME !== undefined || process.env.ABR_STORAGE_HOME !== undefined) {
+    throw new Error("Unset ERGA_STORAGE_HOME and ABR_STORAGE_HOME before persisting a storage migration");
+  }
   await requirePrivate(home, true);
   const configured = await storageHome(home);
   if ((await lstat(configured)).isSymbolicLink()) throw new Error("Refusing to migrate through a symlinked storage directory");
@@ -210,8 +212,8 @@ export async function migrateStorage(home: string, target: string): Promise<{ di
 }
 
 export async function compactStorage(home: string, options: { dropHistory: boolean }): Promise<StorageCompaction[]> {
-  if (!options.dropHistory) throw new Error("Compaction permanently deletes abr-only history; explicit --drop-history confirmation is required");
-  if ((await lstat(home)).isSymbolicLink()) throw new Error("Refusing to compact through a symlinked abr home");
+  if (!options.dropHistory) throw new Error("Compaction permanently deletes erga-only history; explicit --drop-history confirmation is required");
+  if ((await lstat(home)).isSymbolicLink()) throw new Error("Refusing to compact through a symlinked erga home");
   await requirePrivate(home, true);
   const configured = await storageHome(home);
   if ((await lstat(configured)).isSymbolicLink()) throw new Error("Refusing to compact through a symlinked storage directory");
@@ -222,7 +224,7 @@ export async function compactStorage(home: string, options: { dropHistory: boole
     const path = join(directory, database);
     if (await fileExists(path)) {
       const identity = await lstat(path);
-      if (identity.isSymbolicLink()) throw new Error("Refusing to replace a symlinked abr database");
+      if (identity.isSymbolicLink()) throw new Error("Refusing to replace a symlinked erga database");
       await requirePrivate(path, false);
       for (const suffix of ["-wal", "-shm", "-journal"]) {
         if (await fileExists(`${path}${suffix}`) && !(await lstat(`${path}${suffix}`)).isFile()) {

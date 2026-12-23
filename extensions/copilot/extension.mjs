@@ -18,13 +18,13 @@ try {
   const bridge = await startBridge({ session, closeHost: hostClose() });
   const shutdown = () => {
     void bridge.stop().then(() => process.exit(0)).catch((error) => {
-      process.stderr.write(`[abr] Shutdown failed: ${String(error)}\n`);
+      process.stderr.write(`[erga] Shutdown failed: ${String(error)}\n`);
       process.exit(1);
     });
   };
   process.once("SIGTERM", shutdown);
   process.once("SIGINT", shutdown);
 } catch (error) {
-  process.stderr.write(`[abr] Extension startup failed: ${String(error)}\n`);
+  process.stderr.write(`[erga] Extension startup failed: ${String(error)}\n`);
   process.exit(1);
 }

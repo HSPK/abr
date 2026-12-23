@@ -138,7 +138,7 @@ test("empty inventories and sign-out clear machine-page filter state explicitly"
   await page.locator("#machine-search").fill("22222222");
   empty = true;
   await control(request, "session", { id: PAYMENTS, patch: { title: "Updated inventory" } });
-  await expect(page.locator("#no-machines")).toHaveText("No machines recorded. Connect an abr daemon to this server.");
+  await expect(page.locator("#no-machines")).toHaveText("No machines recorded. Connect an erga daemon to this server.");
   await expect(page.locator(".machine-row")).toHaveCount(0);
   await page.locator("#clear-machine-search").click();
   await expect(page.locator("#clear-machine-search")).toBeHidden();

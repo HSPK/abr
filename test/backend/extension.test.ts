@@ -1049,7 +1049,7 @@ test("installer is idempotent, respects scope/home, protects modifications and r
   const previous = process.env.COPILOT_HOME;
   process.env.COPILOT_HOME = join(home, "copilot");
   try {
-    const expected = join(home, "copilot", "extensions", "abr", "extension.mjs");
+    const expected = join(home, "copilot", "extensions", "erga", "extension.mjs");
     const absent = await extensionStatus();
     assert.equal(absent.path, expected);
     assert.equal(absent.installed, false);
@@ -1071,7 +1071,7 @@ test("installer is idempotent, respects scope/home, protects modifications and r
     assert.equal(await readFile(sibling, "utf8"), "not owned by abr");
     assert.equal((await extensionStatus()).installed, false);
     const project = { scope: "project" as const, projectDir: join(home, "project") };
-    assert.equal(await installExtension(project), join(project.projectDir, ".github", "extensions", "abr", "extension.mjs"));
+    assert.equal(await installExtension(project), join(project.projectDir, ".github", "extensions", "erga", "extension.mjs"));
     assert.equal((await extensionStatus(project)).installed, true);
     await removeExtension(project);
   } finally {
@@ -1173,7 +1173,7 @@ for (const scenario of [
 test("runtime config validates credentials, private permissions and IPv6 endpoints without dependencies", async () => {
   const home = await mkdtemp(join(process.cwd(), ".abr-runtime-config-"));
   try {
-    await assert.rejects(() => readExtensionConfig(home), /abr init/);
+    await assert.rejects(() => readExtensionConfig(home), /erga init/);
     const config = await initialize(home);
     assert.deepEqual(await readExtensionConfig(home), config);
     assert.equal(daemonUrl({ host: "::1", port: 7788 }), "ws://[::1]:7788/bridge/extension");
@@ -1183,11 +1183,11 @@ test("runtime config validates credentials, private permissions and IPv6 endpoin
     }
     await writeFile(join(home, "config.json"), '{"token":"do-not-leak-this",');
     await assert.rejects(() => readExtensionConfig(home), (error: Error) => {
-      assert.equal(error.message, "Invalid JSON in abr configuration");
+      assert.equal(error.message, "Invalid JSON in erga configuration");
       return true;
     });
     await writeFile(join(home, "config.json"), JSON.stringify({ ...config, daemon: { ...config.daemon, token: "invalid" } }));
-    await assert.rejects(() => readExtensionConfig(home), /Invalid abr daemon configuration/);
+    await assert.rejects(() => readExtensionConfig(home), /Invalid erga daemon configuration/);
     if (process.platform !== "win32") {
       await writeFile(join(home, "config.json"), JSON.stringify(config));
       await chmod(join(home, "config.json"), 0o644);
@@ -1747,7 +1747,7 @@ test("a persisted in-flight claim survives a lost SDK response and prevents rest
   await until(() => f.results(command.id).length, (count) => count === 2);
   assert.equal(f.results(command.id).at(-1)?.status, "delivery_unknown");
   assert.equal(nextSession.prompts.length, 0);
-  assert.ok(f.logs.some((message) => /Corrupt abr command receipt/.test(message)));
+  assert.ok(f.logs.some((message) => /Corrupt erga command receipt/.test(message)));
 });
 
 test("receipt claim storage recovers for new commands without retrying rejected commands", async context => {

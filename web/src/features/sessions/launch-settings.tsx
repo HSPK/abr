@@ -35,7 +35,7 @@ export function TmuxTargetFields(props: {
   const changeMode = (value: string | undefined) => {
     props.customSession?.(false);
     props.change(value === "shared"
-      ? { mode: "shared", socket: "default", session: props.defaultSession ?? "abr" } : { mode: "isolated" });
+      ? { mode: "shared", socket: "default", session: props.defaultSession ?? "erga" } : { mode: "isolated" });
   };
   return <div class="tmux-target-fields new-session-grid">
     <Show when={props.inline} fallback={

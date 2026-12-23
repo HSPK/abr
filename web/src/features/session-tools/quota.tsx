@@ -22,7 +22,7 @@ export function QuotaUsage(props: { actions: () => ApplicationActions }) {
   return <section class="quota-usage" aria-label="Quota usage">
     <header class="usage-heading"><h3>Quota usage</h3><Button class="button icon-button quota-refresh" aria-label="Refresh quota"
       disabled={!available() || !sessionToolsView.online || slot().loading} aria-busy={slot().loading} onClick={() => props.actions().sessionTools.refresh("quota")}><Icon name="refresh" /></Button></header>
-    <Show when={available()} fallback={<p class="field-help">Reload the abr extension to read quota.</p>}>
+    <Show when={available()} fallback={<p class="field-help">Reload the erga extension to read quota.</p>}>
       <Show when={!sessionToolsView.online || slot().error}><p class="field-help">{!sessionToolsView.online ? "Offline" : slot().error}</p></Show>
       <Show when={!data() && slot().loading}><LoadingPlaceholder variant="inline" label="Loading quota usage" /></Show>
       <Show when={data() && !row()}><p class="field-help">Quota not reported</p></Show>

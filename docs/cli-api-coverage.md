@@ -75,17 +75,17 @@ The response is `{ "results": [...] }`, in request order. Each item retains
 - `status: "not_sent"` with an `error`, for example an offline, busy, stale or
   unsupported target. No new command was dispatched for that item.
 - `status: "unconfirmed"` with an `error` when submission cannot be confirmed.
-  Query `abr session receipt <commandId>`; do not generate a replacement command.
+  Query `erga session receipt <commandId>`; do not generate a replacement command.
 
 The extension durably claims the command before entering
 `session.rpc.extensions.reload()`. Reload can terminate its own connection before
 returning a receipt; a new generation and the loaded `extensionVersion` in
-`abr session info` are the observations to check after reconnect. Reusing the
+`erga session info` are the observations to check after reconnect. Reusing the
 original command ID never repeats the native invocation, including after reload.
-The operation reloads every extension in the selected session, not only abr; it
+The operation reloads every extension in the selected session, not only erga; it
 does not restart Copilot, approve interactions, or send a model prompt.
 
-Install/update extension files on each machine first. Legacy abr sessions
+Install/update extension files on each machine first. Legacy erga sessions
 without this advertised control require a one-time native extension reload.
 Neither machine processes nor tmux panes are searched or manipulated to bypass
 that bootstrap requirement.

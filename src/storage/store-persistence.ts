@@ -211,7 +211,7 @@ export class StorePersistence {
   }
   private timeoutError() {
     const active = this.flight?.jobs[0];
-    console.error(`[abr-store] writer timed out: active=${active?.kind === "call" ? active.call.method : active?.kind ?? "none"} queued=${this.queue.size}`);
+    console.error(`[erga-store] writer timed out: active=${active?.kind === "call" ? active.call.method : active?.kind ?? "none"} queued=${this.queue.size}`);
     return new PersistenceError("Metadata persistence timed out. No automatic dispatch or retry will occur.");
   }
   private schedule() {
@@ -265,7 +265,7 @@ export class StorePersistence {
   private fail(message: string) {
     if (this.failure) return;
     clearTimeout(this.metadataTimer); this.metadataTimer = undefined;
-    this.failure = new PersistenceError(message); console.error(`[abr-store] ${message}`);
+    this.failure = new PersistenceError(message); console.error(`[erga-store] ${message}`);
     this.rejectReady(this.failure);
     for (const job of [...this.queue, ...(this.flight?.jobs ?? [])]) if (job.kind === "call") {
       clearTimeout(job.timer); job.settled?.(); if (!job.expired) job.reject(this.failure);

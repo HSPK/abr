@@ -1,6 +1,6 @@
 import { chmod, mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { randomBytes, randomUUID } from "node:crypto";
-import { homedir } from "node:os";
+import { configHome } from "../../extensions/copilot/config-home.mjs";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 
@@ -19,15 +19,13 @@ export type Config = z.infer<typeof configSchema>;
 const extensionSettingsSchema = z.object({ version: z.literal(1), captureToolDetails: z.boolean() });
 export type ExtensionSettings = z.infer<typeof extensionSettingsSchema>;
 
-export function configHome(): string {
-  return process.env.ABR_HOME ?? join(homedir(), ".config", "abr");
-}
+export { configHome };
 
 /** Resolve database placement without moving credentials or extension settings. */
 export async function storageHome(home = configHome()): Promise<string> {
-  const override = process.env.ABR_STORAGE_HOME;
+  const override = process.env.ERGA_STORAGE_HOME ?? process.env.ABR_STORAGE_HOME;
   if (override !== undefined) {
-    if (!isAbsolute(override)) throw new Error("ABR_STORAGE_HOME must be an absolute directory");
+    if (!isAbsolute(override)) throw new Error("ERGA_STORAGE_HOME must be an absolute directory");
     return override;
   }
   const path = join(home, "storage.json");
@@ -72,7 +70,7 @@ export async function loadConfig(home = configHome()): Promise<Config> {
     return configSchema.parse(JSON.parse(await readFile(path, "utf8")));
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-      throw new Error("abr is not initialized. Run `abr init` first.");
+      throw new Error("erga is not initialized. Run `erga init` first.");
     }
     throw error;
   }
@@ -103,11 +101,11 @@ export async function initialize(home = configHome()): Promise<Config> {
 
 export async function requirePrivate(path: string, directory: boolean): Promise<void> {
   const info = await stat(path);
-  if (directory ? !info.isDirectory() : !info.isFile()) throw new Error(`Invalid abr ${directory ? "directory" : "configuration file"}: ${path}`);
+  if (directory ? !info.isDirectory() : !info.isFile()) throw new Error(`Invalid erga ${directory ? "directory" : "configuration file"}: ${path}`);
   if (process.platform !== "win32" && (info.mode & 0o077) !== 0) {
-    throw new Error(`abr credentials require private permissions: ${path} (use ${directory ? "0700" : "0600"})`);
+    throw new Error(`erga credentials require private permissions: ${path} (use ${directory ? "0700" : "0600"})`);
   }
-  if (process.getuid && info.uid !== process.getuid()) throw new Error(`abr configuration must be owned by the current user: ${path}`);
+  if (process.getuid && info.uid !== process.getuid()) throw new Error(`erga configuration must be owned by the current user: ${path}`);
 }
 
 export function endpointUrl(endpoint: { host: string; port: number }): string {
@@ -118,7 +116,7 @@ export function endpointUrl(endpoint: { host: string; port: number }): string {
 export async function readTokenFile(path: string): Promise<string> {
   await requirePrivate(path, false);
   const token = (await readFile(path, "utf8")).trim();
-  if (!/^[a-f0-9]{64}$/.test(token)) throw new Error("Token file must contain a 64-character abr hexadecimal token");
+  if (!/^[a-f0-9]{64}$/.test(token)) throw new Error("Token file must contain a 64-character erga hexadecimal token");
   return token;
 }
 
@@ -150,7 +148,7 @@ export async function loadExtensionSettings(home = configHome()): Promise<Extens
     return extensionSettingsSchema.parse(JSON.parse(await readFile(path, "utf8")));
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return { version: 1, captureToolDetails: false };
-    if (error instanceof SyntaxError) throw new Error("Invalid abr extension settings JSON");
+    if (error instanceof SyntaxError) throw new Error("Invalid erga extension settings JSON");
     throw error;
   }
 }

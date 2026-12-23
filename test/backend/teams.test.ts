@@ -135,7 +135,7 @@ test("Teams follows the bound session's display name without reconnecting or cha
   await until(() => f.connector.status().status === "connected");
   const { revision, title } = f.connector.status();
   assert.equal(title, "Coordinator");
-  assert.match(f.transport.sends[0]!.text, /^Connected to Coordinator through abr/);
+  assert.match(f.transport.sends[0]!.text, /^Connected to Coordinator through erga/);
   f.onSubmit((_command, messageId) => {
     f.store.setAnnotations(target.id, { name: "统筹 Agent", tags: [], revision: 1 });
     f.emit(target, "user.message", { content: "hello", messageId });
@@ -226,7 +226,7 @@ test("Teams rejects stale controls, waits offline, and resumes only the original
 
 test("missing Azure login is a connection error, not a connected empty success", async t => {
   const f = await fixture(t);
-  f.transport.error = "Run az login on the abr server.";
+  f.transport.error = "Run az login on the erga server.";
   f.connect();
   await until(() => f.connector.status().status === "error");
   assert.match(f.connector.status().error!, /az login/);

@@ -14,8 +14,8 @@ const readAzureAccounts: TeamsAccountRead = signal => new Promise((resolve, reje
     (error, stdout) => {
       if (error) {
         reject(new AccountReadError(error.code === "ENOENT"
-          ? "Install Azure CLI on the abr server."
-          : "Cannot read Azure accounts. Check az login on the abr server."));
+          ? "Install Azure CLI on the erga server."
+          : "Cannot read Azure accounts. Check az login on the erga server."));
         return;
       }
       try { resolve(JSON.parse(stdout) as unknown); }
@@ -78,7 +78,7 @@ export class TeamsAccountReader {
         }
         accounts.set(key, { name: item.name, type, current: item.current || previous?.current === true,
           ...(id ? { id, tenant: item.tenant!.toLowerCase() } : {}) });
-        if (accounts.size > 32) throw new AccountReadError("Too many cached Azure accounts. Check az account list on the abr server.");
+        if (accounts.size > 32) throw new AccountReadError("Too many cached Azure accounts. Check az account list on the erga server.");
       }
       const list = [...accounts.values()].sort((a, b) => Number(b.current) - Number(a.current) || a.name.localeCompare(b.name));
       this.choices = choices;
@@ -86,7 +86,7 @@ export class TeamsAccountReader {
       return { status: list.some(item => item.type === "user" && (item.id || item.current)) ? "user" : list.length ? "no_user" : "signed_out", accounts: list };
     } catch (error) {
       this.choices.clear(); this.profiles = [];
-      return { status: "unavailable", accounts: [], error: error instanceof AccountReadError ? error.message : "Azure account check failed. Check Azure CLI on the abr server." };
+      return { status: "unavailable", accounts: [], error: error instanceof AccountReadError ? error.message : "Azure account check failed. Check Azure CLI on the erga server." };
     }
   }
   close() { this.controller.abort(); this.choices.clear(); this.profiles = []; }

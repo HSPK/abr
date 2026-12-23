@@ -35,7 +35,7 @@ test("session selection rejects empty, missing and ambiguous targets without gue
 });
 
 test("session subcommands read metadata and issue exact one-shot commands through authenticated HTTP", async context => {
-  const home = await mkdtemp(join(process.cwd(), ".abr-session-cli-"));
+  const home = await mkdtemp(join(process.cwd(), ".erga-session-cli-"));
   const config = await initialize(home);
   const sessions = [session("first"), session("second")];
   const commands: Command[] = [];
@@ -158,18 +158,18 @@ test("removed CLI entrypoints fail and bare command groups show help instead of 
     await assert.rejects(cli(...args), /unknown option/);
   }
   for (const name of ["server", "daemon", "session", "ext"]) {
-    assert.match(await cli(name, "--help"), new RegExp(`Usage: abr ${name}`));
+    assert.match(await cli(name, "--help"), new RegExp(`Usage: erga ${name}`));
     await assert.rejects(cli(name), error => {
       assert.ok(error && typeof error === "object" && "code" in error && "stderr" in error);
       assert.equal(error.code, 1);
-      assert.match(String(error.stderr), new RegExp(`Usage: abr ${name}`));
+      assert.match(String(error.stderr), new RegExp(`Usage: erga ${name}`));
       return true;
     });
   }
 });
 
 test("server run accepts a browser-only login token file and fails explicitly for invalid configured files", async context => {
-  const home = await mkdtemp(join(process.cwd(), ".abr-login-cli-"));
+  const home = await mkdtemp(join(process.cwd(), ".erga-login-cli-"));
   context.after(() => rm(home, { recursive: true, force: true }));
   const config = await initialize(home);
   await writeFile(join(home, "config.json"), JSON.stringify({

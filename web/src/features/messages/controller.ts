@@ -90,7 +90,7 @@ export class MessageControls {
     this.read = controller;
     const session = this.session();
     if (!session?.capabilities.inspection?.includes("messages")) {
-      this.store[1]({ loading: false, error: "Update abr and reload this session's extension to enable native message controls." });
+      this.store[1]({ loading: false, error: "Update erga and reload this session's extension to enable native message controls." });
       return false;
     }
     this.store[1]({ loading: true, error: "" });

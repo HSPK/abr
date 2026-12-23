@@ -325,7 +325,7 @@ export class TeamsConnector implements TeamsService {
         state.binding.resetMailbox = false;
         await this.file.save(state);
         signal.throwIfAborted();
-        await transport.send(connection.agent, `Connected to ${this.snapshot.title?.slice(0, 128)} through abr. Send a text message. Approvals stay in abr or the local CLI.`, undefined, signal);
+        await transport.send(connection.agent, `Connected to ${this.snapshot.title?.slice(0, 128)} through erga. Send a text message. Approvals stay in erga or the local CLI.`, undefined, signal);
       }
       signal.throwIfAborted();
       this.target(connection);
@@ -334,7 +334,7 @@ export class TeamsConnector implements TeamsService {
     } catch (error) {
       if (signal.aborted || revision !== this.snapshot.revision) return;
       this.update({ status: "error", busy: false, error: error instanceof TeamsError || error instanceof HttpError || error instanceof AccountReadError
-        ? error.message.slice(0, 512) : "Teams connection failed. Check Azure login, CorpNet/VPN and private abr metadata permissions." });
+        ? error.message.slice(0, 512) : "Teams connection failed. Check Azure login, CorpNet/VPN and private erga metadata permissions." });
       this.blocked = error instanceof TeamsBindingError || (error instanceof TeamsError && error.httpStatus === 409) ||
         !(error instanceof TeamsError || error instanceof AccountReadError || error instanceof HttpError);
       if (!this.blocked) {
@@ -422,15 +422,15 @@ export class TeamsConnector implements TeamsService {
       signal.throwIfAborted();
       if (result.status === "rejected") { await this.reply(connection, message, result.error ?? "Copilot rejected this request."); return; }
       if (result.status === "delivery_unknown" || result.status === "queued") {
-        await this.reply(connection, message, "Delivery unconfirmed. Check abr; no automatic retry will occur."); return;
+        await this.reply(connection, message, "Delivery unconfirmed. Check erga; no automatic retry will occur."); return;
       }
       if (command.kind === "slash") { await this.reply(connection, message, result.output ?? "Command accepted by Copilot."); return; }
-      if (!result.messageId) { await this.reply(connection, message, "Input was accepted, but its native input identity is unavailable. Select this session in abr to read recorded replies; do not resend the input."); return; }
+      if (!result.messageId) { await this.reply(connection, message, "Input was accepted, but its native input identity is unavailable. Select this session in erga to read recorded replies; do not resend the input."); return; }
       const follow = teamsReply({ read: this.options.historyRead, session: () => this.target(connection), head,
         messageId: result.messageId, signal, ...(this.options.intervalMs === undefined ? {} : { intervalMs: this.options.intervalMs }),
-        waiting: () => this.reply(connection, message, "Copilot needs your input or approval. Open abr or the local CLI to respond.") })
+        waiting: () => this.reply(connection, message, "Copilot needs your input or approval. Open erga or the local CLI to respond.") })
         .then(answer => this.reply(connection, message, answer))
-        .catch(async () => { if (!signal.aborted) await this.reply(connection, message, "Input was accepted, but its recorded reply could not be read. Select this session in abr to retry native history reads; the input was not resent."); })
+        .catch(async () => { if (!signal.aborted) await this.reply(connection, message, "Input was accepted, but its recorded reply could not be read. Select this session in erga to retry native history reads; the input was not resent."); })
         .finally(finished);
       following = true;
       this.track(follow);
@@ -443,8 +443,8 @@ export class TeamsConnector implements TeamsService {
       }
       await this.reply(connection, message, error instanceof HttpError || error instanceof TeamsError
         ? error.message : error instanceof HistorySourceError
-          ? "Native history could not be read before delivery. This message was not submitted to Copilot. Select this session in abr to check history availability."
-          : "Delivery or reply state could not be confirmed. Select this session in abr to inspect its receipt and native history before sending again; no automatic retry occurred.");
+          ? "Native history could not be read before delivery. This message was not submitted to Copilot. Select this session in erga to check history availability."
+          : "Delivery or reply state could not be confirmed. Select this session in erga to inspect its receipt and native history before sending again; no automatic retry occurred.");
     } finally { if (!following) finished(); }
   }
   async close() {

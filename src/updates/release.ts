@@ -8,8 +8,8 @@ import { z } from "zod";
 import { releaseVersion } from "../protocol/updates.js";
 
 const run = promisify(execFile);
-const repository = "HSPK/abr";
-const assetName = "abr-runtime.tar.gz";
+const repository = "HSPK/erga";
+const assetName = "erga-runtime.tar.gz";
 export const preparationTimeoutMs = 300000;
 const githubRelease = z.object({
   draft: z.literal(false), prerelease: z.literal(false), tag_name: z.string().startsWith("v"),
@@ -18,7 +18,7 @@ const githubRelease = z.object({
 const asset = z.object({
   digest: z.string().regex(/^sha256:[0-9a-f]{64}$/), size: z.number().int().positive().max(32 * 1024 * 1024),
 });
-const updateAsset = asset.extend({ name: z.string().regex(/^abr-update-[0-9a-f]{64}\.tar\.gz$/) });
+const updateAsset = asset.extend({ name: z.string().regex(/^erga-update-[0-9a-f]{64}\.tar\.gz$/) });
 
 export const webEntries = ["app.js", "index.css"];
 
@@ -43,7 +43,7 @@ export async function updateArchiveName(source: string, digest: string, stage?: 
     key.update(JSON.stringify([name, createHash("sha256").update(bytes).digest("hex")]));
     if (target && !stage.managed) await writeFile(target, bytes, { flag: "wx" });
   }
-  return `abr-update-${key.digest("hex")}.tar.gz`;
+  return `erga-update-${key.digest("hex")}.tar.gz`;
 }
 
 export function parseRelease(input: unknown) {
@@ -52,7 +52,7 @@ export function parseRelease(input: unknown) {
   const version = releaseVersion.safeParse(release.data.tag_name.slice(1));
   const file = asset.safeParse(release.data.assets.find(item => item.name === assetName));
   if (!version.success || !file.success) throw new Error("Release version or verified runtime is missing.");
-  const update = updateAsset.safeParse(release.data.assets.find(item => item.name.startsWith("abr-update-")));
+  const update = updateAsset.safeParse(release.data.assets.find(item => item.name.startsWith("erga-update-")));
   return { version: version.data, ...file.data,
     ...(update.success && update.data.size < file.data.size && { update: update.data }) };
 }

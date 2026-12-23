@@ -22,17 +22,17 @@ async function replace(file: string, content: string | Buffer) {
 interface SkillUpdate { runtime: string; copilotHome: string }
 
 async function updateInstalledSkill({ runtime, copilotHome }: SkillUpdate) {
-  const directory = join(copilotHome, "skills", "abr");
+  const directory = join(copilotHome, "skills", "erga");
   const path = join(directory, "SKILL.md");
   try {
     if (!(await lstat(dirname(directory))).isDirectory() || !(await lstat(directory)).isDirectory()) return;
     const installed = await lstat(path);
     if (!installed.isFile()) return;
-    const previous = await readFile(new URL("../../docs/skills/abr/SKILL.md", import.meta.url));
-    const next = await readFile(join(runtime, "docs", "skills", "abr", "SKILL.md"));
+    const previous = await readFile(new URL("../../docs/skills/erga/SKILL.md", import.meta.url));
+    const next = await readFile(join(runtime, "docs", "skills", "erga", "SKILL.md"));
     if (previous.equals(next)) return;
     if (installed.size !== previous.length || !(await readFile(path)).equals(previous)) {
-      console.warn("[abr-update] Skipping abr skill: installed copy differs from the previous bundle.");
+      console.warn("[erga-update] Skipping erga skill: installed copy differs from the previous bundle.");
       return;
     }
     await replace(path, next);
@@ -60,7 +60,7 @@ export async function switchRuntime(file: string, content: string, restart: () =
     throw error;
   }
   // A local skill failure must not roll back a healthy service.
-  if (skill) await updateInstalledSkill(skill).catch(error => console.warn("[abr-update] Could not update the abr skill:", error));
+  if (skill) await updateInstalledSkill(skill).catch(error => console.warn("[erga-update] Could not update the erga skill:", error));
 }
 
 async function activate(name: ServiceName, pid: number, file: string, content: string, url: string, version: string,
@@ -78,7 +78,7 @@ async function activate(name: ServiceName, pid: number, file: string, content: s
       const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(1500) }).catch(() => null);
       if (!response?.ok) continue;
       const health = await response.json();
-      if (health.service === `abr-${name}` && health.version === version && health.status === "ok") return;
+      if (health.service === `erga-${name}` && health.version === version && health.status === "ok") return;
     }
     throw new Error("New runtime failed its health check; restoring previous service.");
   }, skill);

@@ -175,7 +175,7 @@ for (const mode of ["tmux", "herdr"] as const) test(`${mode} starts without a cl
   assert.equal(child.cwd, f.cwd); assert.equal(child.home, f.home); assert.equal(child.nativeHome, f.nativeHome);
   const [existing, context] = child.instructions.split(",");
   assert.equal(existing, join(f.root, "existing"));
-  assert.match(await readFile(join(context!, "AGENTS.md"), "utf8"), /abr project info --json/);
+  assert.match(await readFile(join(context!, "AGENTS.md"), "utf8"), /erga project info --json/);
   assert.equal(child.tty, true);
   const info = await f.workspace.run({ operation: "info" });
   assert.ok(info.operation === "info" && info.terminals.length === 0);

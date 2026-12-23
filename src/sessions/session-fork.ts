@@ -62,7 +62,7 @@ export async function forkNativeSession(executable: string, sessionId: string, c
           if (!("result" in frame)) throw new Error("Missing result");
           if (expected === 1) {
             if (!nativeSessionProtocolSchema.safeParse(frame.result).success) {
-              finish(new HttpError(409, "This version of abr cannot use the Copilot runtime's native protocol. Update abr on the owning machine. No fork was requested.")); return;
+              finish(new HttpError(409, "This version of erga cannot use the Copilot runtime's native protocol. Update erga on the owning machine. No fork was requested.")); return;
             }
             expected = 2;
             send("sessions.fork", { sessionId });

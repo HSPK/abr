@@ -143,7 +143,7 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
     }).catch(failure => {
       if (token !== version || controller.signal.aborted) return;
       setOptionsError(failure instanceof RequestFailure && failure.status === 404 && failure.code === "machine_workspace"
-        ? "Launch options not found. Check the abr daemon installation on this machine."
+        ? "Launch options not found. Check the erga daemon installation on this machine."
         : `Could not load launch options. ${machineError(failure)}`);
     }).finally(() => {
       if (token !== version) return;

@@ -36,7 +36,7 @@ function sessionRole(issue: ProjectIssue, caller?: string) {
 
 function checkIssueOwner(issue: ProjectIssue, options: Options) {
   if (sessionRole(issue, options.callerSessionId) === "collaborator") {
-    throw new Error("This session is a collaborator. Report results with `abr issue comment`; the lead manages the issue.");
+    throw new Error("This session is a collaborator. Report results with `erga issue comment`; the lead manages the issue.");
   }
 }
 
@@ -52,7 +52,7 @@ async function readMarkdown() {
 
 function milestone(plan: ProjectPlan, id: string) {
   const item = plan.milestones.find(item => item.id === id);
-  if (!item) throw new Error("Milestone not found. Use the ID from `abr milestone list`.");
+  if (!item) throw new Error("Milestone not found. Use the ID from `erga milestone list`.");
   return item;
 }
 
@@ -62,7 +62,7 @@ function milestoneInfo(plan: ProjectPlan, item: ProjectMilestone) {
 
 function findIssue(project: Project, id: string) {
   const item = project.plan?.issues.find(item => String(item.id) === id || issueKey(project, item.id) === id);
-  if (!item) throw new Error("Issue not found. Use the number or key from `abr issue list`.");
+  if (!item) throw new Error("Issue not found. Use the number or key from `erga issue list`.");
   return item;
 }
 
@@ -200,7 +200,7 @@ export function registerProjectCommands(program: Command, clientFor: ClientFacto
     edit(command.option("--markdown <text>", "Set the Markdown body")
       .addOption(new Option("--stdin", "Read Markdown from standard input").conflicts("markdown")), (project, options, arg) => {
       const doc = create ? { id: randomUUID(), title: arg, markdown: "" } : project.documents.find(row => row.id === arg);
-      if (!doc) throw new Error("Document not found. Use the ID from `abr project document list`.");
+      if (!doc) throw new Error("Document not found. Use the ID from `erga project document list`.");
       if (!create && options.revision === undefined) throw new Error("Read the document first and pass its project --revision.");
       if (!create && options.title === undefined && options.markdown === undefined) throw new Error("Specify a document title or Markdown.");
       if (options.title !== undefined) doc.title = options.title;
