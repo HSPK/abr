@@ -1,5 +1,6 @@
 import { For, Show, createMemo } from "solid-js";
 import { Button, Icon } from "../../components/index.ts";
+import { ActiveFilterChips, RemovableChip } from "../../components/chips.tsx";
 import { FilterMenu, type FilterField } from "../../components/filter-menu.tsx";
 import { setView, view } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
@@ -59,7 +60,7 @@ export function SessionFilters(props: { onChange: ApplicationActions["setSession
     aria-pressed={Boolean(view.registry.starredOnly)} onClick={() => props.onChange("starred")}>
     <Icon name="star" />Starred<Show when={view.registry.starredOnly}><Icon name="check" /></Show>
   </Button>;
-  return <FilterMenu id="registry-options" triggerId="filter-toggle" label={settings.active ? "Issue filters" : "Session filters"}
+  const menu = <FilterMenu id="registry-options" triggerId="filter-toggle" label={settings.active ? "Issue filters" : "Session filters"}
     open={view.filtersOpen} dismiss={() => setView("filtersOpen", false)} fields={fields()}
     extra={settings.active ? undefined : { name: "Starred", row: star }}
     filtered={!!(settings.active ? issueScopes().length : view.registry.activeFilters)} resetId="reset-filters" reset={() => {
@@ -74,4 +75,19 @@ export function SessionFilters(props: { onChange: ApplicationActions["setSession
       </Button>;
     }}</For>
   </FilterMenu>;
+  return <>
+    {menu}
+    <ActiveFilterChips id="active-filters" label="Active session filters" hidden={settings.active || !view.registry.activeFilters}>
+      <For each={["status", "starred", "age", "machine", "tag"] as const}>{name =>
+        <div id={`${name}-scope`} class={`filter-scope ${name}-scope`} hidden={!view.registry.scopes[name]}>
+          <RemovableChip variant="filter" id={`clear-${name}-filter`} label={`Clear ${name} filter`}
+            returnFocusId="filter-toggle" onRemove={() => props.onChange(name, name === "tag" ? "" : "all")}>
+            <Show when={name === "status"}><Icon name={view.registry.status === "attention" ? "notifications" : view.registry.status} /></Show>
+            <Show when={name === "starred"}><Icon name="star" /></Show>
+            <span id={`${name}-scope-label`}>{view.registry.scopes[name]}</span>
+          </RemovableChip>
+        </div>
+      }</For>
+    </ActiveFilterChips>
+  </>;
 }

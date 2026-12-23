@@ -1,0 +1,25 @@
+.session-indicator {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  margin-inline: 3px;
+  border: 1.75px solid var(--indicator-color, var(--muted));
+  border-radius: 50%;
+  background: var(--indicator-color, transparent);
+}
+.session-indicator[data-state="working"] { --indicator-color: light-dark(#15803d, #4ade80); }
+.session-indicator[data-state="waiting"] { --indicator-color: light-dark(#2563eb, #60a5fa); }
+.session-indicator[data-state="idle"] { --indicator-color: light-dark(#d4d4d8, #52525b); }
+.session-indicator[data-state="attention"] { --indicator-color: light-dark(#dc2626, #f87171); }
+.session-indicator[data-state="draft"] { --indicator-color: light-dark(#ca8a04, #facc15); }
+.session-indicator[data-state="unread"] { --indicator-color: light-dark(#ea580c, #fb923c); }
+.session-indicator[data-state="offline"] { border-color: light-dark(#a1a1aa, #71717a); opacity: .75; }
+.session-indicator[data-state="unknown"] { border-color: light-dark(#7c3aed, #a78bfa); border-style: dotted; }
+.session-indicator:is([data-state="restarting"], [data-state="creating"]) { --indicator-color: var(--muted); }
+@media (prefers-reduced-motion: no-preference) {
+  :is(.conversation-status, .global-search-result) .session-indicator:is([data-state="restarting"], [data-state="creating"]) {
+    animation: session-restarting 1.4s ease-in-out infinite;
+  }
+}
+@keyframes session-restarting { 50% { opacity: .35; } }

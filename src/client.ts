@@ -12,6 +12,7 @@ import { connectionDeliverySchema, type ConnectionDelivery } from "./protocol/co
 import { favoritesSchema, favoriteMutationSchema, type FavoriteTarget } from "./protocol/favorites.js";
 import { inventoryAliasesSchema } from "./protocol/inventory-aliases.js";
 import { projectSchema, projectTargetSchema, type Project, type ProjectTarget } from "./protocol/projects.js";
+import { projectReadReplySchema, projectReadSchema, type ProjectRead } from "./protocol/project-context.js";
 import { workspaceQuerySchema, workspaceReplySchema, type WorkspaceQuery, type WorkspaceReply } from "./protocol/machine-workspace-protocol.js";
 import { inspectionKindSchema, inspectionSnapshotSchema, type InspectionKind } from "./protocol/session-inspection-protocol.js";
 import { interactionSnapshotSchema, interactionResponseSchema, type InteractionResponse } from "./protocol/interaction-protocol.js";
@@ -103,6 +104,18 @@ export class AbrClient {
     const project = await this.request(`/api/project?${new URLSearchParams(query)}`, projectSchema);
     if (project.machineId !== query.machineId || project.cwd !== query.cwd) throw new Error("Project target mismatch");
     return project;
+  }
+
+  async readProject(input: ProjectRead) {
+    const target = projectReadSchema.parse(input);
+    const reply = await this.request("/api/project/read", projectReadReplySchema, target);
+    const { query } = target, { result } = reply;
+    if (reply.machineId !== target.machineId || reply.cwd !== target.cwd || result.kind !== query.kind ||
+        query.kind === "document" && result.kind === "document" && query.id !== result.document.id ||
+        query.kind === "issue" && result.kind === "issue" && query.issue !== result.issue.key && query.issue !== String(result.issue.id)) {
+      throw new Error("Project read target mismatch");
+    }
+    return reply;
   }
 
   async saveProject(input: Project) {

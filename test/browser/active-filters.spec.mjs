@@ -43,8 +43,11 @@ for (const width of [1440, 390, 320]) {
       await page.locator("#message").fill("Keep the current Payments draft.");
       await page.locator("#input-mode").click();
       await combinedFilters(page);
+      const filters = page.getByRole("group", { name: "Active session filters", exact: true });
+      const clear = name => filters.getByRole("button", { name: `Clear ${name} filter`, exact: true });
       const chips = page.locator("#active-filters .active-filter-chip:visible");
       await expect(chips).toHaveCount(4);
+      await expect(filters.getByRole("button")).toHaveCount(4);
       await expect(page.locator("#status-scope-label")).toHaveText("Working");
       await expect(page.locator("#age-scope-label")).toHaveText("Last 7 days");
       if (width > 820) await page.locator("#clear-machine-filter").hover();
@@ -60,17 +63,18 @@ for (const width of [1440, 390, 320]) {
         for (const chip of await chips.all()) expect((await chip.boundingBox()).height).toBeGreaterThanOrEqual(44);
       }
       await page.screenshot({ path: info.outputPath("active-filters-light.png") });
-      await page.locator("#clear-age-filter").click();
+      await clear("age").press("Enter");
+      await expect(page.locator("#filter-toggle")).toBeFocused();
       await expect(page.locator("#starred-filter")).toHaveAttribute("aria-pressed", "true");
       await expect(page.locator("#machine-filter")).toHaveAttribute("data-value", MACHINE);
       await expect(chips).toHaveCount(3);
-      await page.locator("#clear-starred-filter").click();
+      await clear("starred").click();
       await expect(page.locator(".session-card")).toHaveCount(1);
       await expect(chips).toHaveCount(2);
-      await page.locator("#clear-status-filter").click();
+      await clear("status").click();
       await expect(page.locator(".session-card")).toHaveCount(2);
       await expect(chips).toHaveCount(1);
-      await page.locator("#clear-machine-filter").click();
+      await clear("machine").click();
       await expect(page.locator(".session-card")).toHaveCount(3);
       await expect(page.locator("#active-filters")).toBeHidden();
       await expect(page.locator("#session-search")).toHaveValue("workspace");

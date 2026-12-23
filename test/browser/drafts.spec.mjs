@@ -86,13 +86,13 @@ test("a delayed delivery leaves the phone composer focused and usable after Send
   const input = page.locator("#message");
   await input.fill("First draft");
   await page.locator("#send").click();
-  const toast = page.locator("#toast");
-  await expect(toast).toBeVisible();
-  await expect(toast).toContainText("Delivery confirmation is delayed");
+  const status = page.locator(".local-message-error");
+  await expect(status).toHaveText("Confirming delivery");
+  await expect(page.locator("#toast")).toBeHidden();
   await expect(input).toBeFocused();
   await page.keyboard.insertText("Next draft");
   await expect(input).toHaveValue("Next draft");
-  const bounds = await toast.boundingBox();
+  const bounds = await status.boundingBox();
   expect(bounds.y + bounds.height).toBeLessThanOrEqual((await page.locator("#message-form").boundingBox()).y);
   await page.locator("#input-mode").click();
   await expect(page.locator("#input-mode")).toHaveAttribute("aria-pressed", "true");

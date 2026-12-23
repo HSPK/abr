@@ -1,5 +1,6 @@
-import { For, Index, Show, createEffect, createMemo, createRoot, createSignal, createSelector, on, type Accessor, type JSX, type Setter } from "solid-js";
+import { For, Index, Show, createEffect, createMemo, createRoot, createSignal, createSelector, createUniqueId, on, type Accessor, type JSX, type Setter } from "solid-js";
 import { textHint } from "../../shared/text-hint.ts";
+import { SearchInput } from "../../components/search-input.tsx";
 import { insert, render as mount } from "solid-js/web";
 import { secureMarkdownLinks } from "../../shared/markdown-fragment.ts";
 import { cleanText as safe, eventCategory, messageText, messageSpeaker, lifecycleEvent, findLiteralMatches, toolFieldFilename, messageReadState } from "../../domain/model.ts";
@@ -11,6 +12,7 @@ import { ImageMessage, MarkerImages } from "./message-images.tsx";
 import type { ReadMessageImage } from "./message-image-cache.ts";
 import { messageImages } from "../../../../extensions/copilot/message-images.mjs";
 import { Button, Icon, Modal } from "../../components/index.ts";
+import { CopyButton } from "../../components/copy-button.tsx";
 import { CompactNotice } from "../../components/compact-notice.tsx";
 import { openDialog, closeDialog, dialogOpen, onDialogClose } from "../../app/state.ts";
 import type { UIElements } from "../../shared/dom.ts";
@@ -26,9 +28,9 @@ import { MessageAvatar } from "./message-avatar.tsx";
 import { plainMathParts, type Formula, type FormulaFormat } from "./math-syntax.ts";
 import { MarkdownCache, retainPreviewBlocks } from "./markdown-cache.ts";
 import { FormulaCache } from "./math-cache.ts";
-import { MathFormula, formulaFor, exportFormula } from "./math.tsx";
+import { createMessageMath, formulaFor, exportFormula } from "./math.tsx";
 import type { MessageControls } from "../messages/controller.ts";
-import { InlineMessageEditor } from "../messages/panel.tsx";
+import { InlineMessageActions, InlineMessageEditor } from "../messages/panel.tsx";
 
 export interface RendererOptions {
   localLink?: (sessionId: string, href: string) => (() => void) | null;
@@ -42,6 +44,7 @@ export interface RendererOptions {
   onToolClose?: () => void;
   onMessageRetry?: (entry: TimelineItem) => void;
   onDismissUnconfirmed?: (commandId: string) => void;
+  onRetryDelivery?: (commandId: string, delivery: "rejected" | "unconfirmed") => void;
 }
 export interface UserMessageMarker extends UserMessageItem { time: { label: string; dateTime?: string } }
 export interface MarkerHandlers {
@@ -77,7 +80,7 @@ function retainMessageBlocks(previous: ChildNode[], next: ChildNode[]) {
   next[index] = before;
 }
 
-export function createRenderer(notify: (message: string) => void, { onAgentOpen, onToolOpen, onToolRead, onToolClose, onMessageRetry, onDismissUnconfirmed, readImage, localLink, running = () => false, reconnecting, liveProgress }: RendererOptions = {}) {
+export function createRenderer({ onAgentOpen, onToolOpen, onToolRead, onToolClose, onMessageRetry, onDismissUnconfirmed, onRetryDelivery, readImage, localLink, running = () => false, reconnecting, liveProgress }: RendererOptions = {}) {
   const detailId = "tool-dialog";
   const roots = new WeakMap<HTMLElement, RowRoot<TimelineItem>>();
   const messageContents = new WeakMap<HTMLElement, { text: Accessor<string>; automatic: Accessor<AutomaticInput | undefined> }>();
@@ -111,20 +114,21 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
     if (value !== undefined) element.textContent = safe(value);
     return element;
   }
-  async function copy(value: unknown, onError = notify) {
-    try { await copyText(safe(value)); }
-    catch { onError("Clipboard access was denied. Select and copy the text manually."); }
+  async function copy(value: unknown, onError?: (message: string) => void) {
+    try { await copyText(safe(value)); return true; }
+    catch { onError?.("Clipboard access was denied. Select and copy the text manually."); return false; }
   }
   async function copyFormula(formula: Formula, format: FormulaFormat) {
     let value: string;
     try { value = await exportFormula(formula, format); }
-    catch { notify("Could not export the formula."); return; }
-    await copy(value);
+    catch { return false; }
+    return copy(value);
   }
   function plainMessage(text: string) {
     const parts = plainMathParts(text);
     if (parts.length === 1 && typeof parts[0] === "string") return parts[0];
-    return parts.map(part => typeof part === "string" ? part : <MathFormula formula={part} cache={formulaCache} />);
+    const math = createMessageMath(formulaCache);
+    return parts.map(part => typeof part === "string" ? part : math(part));
   }
   function prepareMarkdown(item: TimelineItem) {
     if (item.speakerHeader || item.tool || item.agentTask || item.event.type !== "assistant.message") return false;
@@ -136,11 +140,12 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
   }
   function markdown(text: string, citations?: unknown, sessionId?: string) {
     const { fragment, tables: tableSources, formulas: mathSources } = markdownCache.read(text);
+    const math = createMessageMath(formulaCache);
     for (const placeholder of fragment.querySelectorAll("[data-abr-math]")) {
       const formula = mathSources.get(placeholder.getAttribute("data-abr-math") ?? "");
       placeholder.removeAttribute("data-abr-math");
       if (formula) {
-        const element = <MathFormula formula={formula} cache={formulaCache} />;
+        const element = math(formula);
         if (element instanceof HTMLElement) placeholder.replaceWith(element);
       }
     }
@@ -149,7 +154,7 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
     for (const pre of fragment.querySelectorAll("pre")) {
       const wrapper = node("div", "code-block");
       pre.replaceWith(wrapper);
-      const toolbar = <div class="code-toolbar"><span>Code</span><button type="button" class="copy-button" onClick={() => copy(pre.textContent)}>Copy code</button></div>;
+      const toolbar = <div class="code-toolbar"><span>Code</span><CopyButton class="copy-button" text label="Copy code" value={() => safe(pre.textContent)} /></div>;
       if (toolbar instanceof HTMLElement) wrapper.append(toolbar, pre);
     }
     for (const table of fragment.querySelectorAll("table")) {
@@ -157,15 +162,16 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
       table.removeAttribute("data-abr-table");
       const wrapper = node("div", "markdown-table");
       table.replaceWith(wrapper);
-      const button = <button type="button" class="copy-button table-copy" aria-label="Copy table" aria-description="Copy as Markdown"
-        onClick={() => {
-          if (source !== undefined) { void copy(source); return; }
+      const button = <CopyButton class="copy-button table-copy" label="Copy table" description="Copy as Markdown"
+        value={() => {
+          if (source !== undefined) return safe(source);
           const rows = [...table.rows].map(row => `| ${[...row.cells].map(cell =>
             (cell.textContent ?? "").trim().replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>")).join(" | ")} |`);
           if (rows.length) rows.splice(1, 0, `| ${[...table.rows[0]!.cells].map(() => "---").join(" | ")} |`);
-          void copy(rows.join("\n"));
-        }}><Icon name="copy" /></button>;
-      if (button instanceof HTMLElement) wrapper.append(table, button);
+          return safe(rows.join("\n"));
+        }} />;
+      wrapper.append(table);
+      insert(wrapper, button, null);
     }
     return [...fragment.childNodes];
   }
@@ -174,7 +180,7 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
       <span class="field-help message-load-note" data-state="loading" role="status" ref={textHint}>{message()}</span>
     }</Show>;
   }
-  function Speaker(props: EntryProps) {
+  function Speaker(props: EntryProps & { children?: JSX.Element }) {
     const speaker = createMemo(() => props.entry.speaker ?? messageSpeaker(props.entry));
     const timestamp = createMemo(() => props.entry.event.timestamp);
     const time = () => {
@@ -184,6 +190,7 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
     return <><MessageAvatar speaker={speaker()} /><div class="event-header"><div class="sender-line">
       <h3 class="event-label">{safe(speaker().name)}</h3>
       <time dateTime={timestamp()}>{time()}</time>
+      {props.children}
       <MessageLoading entry={props.entry} />
       <Show when={props.entry.localStatus}><span class="local-message-status" role="status" data-command-id={props.entry.localCommandId}>{props.entry.localStatus}</span></Show>
       <Show when={props.entry.localDeliveryUnconfirmed}>
@@ -193,23 +200,29 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
           data-state={props.entry.localDeliveryState ?? "confirming"}
           title={props.entry.localDeliveryState === "rejected" ? safe(props.entry.localDeliveryError ?? "No message was sent.") : props.entry.localDeliveryState === "unconfirmed"
             ? (props.entry.localDeliveryError
-              ? `${safe(props.entry.localDeliveryError)} Check native history before retrying.`
-              : "Delivery was not confirmed. Check native history before retrying.")
+              ? `${safe(props.entry.localDeliveryError)} Retry checks the receipt without resending.`
+              : "Delivery was not confirmed. Retry checks the receipt without resending.")
             : "Delivery is not yet confirmed. Your message is kept here while its receipt is checked automatically. Do not send it again."}
           data-command-id={props.entry.localCommandId}
         >
           {props.entry.localDeliveryState === "rejected" ? "Not sent" : props.entry.localDeliveryState === "unconfirmed" ? "Delivery unconfirmed" : "Confirming delivery"}
         </span>
         <Show when={(props.entry.localDeliveryState === "unconfirmed" || props.entry.localDeliveryState === "rejected") && props.entry.localCommandId && onDismissUnconfirmed}>
-          <button
-            type="button"
-            class="local-message-dismiss"
-            data-command-id={props.entry.localCommandId}
-            aria-label={props.entry.localDeliveryState === "rejected" ? "Dismiss unsent message" : "Dismiss unconfirmed message"}
-            onClick={() => onDismissUnconfirmed?.(props.entry.localCommandId!)}
-          >
-            Dismiss
-          </button>
+          <div class="local-message-actions">
+            <Button class="button text-button compact local-message-dismiss" data-command-id={props.entry.localCommandId}
+              aria-label={props.entry.localDeliveryState === "rejected" ? "Dismiss unsent message" : "Dismiss unconfirmed message"}
+              onClick={() => onDismissUnconfirmed?.(props.entry.localCommandId!)}>
+              Dismiss
+            </Button>
+            <Show when={onRetryDelivery}>
+              <Button class="button text-button compact local-message-retry" data-command-id={props.entry.localCommandId}
+                aria-label={props.entry.localDeliveryState === "rejected" ? "Retry unsent message" : "Retry delivery check"}
+                aria-description={props.entry.localDeliveryState === "unconfirmed" ? "Check the receipt without resending." : undefined}
+                onClick={() => onRetryDelivery?.(props.entry.localCommandId!, props.entry.localDeliveryState === "rejected" ? "rejected" : "unconfirmed")}>
+                Retry
+              </Button>
+            </Show>
+          </div>
         </Show>
       </Show>
     </div><Show when={!props.entry.speakerHeader && props.entry.event.type === "user.message" && !props.entry.isUserMessage}><span class="agent-label">Agent input</span></Show></div></>;
@@ -250,6 +263,8 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
     const content = createMemo(() => safe(rawContent()));
     const checkAutomatic = createMemo(() => props.entry.isUserMessage && !props.entry.localCommandId);
     const automatic = createMemo(() => checkAutomatic() ? automaticInput(content()) : undefined);
+    const controls = createMemo(() => messageControls()?.editing(props.entry.event) ? messageControls() : undefined);
+    const formId = createUniqueId();
     const showHeader = () => !assistant() || props.entry.showAssistantHeader !== false;
     const context = () => props.entry.ownerAgent?.description ?? props.entry.event.data.agentDescription;
     const readState = () => {
@@ -261,14 +276,17 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
       data-sequence={props.entry.sequence} data-entry-key={props.entry.key}
       data-speaker={assistant() ? props.entry.event.data.agentId ? "subagent" : "copilot" : props.entry.isUserMessage ? "user" : "agent"}
       data-user-message={props.entry.isUserMessage ? "true" : undefined}>
-      <Show when={showHeader()}><Speaker entry={props.entry} /></Show>
+      <Show when={showHeader()}><Speaker entry={props.entry}>
+        <Show when={controls()}>{controller => <InlineMessageActions controller={controller()} formId={formId} />}</Show>
+      </Speaker></Show>
       <Show when={context() && !props.entry.ownerAgent?.toolCallId && showHeader()}><p class="subagent-context">{safe(context())}</p></Show>
-      <Show when={messageControls()?.editing(props.entry.event)} fallback={<Show when={automatic()} fallback={<Show when={assistant()} fallback={
+      <Show when={controls()?.view.mode === "rewind-edit"} fallback={<Show when={automatic()} fallback={<Show when={assistant()} fallback={
         <Show when={readImage && messageImages(props.entry.event.data).length} fallback={<pre class="event-content">{plainMessage(content())}</pre>}>
           <ImageMessage entry={props.entry} text={props.entry.event.data.content === "" ? "" : content()} renderText={plainMessage} read={readImage!} />
         </Show>}><MarkdownBody entry={props.entry} text={content()} /></Show>}>
         {input => <Notice entry={props.entry} input={input()} />}
-      </Show>}><InlineMessageEditor controller={messageControls()!} /></Show>
+      </Show>}><InlineMessageEditor controller={controls()!} formId={formId} /></Show>
+      <Show when={controls()?.view.error}>{error => <p class="notice danger inline-message-error" role="alert">{error()}</p>}</Show>
       <Show when={readState()}>{state => <><p class="field-help message-load-note" data-state={state().state}>{state().message}</p>
         <Show when={state().retry && onMessageRetry}><button type="button" class="button text-button compact message-detail-retry" onClick={() => onMessageRetry?.(props.entry)}>Retry message</button></Show></>}</Show>
     </article>;
@@ -593,7 +611,7 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
   }}>
     <DetailSurface>
       <div id="tool-dialog-find" class="tool-dialog-find" hidden={!searchField()}>
-        <input ref={findInput} id="tool-find-input" class="tool-find-input" type="search" maxLength="256" autocomplete="off" spellcheck={false}
+        <SearchInput ref={findInput} id="tool-find-input" class="tool-find-input" maxLength="256"
           value={query()} placeholder={`Find in ${searchField()}`} aria-label={`Find in ${searchField()}`}
           onInput={event => { setQuery(event.currentTarget.value); setMatchIndex(0); revealMatch(); }}
           onKeyDown={event => { if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); if (!event.repeat) moveMatch(event.shiftKey ? -1 : 1); } }} />

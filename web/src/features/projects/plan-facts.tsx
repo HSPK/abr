@@ -4,7 +4,7 @@ import { projectHealth, type ProjectDocument, type ProjectPlan } from "../../../
 import { Button, Icon } from "../../components/index.ts";
 import { DeferredSelect } from "../../components/select-control.tsx";
 import { stabilizeMenuPointer } from "../../shared/menu-pointer.ts";
-import { PlanDialog } from "./plan-section.tsx";
+import { PlanDialog, PlanEditorActions } from "./plan-section.tsx";
 import type { PlanningProps } from "./plan.ts";
 import "./plan-facts.css";
 
@@ -76,12 +76,9 @@ export function PlanEditor(props: {
       }>
         <span role="alert">{confirm() === "discard" ? "Discard unsaved edits?" : `Delete ${props.kind}?`}</span>
       </Show>
-      <Button class="button text-button" type="button" disabled={saving()} onClick={cancel}>Cancel</Button>
-      <Button class="button primary"
-        type="submit" disabled={confirm() !== "discard" && (locked() || !confirm() && props.invalid)}
-        aria-label={`${confirm() === "delete" ? "Confirm delete" : action()} ${props.kind}`}>
-        {action()}
-      </Button>
+      <PlanEditorActions cancel={cancel} cancelDisabled={saving()} confirm="submit" action={action()}
+        confirmDisabled={confirm() !== "discard" && (locked() || !confirm() && props.invalid)}
+        ariaLabel={`${confirm() === "delete" ? "Confirm delete" : action()} ${props.kind}`} />
     </div>
   </form>;
   return <PlanDialog id={`project-${props.kind}-dialog`} title={`${props.remove ? "Edit" : "New"} ${props.kind}`}

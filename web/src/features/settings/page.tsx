@@ -4,7 +4,7 @@ import { SelectControl } from "../../components/select-control.tsx";
 import { bindSearchTimeZone, searchTimeZone, searchTimeZones } from "./search-time-zone.ts";
 import { view, type ModelOption } from "../../app/state.ts";
 import { pwaView } from "../pwa/platform.ts";
-import { confirmSessionClose, setConfirmSessionClose } from "../sessions/close-confirmation.tsx";
+import { closePreferenceError, confirmSessionClose, setConfirmSessionClose } from "../sessions/close-confirmation.tsx";
 import { SessionLaunchSettingsPanel } from "../sessions/launch-settings.tsx";
 import { activeDraft } from "../sessions/conversation-drafts.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
@@ -59,7 +59,8 @@ function LauncherSettings(props: { actions: ApplicationActions }) {
 }
 
 export function SettingsPage(props: { actions: () => ApplicationActions }) {
-  const setTimeZone = bindSearchTimeZone(message => props.actions().notify(message));
+  const [zoneError, setZoneError] = createSignal("");
+  const setTimeZone = bindSearchTimeZone(setZoneError);
   const https = location.protocol === "https:";
   const connection = () => view.connection.connected ? "connected" : view.connection.reconnecting ? "reconnecting" : "offline";
   const installHelp = () => {
@@ -92,14 +93,17 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
 
         <SettingsSection id="settings-sessions-heading" title="Sessions">
           <Show when={view.page === "settings" && view.machine.all.length}><LauncherSettings actions={props.actions()} /></Show>
-          <PreferenceRow label="Search result time zone" for="search-time-zone">
+          <PreferenceRow label="Search result time zone" for="search-time-zone"
+            description={<Show when={zoneError()}><p class="field-help" role="alert">{zoneError()}</p></Show>}>
             <SelectControl id="search-time-zone" label="Search result time zone" options={searchTimeZones}
               value={searchTimeZone()} onChange={setTimeZone} contentClass="form-select-menu" />
           </PreferenceRow>
           <label class="preference-row">
-            <span class="preference-label">Confirm before closing a session</span>
-            <input type="checkbox" role="switch" checked={confirmSessionClose()}
-              onChange={event => setConfirmSessionClose(event.currentTarget.checked, props.actions().notify)} />
+            <span class="preference-copy"><span class="preference-label">Confirm before closing a session</span>
+              <Show when={closePreferenceError()}><span class="field-help" role="alert">{closePreferenceError()}</span></Show>
+            </span>
+            <input type="checkbox" role="switch" checked={confirmSessionClose()} aria-label="Confirm before closing a session"
+              onChange={event => setConfirmSessionClose(event.currentTarget.checked)} />
           </label>
         </SettingsSection>
 
@@ -111,7 +115,7 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
           </PreferenceRow>
           <PreferenceRow label="Install abr"
             description={<Show when={installHelp()}>{help => <p class="field-help">{help()}</p>}</Show>}>
-            <Button id="install-app" class="button secondary" disabled={pwaView.installed || (!pwaView.secure && !pwaView.ios)}
+            <Button id="install-app" class="button secondary" disabled={pwaView.installed || !pwaView.canPrompt}
               onClick={() => void props.actions().pwa.install()}>
               <Icon name={pwaView.installed ? "check" : "plus"} />
               <span>{pwaView.installed ? "Installed" : "Install app"}</span>

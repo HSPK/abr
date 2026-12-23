@@ -4,6 +4,7 @@ import { textHint } from "../../shared/text-hint.ts";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import { createStore, reconcile } from "solid-js/store";
 import { Button, EmptyState, Icon } from "../../components/index.ts";
+import { HeaderTrail } from "../../components/header-trail.tsx";
 import { InventorySidebar, InventoryToolbar } from "../../components/inventory.tsx";
 import { PaneResize } from "../../components/pane-resize.tsx";
 import { view } from "../../app/state.ts";
@@ -43,10 +44,10 @@ export function SessionPanelHeading(props: {
   trailing?: JSX.Element;
 }) {
   const conversation = props.kind === "conversation";
+  const title = <Dynamic component={conversation ? "h1" : "h2"} class="session-panel-title" title={props.path} aria-label={props.label}
+    ref={element => { if (!conversation) textHint(element); }}>{props.children}</Dynamic>;
   return <div class="session-panel-identity" classList={{ "conversation-identity": conversation }}>
-    {props.leading}
-    <Dynamic component={conversation ? "h1" : "h2"} class="session-panel-title" title={props.path} aria-label={props.label}
-      ref={element => { if (!conversation) textHint(element); }}>{props.children}</Dynamic>
+    {conversation ? <HeaderTrail class="conversation-trail">{props.leading}{title}</HeaderTrail> : title}
     <Show when={props.showPicker !== false}>
       <SessionPanelChoice actions={props.actions} id={conversation ? "message-panel-choice" : "session-tools-choice"} />
     </Show>

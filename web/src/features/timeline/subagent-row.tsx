@@ -1,7 +1,7 @@
 import { Show, createMemo } from "solid-js";
 import { cleanText as safe, type TimelineItem } from "../../domain/model.ts";
+import { agentElapsed, agentProgressState, agentTiming } from "../../shared/agent-progress.ts";
 import { useSecondClock } from "../../shared/clock.ts";
-import { formatElapsedHMS } from "../../shared/format.ts";
 import { ActivityMarker } from "./activity-row.tsx";
 
 function singleLine(value: unknown): string {
@@ -16,26 +16,16 @@ export function SubagentRow(props: {
   const agent = () => props.entry.agentTask!;
   const label = createMemo(() => safe(agent().label));
   const state = createMemo(() => agent().state);
-  const working = () => state() === "Working";
+  const progressState = () => agentProgressState(state());
+  const working = () => progressState() === "running";
   const now = useSecondClock(() => working() && (props.active ? props.active() : true));
 
-  const runningSince = createMemo(() => working() ? Date.parse(agent().startedAt ?? props.entry.event.timestamp) : NaN);
-  const elapsedText = createMemo(() => {
-    if (working()) {
-      const startMs = runningSince();
-      return Number.isFinite(startMs) ? formatElapsedHMS(Math.max(0, now() - startMs)) : "";
-    }
+  const timing = createMemo(() => {
     const current = agent();
-    if (typeof current.durationMs === "number" && Number.isFinite(current.durationMs) && current.durationMs >= 0) {
-      return formatElapsedHMS(current.durationMs);
-    }
-    const startMs = Date.parse(current.startedAt ?? "");
-    const endMs = Date.parse(current.endedAt ?? "");
-    if (Number.isFinite(startMs) && Number.isFinite(endMs)) {
-      return formatElapsedHMS(Math.max(0, endMs - startMs));
-    }
-    return "";
+    const times = working() ? { startedAt: current.startedAt ?? props.entry.event.timestamp } : current;
+    return agentTiming(progressState(), times, "clamp");
   });
+  const elapsedText = createMemo(() => agentElapsed(timing(), now));
 
   const progressText = createMemo(() => {
     const current = agent();
@@ -50,13 +40,6 @@ export function SubagentRow(props: {
   });
 
   const summary = createMemo(() => `${label()}, ${safe(state())}${progressText() ? `, ${progressText()}` : ""}`);
-
-  const progressState = () => {
-    if (state() === "Working") return "running";
-    if (state() === "Completed") return "completed";
-    if (state() === "Failed") return "failed";
-    return "pending";
-  };
 
   return <div class="activity-entry subagent-task" data-sequence={props.entry.sequence} data-entry-key={props.entry.key}
     data-agent-id={agent().id} data-agent-status={state()} data-progress={progressState()}>

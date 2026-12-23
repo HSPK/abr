@@ -2,8 +2,10 @@ import { For, Show, createEffect, createMemo, createSelector, createSignal, mapA
 import { issueKey, issuePriorities, type Project, type ProjectIssue, type ProjectTarget } from "../../../../src/protocol/projects.ts";
 import { view, setView } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
+import { ActiveFilterChips, RemovableChip } from "../../components/chips.tsx";
 import { Button, EmptyState, Icon, LoadingPlaceholder } from "../../components/index.ts";
 import { createInventoryFold, InventoryRow, inventoryScrollEdges, toggleInventorySection } from "../../components/inventory.tsx";
+import { SessionIndicator } from "../../components/session-indicator.tsx";
 import { groupSessionProjects } from "../../domain/project-groups.ts";
 import { sessionIndicator } from "../../domain/model.ts";
 import { sameOrder } from "../../shared/inventory-reorder.ts";
@@ -253,13 +255,11 @@ export function IssueInventory(props: {
     () => { viewport.scrollTop = 0; }, { defer: true }));
 
   return <>
-    <div class="active-filters" role="group" aria-label="Active issue filters" hidden={!scopes().length}>
-      <For each={scopes()}>{scope => <Button class="button chip chip-hit-area active-filter-chip"
-        aria-label={`Clear issue ${scope.name} filter`} onClick={() => {
-          setView("issueSidebar", { [scope.name]: scope.clear });
-          document.getElementById("filter-toggle")?.focus({ preventScroll: true });
-        }}><span>{scope.text}</span><Icon name="close" /></Button>}</For>
-    </div>
+    <ActiveFilterChips label="Active issue filters" hidden={!scopes().length}>
+      <For each={scopes()}>{scope => <RemovableChip variant="filter"
+        label={`Clear issue ${scope.name} filter`} returnFocusId="filter-toggle"
+        onRemove={() => setView("issueSidebar", { [scope.name]: scope.clear })}><span>{scope.text}</span></RemovableChip>}</For>
+    </ActiveFilterChips>
     <div class="registry-scroll" ref={el => {
       viewport = el;
       inventoryScrollEdges(el, offset => setView("issueSidebar", "scroll", offset));
@@ -307,7 +307,7 @@ export function IssueInventory(props: {
               selected={selected(`/i/${id}`)}
               leadingAction={<QuickIssueStatus issue={issue()} disabled={false}
                 change={(status, note) => void inventory.changeStatus(key, issue(), status, note)} />}
-              meta={<Show when={indicator()}>{dot => <span class="session-indicator" role="img" data-state={dot().state} aria-label={dot().label} />}</Show>}
+              meta={<Show when={indicator()}>{dot => <SessionIndicator state={dot().state} label={dot().label} />}</Show>}
               action={action?.()}
               onClick={() => props.open(key, id, assigned())} />;
           }

@@ -137,7 +137,7 @@ export function bindEvents(context: EventContext) {
   const setSessionFilter: ApplicationActions["setSessionFilter"] = (kind, value) => {
     if (kind === "reset") return clearFilters();
     if (kind === "starred") {
-      state.starredOnly = !state.starredOnly;
+      state.starredOnly = value === "all" ? false : !state.starredOnly;
       updateFilters();
       return;
     }
@@ -163,19 +163,6 @@ export function bindEvents(context: EventContext) {
     setView("sessionQuery", ""); state.machineFilter = machine; state.tagFilter = "";
     state.status = "all";
     state.starredOnly = false; state.sessionAge = "all"; updateFilters();
-  }
-  for (const [name, clear] of Object.entries({
-    status: () => { state.status = "all"; },
-    machine: () => { state.machineFilter = "all"; },
-    tag: () => { state.tagFilter = ""; },
-    starred: () => { state.starredOnly = false; },
-    age: () => { state.sessionAge = "all"; },
-  })) {
-    ui[`clear-${name}-filter`].addEventListener("click", () => {
-      clear();
-      updateFilters();
-      ui["filter-toggle"].focus({ preventScroll: true });
-    });
   }
   ui["more-sessions"].addEventListener("click", () => { state.visibleSessions += SESSION_PAGE_SIZE; renderSessions(); });
   ui["more-machines"].addEventListener("click", () => { state.visibleMachines += SESSION_PAGE_SIZE; renderMachines(); });

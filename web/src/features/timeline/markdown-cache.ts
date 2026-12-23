@@ -2,7 +2,7 @@ import { Renderer } from "marked";
 import { markdownFragment } from "../../shared/markdown-fragment.ts";
 import { commandId } from "../../shared/command-id.ts";
 import { BoundedCache } from "./state.ts";
-import { mathExtension, FORMULAS_PER_MESSAGE, type Formula } from "./math-syntax.ts";
+import { mathExtension, type Formula } from "./math-syntax.ts";
 
 interface Template {
   fragment: DocumentFragment;
@@ -31,7 +31,6 @@ export class MarkdownCache {
       const tables = new Map<string, string>(), formulas = new Map<string, Formula>();
       // Only messages with possible math delimiters need a message-bound extension.
       const extension = /[\[$]|\\\(/.test(text) ? mathExtension(formula => {
-        if (formulas.size >= FORMULAS_PER_MESSAGE) return `<code>${formula.latex.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</code>`;
         const id = commandId();
         formulas.set(id, formula);
         return `<span data-abr-math="${id}"></span>`;

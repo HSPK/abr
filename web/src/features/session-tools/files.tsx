@@ -5,10 +5,11 @@ import { view, isConversationPage } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { createFileWorkspace } from "../machines/file-workspace.ts";
 import { FileTree } from "../machines/file-tree.tsx";
-import { FileToolbar, FileViewSwitch } from "../machines/file-toolbar.tsx";
+import { FileNavigation, FileToolbar, FileViewSwitch } from "../machines/file-toolbar.tsx";
+import { FilePaneNote } from "../machines/file-pane-note.tsx";
 import { FileActionsMenu } from "../machines/file-actions-menu.tsx";
 import { createFileUploader } from "../machines/file-upload.ts";
-import { FileUploadBar, FileUploadOverlay } from "../machines/file-upload-bar.tsx";
+import { createUploadPicker, FileUploadBar, FileUploadOverlay } from "../machines/file-upload-bar.tsx";
 import { fileName, fileTreeStatus } from "../machines/file-model.ts";
 import { FileIcon } from "../machines/file-icon.tsx";
 import { FilePreview } from "../machines/file-preview.tsx";
@@ -47,8 +48,6 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
   let container!: HTMLDivElement;
   let footerHost!: HTMLDivElement;
   let findHost!: HTMLSpanElement;
-  let uploadInput!: HTMLInputElement;
-  let uploadDir = "";
   let refreshGitStatus: (() => void) | undefined;
   let restored = false, disposed = false, openVersion = 0;
   const cache = sessionFileReads(machineId);
@@ -87,11 +86,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
     enabled: () => active() && !model.changingRoot(),
     onUploaded: () => refreshGitStatus?.(),
   });
-  function pickUpload(path: string) {
-    uploadDir = path;
-    uploadInput.value = "";
-    uploadInput.click();
-  }
+  const uploadPicker = createUploadPicker(uploader.uploadFiles, model.root);
   createEffect(on(active, enabled => {
     model.activate(enabled);
     if (enabled) {
@@ -259,28 +254,18 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
       trailing={<span ref={findHost} class="file-find-host" />}>
       <Button type="button" class="button icon-button" aria-label={sidebarVisible() ? "Hide file sidebar" : "Show file sidebar"}
         aria-expanded={sidebarVisible()} aria-controls="session-file-list" onClick={toggleSidebar}><Icon name="sidebar" /></Button>
-      <Button type="button" class="button icon-button" aria-label="Back folder" disabled={!model.canBack() || model.changingRoot()}
-        onClick={() => void navigate(-1)}><Icon name="back" /></Button>
-      <Button type="button" class="button icon-button" aria-label="Forward folder" disabled={!model.canForward() || model.changingRoot()}
-        onClick={() => void navigate(1)}><Icon name="forward" /></Button>
-      <Button type="button" class="button icon-button" aria-label="Session working folder" disabled={model.changingRoot()}
-        onClick={() => void changeFolder(cwd())}><Icon name="home" /></Button>
+      <FileNavigation model={model} navigate={navigate} home={() => void changeFolder(cwd())} homeLabel="Session working folder" />
     </FileToolbar>
-    <Show when={model.error() && !sidebarError()}><p class="file-pane-note" role="alert">{model.error()}</p></Show>
+    <Show when={model.error() && !sidebarError()}><FilePaneNote role="alert">{model.error()}</FilePaneNote></Show>
     <FileUploadBar uploader={uploader} />
     <div ref={footerHost} class="session-files-status-host" />
     <div ref={container} class="session-files-body" style={{ "--session-file-list-width": `${size.width()}px` }}
       data-dragging={uploader.dragging() ? "true" : undefined}
       onDragOver={uploader.onDragOver} onDragLeave={uploader.onDragLeave} onDrop={uploader.onDrop}>
-      <input ref={uploadInput} type="file" multiple class="visually-hidden" tabIndex={-1} aria-label="Upload files"
-        onChange={event => {
-          const files = event.currentTarget.files;
-          if (files?.length) uploader.uploadFiles(uploadDir || model.root(), files);
-          event.currentTarget.value = "";
-        }} />
+      {uploadPicker.input}
       <aside id="session-file-list" class="session-files-list" aria-label={mode() === "changes" ? "Changed files" : "Repository files"} aria-busy={changesLoading()}>
         <Show when={mode() === "changes"} fallback={<FileTree model={model} active={active() && sidebarVisible()} openFile={path => void open(path)}
-          pinFile={pinFile} setRoot={path => void changeFolder(path)} uploadTo={pickUpload}
+          pinFile={pinFile} setRoot={path => void changeFolder(path)} uploadTo={uploadPicker.pick}
           createFolder={path => uploader.openNewFolder(path)} dropTarget={uploader.dropTarget()}
           status={path => decorations().get(path)} />}>
           <FileActionsMenu model={model} surface={{ class: "session-change-list" }}>

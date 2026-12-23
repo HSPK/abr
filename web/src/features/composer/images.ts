@@ -4,6 +4,7 @@ import type { Session } from "../../../../src/protocol.ts";
 import { binaryBytes, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_IMAGE_EDGE, type ImageAttachment } from "../../../../extensions/copilot/image-input.mjs";
 import { draftKey, type SessionTarget } from "../../app/runtime-state.ts";
 import { commandId } from "../../shared/command-id.ts";
+import { transferImages } from "../../shared/image-transfer.ts";
 import { imageToken } from "../../../../extensions/copilot/message-images.mjs";
 
 interface DraftImage { id: string; url: string; attachment: ImageAttachment }
@@ -15,24 +16,6 @@ export const [imageView, setImageView] = createStore({
 });
 const canvasBlob = (canvas: HTMLCanvasElement, type: string, quality?: number) =>
   new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("Cannot encode this image.")), type, quality));
-
-export function isImageFile(file: File): boolean {
-  return file.type.startsWith("image/") ||
-    (!file.type && /\.(png|jpe?g|webp|gif|bmp|avif|heic|heif|tiff?|svg|ico|jfif)$/i.test(file.name));
-}
-
-function transferImages(data: DataTransfer | null): File[] {
-  if (!data) return [];
-  const direct = [...data.files].filter(isImageFile);
-  if (direct.length) return direct;
-  const files: File[] = [];
-  for (const item of [...(data.items ?? [])]) {
-    if (item.kind !== "file") continue;
-    const file = item.getAsFile();
-    if (file && isImageFile(file)) files.push(file);
-  }
-  return files;
-}
 
 async function decodeImage(file: File): Promise<DecodedImage> {
   if (typeof createImageBitmap === "function") {
@@ -148,6 +131,7 @@ export class ImageDrafts {
     const supported = Boolean(local || session && supportsImages(session, modelId));
     if (key === this.key && ready === this.ready && supported === this.supported && this.drafts.get(key) === this.publishedItems) return;
     if (key !== this.key) {
+      this.notice("");
       this.epoch++;
       this.discardPending(this.key);
       this.key = key;
@@ -221,13 +205,13 @@ export class ImageDrafts {
     if (target && files?.length) void this.add([...files], draftKey(target));
   }
   paste(event: ClipboardEvent) {
-    const files = transferImages(event.clipboardData);
-    if (!files.length) return;
-    event.preventDefault();
-    void this.add(files, this.key);
+    return this.addTransfer(event, event.clipboardData);
   }
   drop(event: DragEvent) {
-    const files = transferImages(event.dataTransfer);
+    return this.addTransfer(event, event.dataTransfer);
+  }
+  private addTransfer(event: Event, data: DataTransfer | null) {
+    const files = transferImages(data);
     if (!files.length) return false;
     event.preventDefault();
     void this.add(files, this.key);
@@ -303,6 +287,7 @@ export class ImageDrafts {
     if (removed.url) URL.revokeObjectURL(removed.url);
     const next = items.filter(image => image !== removed);
     if (next.length) this.drafts.set(this.key, next); else this.drafts.delete(this.key);
+    this.notice("");
     this.publish(); this.changed();
   }
   restore(target: SessionTarget, attachments: ImageAttachment[] | undefined) {
@@ -316,7 +301,12 @@ export class ImageDrafts {
     for (const image of this.drafts.get(key) ?? []) if (image.url) URL.revokeObjectURL(image.url);
     this.drafts.delete(key);
   }
-  take(target: SessionTarget) { this.removeDraft(draftKey(target)); this.publish(); }
+  take(target: SessionTarget) {
+    const key = draftKey(target);
+    if (key === this.key) this.notice("");
+    this.removeDraft(key);
+    this.publish();
+  }
   clear() {
     this.epoch++; this.key = ""; this.pickerTarget = null;
     for (const key of this.drafts.keys()) this.removeDraft(key);

@@ -45,6 +45,58 @@ async function expectUnscrollableMath(page) {
   }))).toBe(true);
 }
 
+const derivation = [
+  Array.from({ length: 63 }, (_, i) => `$r_{${i}}$`).join(", "),
+  String.raw`\[\boxed{A_i^{(3)}=(r_i-p)-\lambda(C_i-\bar C)}\]`,
+  "### 4.1 从 Constrained Optimization 推导",
+  String.raw`假设我们的真实目标是：
+\[\max_\theta\mathbb E[r]\]
+满足：
+\[\mathbb E[C]\le B\]
+构造 Lagrangian：
+\[\mathcal L(\theta,\lambda)=\mathbb E[r]-\lambda(\mathbb E[C]-B)\]
+其中：
+\[\lambda\ge0\]
+固定 \(\lambda\) 后：
+\[\boxed{ \max_\theta\mathbb E[r-\lambda C] }\]
+这里的 \(\lambda\) 可以解释为影子价格。`,
+].join("\n\n");
+
+for (const touch of [false, true]) test.describe(`long replies on ${touch ? "mobile" : "desktop"}`, () => {
+  if (touch) test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  test("inline and display math still render after the first 64 formulas", async ({ page, request, context }, info) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await login(page, request, derivation);
+    const math = page.locator(".markdown .math-formula");
+    await expect(math).toHaveCount(71);
+    await math.last().scrollIntoViewIfNeeded();
+    await expect(math.locator(".katex")).toHaveCount(71);
+    await expect(math.locator(".katex-display")).toHaveCount(6);
+    await expect(math.nth(68).locator(".katex-html")).toHaveText("λ");
+    await expectUnscrollableMath(page);
+    await page.screenshot({ path: info.outputPath("derivation.png"), fullPage: true });
+    const boxed = math.nth(69);
+    if (touch) await boxed.locator(".katex-html").tap();
+    else await boxed.hover();
+    await boxed.getByRole("button", { name: "Formula actions" }).click();
+    await page.getByRole("menuitem", { name: "Copy formula as LaTeX" }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(String.raw`\boxed{ \max_\theta\mathbb E[r-\lambda C] }`);
+  });
+});
+
+test("scrolling back loads deferred user formulas without converting literal code", async ({ page, request }) => {
+  await login(page, request, "Assistant text without formulas");
+  await control(request, "events", { type: "user.message", prefix:
+    "$r$ ".repeat(64) + " `$code$` $x^2$\n\n" + "Text\n".repeat(120) + "\n\\[y^2\\]\n\n" });
+  const user = page.locator(".event.user").last();
+  const math = user.locator(".math-formula");
+  await expect(math).toHaveCount(66);
+  await expect(math.last().locator(".katex-display")).toBeVisible();
+  await math.nth(64).scrollIntoViewIfNeeded();
+  await expect(math.nth(64).locator(".katex")).toBeVisible();
+  await expect(user).toContainText("`$code$`");
+});
+
 for (const type of ["assistant.message", "user.message"]) test(`${type} formulas flow without scroll containers and resize without clipping`, async ({ page, request }) => {
   const source = `Short inline \\(r_i^2\\) stays in the text.\n\n${sample}\n\n` +
     `Long inline \\(${Array.from({ length: 30 }, (_, index) => `x_{${index}}`).join("+")}\\).\n\n` +

@@ -342,7 +342,11 @@ export class SessionLauncher {
       await this.syncDirectory(directory);
     }
     const env = this.environment();
+    const instructions = resolve(import.meta.dirname, "../../docs/session-context");
     const bridgeEnv = { ABR_HOME: this.home, COPILOT_HOME: this.nativeHome,
+      ...(!instructions.includes(",") && {
+        COPILOT_CUSTOM_INSTRUCTIONS_DIRS: [env.COPILOT_CUSTOM_INSTRUCTIONS_DIRS, instructions].filter(Boolean).join(","),
+      }),
       PATH: [dirname(process.execPath), env.PATH ?? process.env.PATH ?? ""].join(delimiter) };
     Object.assign(env, bridgeEnv);
     checkDeadline();

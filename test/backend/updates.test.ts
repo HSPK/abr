@@ -11,7 +11,7 @@ import { newer, updateRequest } from "../../dist/protocol/updates.js";
 import { version } from "../../dist/shared/version.js";
 import { switchRuntime } from "../../dist/updates/activate.js";
 import { UpdateCoordinator } from "../../dist/updates/coordinator.js";
-import { parseRelease, verifiedArchive } from "../../dist/updates/release.js";
+import { downloadRuntime, parseRelease, verifiedArchive } from "../../dist/updates/release.js";
 import { manualUpdate } from "../../dist/updates/runtime.js";
 
 const file = { name: "abr-runtime.tar.gz", digest: `sha256:${createHash("sha256").update("abc").digest("hex")}`, size: 3 };
@@ -28,6 +28,37 @@ test("stable release selection compares numeric versions and verifies exact down
   await assert.rejects(verifiedArchive(release, new Response("abd")), /checksum/);
   await assert.rejects(verifiedArchive(release, new Response("abcd")), /size/);
   await assert.rejects(verifiedArchive(release, new Response(null, { status: 404 })), /404/);
+});
+
+test("a timeout mid-download retries the same release from scratch with a fresh signal", async t => {
+  const signals: AbortSignal[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, options: { signal: AbortSignal }) => {
+    assert.equal(url, "https://github.com/HSPK/abr/releases/download/v9.10.0/abr-runtime.tar.gz");
+    signals.push(options.signal);
+    if (signals.length > 1) return new Response("abc");
+    return new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new Uint8Array([97])); },
+      pull(controller) { controller.error(new DOMException("timeout", "TimeoutError")); },
+    }));
+  });
+  assert.equal((await downloadRuntime(release)).toString(), "abc");
+  assert.equal(signals.length, 2);
+  assert.notEqual(signals[0], signals[1]);
+});
+
+test("repeated download timeouts stop after one retry and report the failed stage", async t => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => { throw new DOMException("timeout", "TimeoutError"); });
+  await assert.rejects(downloadRuntime(release), /Runtime download timed out/);
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
+test("a transient gateway failure can retry but a bad digest or missing release cannot", async t => {
+  const responses = [new Response(null, { status: 503 }), new Response("abc"), new Response("abd"), new Response(null, { status: 404 })];
+  const fetch = t.mock.method(globalThis, "fetch", async () => responses.shift());
+  assert.equal((await downloadRuntime(release)).toString(), "abc");
+  await assert.rejects(downloadRuntime(release), /checksum/);
+  await assert.rejects(downloadRuntime(release), /404/);
+  assert.equal(fetch.mock.callCount(), 4);
 });
 
 test("failed health check restores the previous service drop-in before restarting", async t => {

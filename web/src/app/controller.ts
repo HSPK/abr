@@ -60,12 +60,12 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   const renderRefresh = () => setView("refreshing", state.manualRefresh);
   const inventoryRequest = new InventoryRequest(state, request, renderRefresh, () => requestSync({ sessions: true }, 0));
   sessionViewport.addEventListener("scroll", () => inventoryRequest.scrolled(), { passive: true });
-  const pwa = new BrowserPwa(notify);
+  const pwa = new BrowserPwa();
   let settingsReturnPage: Exclude<Page, "settings"> = "sessions";
   const favorites = createFavorites({ state, request, notify, disconnect, refresh: () => { rebuildInventory(); renderSessions(); } });
   const projectColors = createProjectColors({ state, request, notify, disconnect });
   const projectRequest = createProjectRequest(request, disconnect);
-  const readMarkers = createReadMarkers({ state, request, notify, disconnect, sync: () => requestSync({ sessions: true }, 0),
+  const readMarkers = createReadMarkers({ state, request, disconnect, sync: () => requestSync({ sessions: true }, 0),
     render: session => registry.readStatus(session) });
   const aliases = new InventoryAliases({ state, request, disconnect, refresh: () => { rebuildInventory(); renderSessions(); renderMachines(); renderTarget(); } });
   const messageImages = new MessageImageReader(request);
@@ -77,7 +77,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     if (error instanceof RequestFailure && error.kind === "auth") disconnect(failureMessage(error));
   } });
   // API responses redact the server credential; browser requests use an HttpOnly session cookie.
-  const render = createRenderer(notify, {
+  const render = createRenderer({
     localLink,
     readImage: (entry, image, signal) => messageImages.read(entry, image, timeline.historyEpoch, signal),
     running: () => view.controls.running === true,
@@ -98,13 +98,14 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     },
     onMessageRetry: (item) => timeline.messageRecovery.load(item),
     onDismissUnconfirmed: (id) => dismissCommand(id),
+    onRetryDelivery: (id, delivery) => retryCommand(id, delivery),
   });
   const { safe } = render;
   const input = new InputComposer({
     ui, render,
     onChange: (text, valid) => {
       state.inputVersion++;
-      if (unwrap(view).notices["draft-notice"]) notice("draft-notice");
+      for (const id of ["draft-notice", "image-error"]) if (unwrap(view).notices[id]) notice(id);
       storeDraft(text);
       draftControls(text, valid);
     },
@@ -112,7 +113,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   });
   const images = new ImageDrafts(
     () => { state.inputVersion++; storeDraft(); controls(); layout.requestComposerResize(); },
-    () => { controls(); layout.requestComposerResize(); }, message => { if (message) notify(message); },
+    () => { controls(); layout.requestComposerResize(); }, message => notice("image-error", message),
     (key, names) => dropImageDraftMarkers(state.drafts, key, names, state.selection?.id ?? activeDraft()?.id, ui.message));
   const renderDraftIndicator = (id: string) => registry.draftIndicator(id, state, ui, images);
   new RichInput(ui.message, document.getElementById("message-rich")!, images, layout, notify);
@@ -192,7 +193,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     },
     onExpired: () => disconnect("Your session expired. Sign in again."),
   });
-  const { updateCommand, refreshCommands, dismissCommand, sendCommand, sendBackground, submitModel, settleDeferredModel } = createCommands({
+  const { updateCommand, refreshCommands, dismissCommand, retryCommand, sendCommand, sendBackground, submitModel, settleDeferredModel } = createCommands({
     timeline, state, ui, input, images, layout, request, safe, notice, notify, confirmedTarget,
     controls, storeDraft, renderDraftIndicator, requestSync, disconnect, refreshBinding,
     onCommand: (record, result) => { sessionUserSwitch.command(record, result); sessionRestart.command(record, result); },
@@ -233,7 +234,6 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     setView("toast", message);
     toastTimer = setTimeout(() => setView("toast", ""), 3500);
   }
-
   function connection(message: string) {
     state.connectionMessage = message;
     renderConnection();

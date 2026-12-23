@@ -9,7 +9,7 @@ async function harness(page) {
   await page.evaluate(async () => {
     const { createRenderer } = await import("/test-harness.js");
     window.markdownFixture = {
-      render: createRenderer(() => {}, {
+      render: createRenderer({
         localLink: (id, href) => () => { window.openedFile = { id, href }; },
       }),
       entry(content, sessionId = "one", citations) {

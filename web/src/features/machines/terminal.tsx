@@ -1,6 +1,8 @@
 import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
 import { Button, Icon } from "../../components/index.ts";
 import { view } from "../../app/state.ts";
+import { createCopyFeedback } from "../../shared/copy-feedback.ts";
+import { cleanText } from "../../domain/model.ts";
 import { TerminalConnection } from "./terminal-connection.ts";
 import { TerminalSurfaceBridge } from "./terminal-surface-bridge.ts";
 import { machineError, type MachineActions, type MachineSettings, type MachineTab } from "./types.ts";
@@ -13,6 +15,7 @@ export function MachineTerminal(props: { tab: MachineTab; active: boolean; onlin
   const controller = new AbortController();
   const [status, setStatus] = createSignal<"connecting" | "connected" | "paused" | "exited" | "error">("connecting");
   const [message, setMessage] = createSignal("");
+  const clipboard = createCopyFeedback();
   const [visible, setVisible] = createSignal(!document.hidden);
   const [findOpen, setFindOpen] = createSignal(false);
   const [findText, setFindText] = createSignal("");
@@ -68,7 +71,7 @@ export function MachineTerminal(props: { tab: MachineTab; active: boolean; onlin
       input: (data, binary) => connection?.input(data, binary),
       results: (index, count) => setMatches(`${index < 0 ? 0 : index + 1} / ${count}`),
       selection: () => {},
-      copy: text => void props.actions.copy(text),
+      copy: text => void clipboard.copy(cleanText(text)),
       find: openFind,
       error: text => { setStatus("error"); setMessage(text); },
       resetting: () => {
@@ -103,6 +106,7 @@ export function MachineTerminal(props: { tab: MachineTab; active: boolean; onlin
       <Button class="button icon-button terminal-find-next" aria-label="Next terminal match" onClick={() => find()}><Icon name="back" /></Button>
       <Button class="button icon-button" aria-label="Close terminal search" onClick={closeFind}><Icon name="close" /></Button>
     </div></Show>
+    <Show when={clipboard.state() === "failed"}><div class="terminal-notice" role="alert">Copy failed</div></Show>
     <Show when={message()}><div class="terminal-notice" role={status() === "error" ? "alert" : "status"}>{message()}
       <Show when={status() === "error" && connection && props.online}><Button class="button text-button" onClick={() => connection?.retry()}>Reconnect terminal</Button></Show>
     </div></Show>

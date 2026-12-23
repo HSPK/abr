@@ -25,7 +25,7 @@ export class ConnectionsController {
   private refreshController: AbortController | undefined;
   private readonly pending = new Map<string, AbortController>();
   get view() { return this.store[0]; }
-  constructor(private readonly context: ConnectionContext) {
+  constructor(private readonly context: ConnectionContext, private readonly dialogAccount: () => string) {
     createEffect(() => { if (!view.signedIn) {
       this.cancel();
       this.store[1]({ accounts: null, statuses: [], sessions: [], rows: {}, error: "" });
@@ -96,6 +96,7 @@ export class ConnectionsController {
     return failureMessage(error);
   }
   private report(id: string, message: string) {
+    if (view.page === "connections" && view.selectedAccount === id || this.dialogAccount() === id) return;
     this.context.notify(`${this.accountLabel(id)}: ${message}`);
   }
   async refresh() {
@@ -174,17 +175,21 @@ export class ConnectionsController {
         { signal: controller.signal, timeoutMs: 35000 }));
       if (epoch !== this.context.state.epoch || controller.signal.aborted || this.status(id)?.revision !== revision) return;
       if (result.connection.accountId !== id) throw new RequestFailure("protocol");
-      if (result.service.status !== "reachable") this.report(id, result.service.error || "Teams service unavailable.");
-      else if (result.service.accountMatches === false) this.report(id, "Account differs from the active connection.");
+      if (result.service.status !== "reachable") this.checkError(id, result.service.error || "Teams service unavailable.");
+      else if (result.service.accountMatches === false) this.checkError(id, "Account differs from the active connection.");
     } catch (error) {
       if (epoch === this.context.state.epoch && !controller.signal.aborted && this.status(id)?.revision === revision) {
         const message = this.failure(error);
-        if (epoch === this.context.state.epoch) this.report(id, message);
+        if (epoch === this.context.state.epoch) this.checkError(id, message);
       }
     } finally {
       if (this.pending.get(id) === controller) this.pending.delete(id);
       if (epoch === this.context.state.epoch && !controller.signal.aborted) this.store[1]("rows", id, "busy", false);
     }
+  }
+  private checkError(id: string, message: string) {
+    this.store[1]("rows", id, "error", message);
+    this.report(id, message);
   }
   cancel() {
     this.refreshController?.abort();

@@ -15,6 +15,14 @@ async function login(page) {
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#events")).toContainText("Retry strategy");
 }
+async function expectMeter(meter, value, max, fillPercent) {
+  await expect(meter).toHaveAttribute("aria-valuenow", String(value));
+  await expect(meter).toHaveAttribute("aria-valuemin", "0");
+  await expect(meter).toHaveAttribute("aria-valuemax", String(max));
+  const fill = await meter.evaluate(track =>
+    track.firstElementChild.getBoundingClientRect().width / track.getBoundingClientRect().width * 100);
+  expect(fill).toBeCloseTo(fillPercent, 1);
+}
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 test("unknown effort is not inferred from catalogue defaults and zero duration has no invented throughput", async ({ page, request }) => {
   await control(request, "session", { id: PAYMENTS, patch: {
@@ -54,9 +62,11 @@ for (const width of [1440, 390, 320]) {
     await expect(quota).not.toContainText("premium_interactions");
     await expect(quota).not.toContainText("Work quota");
     await expect(quota).not.toContainText("Reported by Copilot");
-    await expect(quota.getByRole("meter")).toHaveAttribute("aria-valuenow", "25");
+    const quotaBar = quota.getByRole("meter", { name: "Quota used", exact: true });
     const contextBar = tip.getByRole("meter", { name: "Context window used", exact: true });
-    expect(await quota.getByRole("meter").evaluate(element => getComputedStyle(element).height))
+    await expectMeter(quotaBar, 25, 100, 25);
+    await expectMeter(contextBar, 20000, 100000, 20);
+    expect(await quotaBar.evaluate(element => getComputedStyle(element).height))
       .toBe(await contextBar.evaluate(element => getComputedStyle(element).height));
     await expect(quota.getByRole("button", { name: "Refresh quota" })).toBeVisible();
     await expect(tip.locator("time")).toHaveCount(1);
@@ -73,6 +83,10 @@ for (const width of [1440, 390, 320]) {
     const rights = await tip.locator(".usage-counts dd").evaluateAll(items => items.map(item => item.getBoundingClientRect().right));
     expect(Math.max(...rights) - Math.min(...rights)).toBeLessThan(1);
     await page.screenshot({ path: info.outputPath("request-metrics.png"), animations: "disabled" });
+    await control(request, "session", { id: PAYMENTS, patch: {
+      usage: { context: { currentTokens: 120000, tokenLimit: 100000, reportedAt: "2026-11-05T18:28:15.000Z" } },
+    } });
+    await expectMeter(contextBar, 120000, 120000, 100);
     await page.keyboard.press("Escape");
     await page.locator("#model-settings").click();
     await expect(page.getByRole("radio", { name: "high", exact: true })).toBeChecked();
@@ -108,7 +122,14 @@ test("quota refresh only shows Copilot premium interactions and never substitute
   await expect(quota).not.toContainText("999");
   await expect(quota).not.toContainText("888");
   await expect(quota).not.toContainText("777");
-  await expect(quota.getByRole("meter")).toHaveAttribute("aria-valuenow", "0");
+  const meter = quota.getByRole("meter", { name: "Quota used", exact: true });
+  await expectMeter(meter, 0, 100, 0);
+  await control(request, "inspection", { id: PAYMENTS, snapshot: { kind: "quota", total: 1, truncated: false,
+    rows: [{ id: "premium", label: "GitHub Copilot · premium_interactions", quantityKind: "authoritative_budget",
+      observation: "account_snapshot", unit: "requests", used: 30, limit: 50, remainingPercentage: 40 }] } });
+  await quota.getByRole("button", { name: "Refresh quota" }).click();
+  await expect(quota).toContainText("30 / 50 requests");
+  await expectMeter(meter, 60, 100, 60);
   await control(request, "inspection", { id: PAYMENTS, snapshot: { kind: "quota", total: 1, truncated: false,
     rows: [{ id: "chat", label: "GitHub Copilot · chat", used: 888, limit: 1000 }] } });
   await quota.getByRole("button", { name: "Refresh quota" }).click();

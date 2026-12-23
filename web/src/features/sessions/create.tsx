@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "sol
 import { Button, LoadingPlaceholder, Modal } from "../../components/index.ts";
 import { CompactNotice } from "../../components/compact-notice.tsx";
 import { SearchSelectControl, SelectControl } from "../../components/select-control.tsx";
-import { projectChoices } from "./project-choices.tsx";
+import { machineChoices, projectChoices } from "./project-choices.tsx";
 import { activeDraft } from "./conversation-drafts.ts";
 import { closeDialog, openDialog, view } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
@@ -228,7 +228,7 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
       <div class="new-session-grid">
         <div class="new-session-field"><label for="new-session-machine">Machine</label>
           <SelectControl id="new-session-machine" label="Machine" value={machine()} disabled={attempted() || Boolean(forkTarget())}
-            options={machines().map(item => ({ value: item.id, label: item.alias || item.hostname || item.id }))} onChange={setMachine} />
+            options={machineChoices(machines())} onChange={setMachine} />
         </div>
         <div class="new-session-field"><label for="new-session-launcher">Launch in</label>
           <SelectControl id="new-session-launcher" label="Launch in" value={launcher()} disabled={attempted() || !launchers().length}

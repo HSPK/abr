@@ -51,7 +51,7 @@ test("launch info reads only the committed exact-native receipt and rejects unav
   await assert.rejects(launcher.launchInfo("../outside"));
 });
 
-interface Started { pid: number; args: string[]; cwd: string; home: string; nativeHome: string; tty: boolean }
+interface Started { pid: number; args: string[]; cwd: string; home: string; nativeHome: string; tty: boolean; instructions: string }
 async function fixture(t: TestContext, mode: SessionLauncherKind = "tmux") {
   // Herdr appends the session name to its XDG socket path, which must fit sockaddr_un.
   const base = mode === "herdr" && process.platform !== "win32" ? "/tmp" : tmpdir();
@@ -62,10 +62,10 @@ async function fixture(t: TestContext, mode: SessionLauncherKind = "tmux") {
   await writeFile(executable, `#!${process.execPath}
 const fs=require('node:fs'),id=process.argv[2].split('=')[1];
 fs.appendFileSync('starts-'+id, 'started\\n');
-fs.writeFileSync('launched-'+id+'.json',JSON.stringify({pid:process.pid,args:process.argv.slice(2),cwd:process.cwd(),home:process.env.ABR_HOME,nativeHome:process.env.COPILOT_HOME,tty:!!process.stdin.isTTY}));
+fs.writeFileSync('launched-'+id+'.json',JSON.stringify({pid:process.pid,args:process.argv.slice(2),cwd:process.cwd(),home:process.env.ABR_HOME,nativeHome:process.env.COPILOT_HOME,tty:!!process.stdin.isTTY,instructions:process.env.COPILOT_CUSTOM_INSTRUCTIONS_DIRS}));
 setInterval(()=>{},1000);
 `, { mode: 0o700 });
-  const environment = { ...process.env, HOME: root, XDG_CONFIG_HOME: join(root, "config"),
+  const environment = { ...process.env, HOME: root, XDG_CONFIG_HOME: join(root, "config"), COPILOT_CUSTOM_INSTRUCTIONS_DIRS: join(root, "existing"),
     XDG_STATE_HOME: join(root, "state"), XDG_CACHE_HOME: join(root, "cache") };
   const options = { executable, copilotHome: nativeHome, extensionInstalled: async () => true, serviceScope: true, environment };
   const launcher = new SessionLauncher(home, options);
@@ -173,6 +173,9 @@ for (const mode of ["tmux", "herdr"] as const) test(`${mode} starts without a cl
   if (mode === "tmux") assert.ok(reply.attach.includes(`project-with-literal-name-${query.id.slice(0, 8)}:@`));
   assert.deepEqual(child.args, [`--session-id=${query.id}`, "--model=fixture-model", "--reasoning-effort=high", "--context=long_context", "--yolo"]);
   assert.equal(child.cwd, f.cwd); assert.equal(child.home, f.home); assert.equal(child.nativeHome, f.nativeHome);
+  const [existing, context] = child.instructions.split(",");
+  assert.equal(existing, join(f.root, "existing"));
+  assert.match(await readFile(join(context!, "AGENTS.md"), "utf8"), /abr project info --json/);
   assert.equal(child.tty, true);
   const info = await f.workspace.run({ operation: "info" });
   assert.ok(info.operation === "info" && info.terminals.length === 0);

@@ -239,6 +239,13 @@ test("pasted images remain session-bound, cannot attach to slash commands and re
   await page.locator("#message-rich .rich-image").focus();
   await page.keyboard.press("Backspace");
   await expect(page.locator("#message-rich .rich-image")).toHaveCount(0);
+  await page.locator("#message").fill("Different draft");
+  await page.getByRole("button", { name: "Retry unsent message" }).click();
+  await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(2);
+  const retry = (await control(request, "commands")).commands[1];
+  expect(retry.attachments).toEqual(commands[0].attachments);
+  expect(retry.text).toBe(commands[0].text);
+  await expect(page.locator("#message")).toHaveValue("Different draft");
 });
 
 async function holdImageDecode(page) {
@@ -337,7 +344,7 @@ test("ten photographic images exceeding the history chunk size preview and send 
   }
 });
 
-test("any browser-decodable image format converts to an icon chip, empty-box drop works, and unsupported files toast without leaving placeholders", async ({ page, request }) => {
+test("any browser-decodable image format converts to an icon chip, empty-box drop works, and unsupported files report inline", async ({ page, request }) => {
   await setup(page, request);
   // 1x1 GIF (not PNG/JPEG/WebP) + SVG (uses HTMLImageElement fallback when createImageBitmap rejects SVG).
   const gif = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
@@ -357,11 +364,11 @@ test("any browser-decodable image format converts to an icon chip, empty-box dro
   expect(commands[0].attachments).toHaveLength(2);
   for (const image of commands[0].attachments) expect(["image/png", "image/jpeg"]).toContain(image.mimeType);
 
-  // Unsupported/corrupt file reports via toast (not #action-error above the composer) and leaves no abr-image token.
   const badChooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Add images", exact: true }).click();
   await (await badChooser).setFiles({ name: "broken.heic", mimeType: "image/heic", buffer: Buffer.from("not-an-image") });
-  await expect(page.locator("#toast")).toContainText("Unsupported image format.");
+  await expect(page.locator("#composer-feedback #image-error")).toContainText("Unsupported image format.");
+  await expect(page.locator("#toast")).toBeHidden();
   await expect(page.locator("#action-error")).toBeHidden();
   await expect(page.locator("#message-rich .rich-image")).toHaveCount(0);
   await expect(page.locator("#message")).toHaveValue("");
@@ -376,9 +383,10 @@ test("any browser-decodable image format converts to an icon chip, empty-box dro
   }, dropped.toString("base64"));
   await expect(page.locator("#message-rich .rich-image")).toHaveCount(1);
   await expect(page.locator("#message-rich [data-preparing]")).toHaveCount(0);
+  await expect(page.locator("#image-error")).toBeHidden();
 });
 
-test("picker return while backgrounded still attaches and limit/busy failures toast clear errors instead of 'Add images'", async ({ page, request }) => {
+test("picker return while backgrounded still attaches and limit failures appear near the composer", async ({ page, request }) => {
   await setup(page, request);
   const buffer = await png(page);
 
@@ -413,7 +421,8 @@ test("picker return while backgrounded still attaches and limit/busy failures to
     clipboardData.items.add(new File([bytes], "extra.png", { type: "image/png" }));
     editor.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
   }, buffer.toString("base64"));
-  await expect(page.locator("#toast")).toContainText("Attach up to 10 images.");
+  await expect(page.locator("#image-error")).toContainText("Attach up to 10 images.");
+  await expect(page.locator("#toast")).toBeHidden();
 });
 
 test.describe("mobile image input", () => {

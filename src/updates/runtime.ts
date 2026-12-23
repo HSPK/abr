@@ -9,7 +9,7 @@ import { newer, releaseChanged } from "../protocol/updates.js";
 import { endpointUrl } from "../shared/config.js";
 import type { ServiceOptions } from "../shared/service.js";
 import { version } from "../shared/version.js";
-import { latestRelease, unpackRuntime } from "./release.js";
+import { latestRelease, preparationTimeoutMs, unpackRuntime } from "./release.js";
 
 const run = promisify(execFile);
 export const manualUpdate = (name: ServiceName) =>
@@ -37,13 +37,14 @@ export class RuntimeUpdate {
     if (this.preparing || this.activating) throw new Error("Another update is in progress.");
     if (!newer(target, version)) throw new Error("Refusing to reinstall or downgrade.");
     this.preparing = true;
+    const deadline = performance.now() + preparationTimeoutMs;
     try {
       const unit = await this.checkUnit();
       // Never accept a download URL, digest or executable from a bridge peer.
       const release = await latestRelease();
       if (release.version !== target) throw new Error(releaseChanged);
       if (this.prepared?.version !== target || this.prepared.digest !== release.digest || this.prepared.unit !== unit) {
-        const directory = await unpackRuntime(this.options.home, release);
+        const directory = await unpackRuntime(this.options.home, release, deadline);
         this.prepared = { version: target, digest: release.digest, directory, unit };
       }
     } catch (error) {

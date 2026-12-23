@@ -9,7 +9,7 @@ import { projectFolderName } from "../../domain/project-groups.ts";
 import { stabilizeMenuPointer } from "../../shared/menu-pointer.ts";
 import { activeDraft } from "./conversation-drafts.ts";
 import { openNewSessionDialog } from "./create.tsx";
-import { projectChoices } from "./project-choices.tsx";
+import { machineChoices, projectChoices } from "./project-choices.tsx";
 import "./draft-options.css";
 
 const projectDialog = "draft-project-dialog";
@@ -43,9 +43,7 @@ export function DraftFeedback(props: DraftProps) {
 }
 
 export function DraftOptions(props: DraftProps) {
-  const machines = createMemo(() => view.machine.all.map(m => ({
-    value: m.id, label: m.alias || m.hostname || m.id, disabled: !m.connected, icon: () => <Icon name="machines" />,
-  })));
+  const machines = createMemo(() => machineChoices(view.machine.all, () => <Icon name="machines" />));
   const projects = createMemo(() => projectChoices(view.inventorySessions.filter(row => row.machineId === props.draft.machineId)));
   const change = (patch: Parameters<ApplicationActions["conversations"]["change"]>[0]) => props.actions.conversations.change(patch);
   const [directory, setDirectory] = createSignal("");

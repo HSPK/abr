@@ -1,6 +1,6 @@
 import { batch, createMemo, createSignal } from "solid-js";
 import type { GitLineRange, WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
-import { videoMimeType } from "../../../../src/protocol/local-report-protocol.ts";
+import { previewFormat } from "./preview-format.ts";
 import { commandId } from "../../shared/command-id.ts";
 import { RequestFailure } from "../../shared/request.ts";
 import { machineError, type MachineActions } from "./types.ts";
@@ -10,7 +10,7 @@ import { fileRefreshInterval, watchFileResource } from "./file-refresh.ts";
 
 export interface OpenFile {
   path: string; content: string; size: number; binary: boolean; truncated: boolean; startLine: number;
-  targetLine?: number; column?: number; revision?: string; videoUrl?: string;
+  targetLine?: number; column?: number; revision?: string; mediaUrl?: string; transferRoot?: string;
   gitLines?: GitLineRange[];
 }
 export interface TreeRow { id: string; path: string; name: string; depth: number; kind: FileEntry["kind"] | "more"; parent?: string; }
@@ -233,7 +233,8 @@ export function createFileWorkspace(
           setFileProblem(undefined); return false;
         }
       }
-      const reply = await actions.machineRequest(machineId, videoMimeType(path)
+      const format = previewFormat(path);
+      const reply = await actions.machineRequest(machineId, format?.stream
         ? { operation: "file-serve", cwd: root() || path, path, offset: 0, length: 0 }
         : line && capabilities().lineWindows
         ? { operation: "file-window", path, line, ...tracking } : capabilities().assets ? { operation: "file-document", path, ...tracking }
@@ -242,11 +243,13 @@ export function createFileWorkspace(
       if (reply.operation !== "file" && reply.operation !== "file-document" && reply.operation !== "file-window" && reply.operation !== "file-serve") throw new Error("Unexpected file response");
       fileRevision = "revision" in reply ? reply.revision : undefined;
       const next: OpenFile = reply.operation === "file-serve" ? { path: reply.path, size: reply.size, binary: true, content: "",
-        truncated: false, startLine: 1, revision: reply.revision, videoUrl: fileTransferUrl(machineId, "video", reply) }
+        truncated: false, startLine: 1, revision: reply.revision, transferRoot: reply.root,
+        ...(format?.key === "video" || format?.key === "audio" ? { mediaUrl: fileTransferUrl(machineId, format.key, reply) } : {}) }
         : { ...reply, startLine: reply.operation === "file-window" ? reply.startLine : 1,
         ...(line ? { targetLine: line, column: column ?? 1 } : {}) };
       const current = document();
-      if (background && !next.binary && current?.path === next.path && current.content === next.content && current.size === next.size
+      if (background && !next.binary && (!next.truncated || next.revision === current?.revision)
+        && current?.path === next.path && current.content === next.content && current.size === next.size
         && current.binary === next.binary && current.truncated === next.truncated && current.startLine === next.startLine) {
         cache?.document.set(path, { ...current, revision: fileRevision });
         setFileProblem(undefined);

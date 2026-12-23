@@ -23,11 +23,40 @@ export async function exportFormula(formula: Formula, format: FormulaFormat): Pr
   return `<${tag}>${math.outerHTML}</${tag}>`;
 }
 
-export function MathFormula(props: { formula: Formula; cache: FormulaCache }) {
+const eagerFormulas = 64;
+const preloadMargin = { rootMargin: "600px 0px", scrollMargin: "600px 0px" };
+
+function observeFormulas() {
+  const pending = new Map<Element, () => void>();
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      observer.unobserve(entry.target);
+      pending.get(entry.target)?.();
+      pending.delete(entry.target);
+    }
+  }, preloadMargin);
+  onCleanup(() => { observer.disconnect(); pending.clear(); });
+  return (element: HTMLElement, load: () => void) => {
+    pending.set(element, load);
+    observer.observe(element);
+  };
+}
+
+export function createMessageMath(cache: FormulaCache) {
+  let count = 0;
+  let defer: ReturnType<typeof observeFormulas> | undefined;
+  return (formula: Formula) => {
+    if (++count > eagerFormulas) defer ??= observeFormulas();
+    return <MathFormula formula={formula} cache={cache} defer={defer} />;
+  };
+}
+
+function MathFormula(props: { formula: Formula; cache: FormulaCache; defer?: ReturnType<typeof observeFormulas> }) {
   let content!: HTMLSpanElement;
   let disposed = false;
   let disposeLayout: (() => void) | undefined;
-  const [status, setStatus] = createSignal("Loading formula");
+  const [status, setStatus] = createSignal(props.defer ? "" : "Loading formula");
   onCleanup(() => { disposed = true; disposeLayout?.(); });
   const element = <span class={`math-formula${props.formula.display ? " math-display" : ""}`} tabIndex={0}
     aria-label="Formula" aria-busy={true} ref={node => { formulas.set(node, props.formula); }}>
@@ -50,11 +79,15 @@ export function MathFormula(props: { formula: Formula; cache: FormulaCache }) {
   const ready = () => {
     if (!disposed && element instanceof HTMLElement) element.setAttribute("aria-busy", "false");
   };
-  const cached = props.cache.get(props.formula);
-  if (cached) {
-    try { show(cached); }
-    catch { failed(); }
-    finally { ready(); }
-  } else void props.cache.read(props.formula).then(show).catch(failed).finally(ready);
+  const load = () => {
+    const cached = props.cache.get(props.formula);
+    if (cached) {
+      try { show(cached); }
+      catch { failed(); }
+      finally { ready(); }
+    } else void props.cache.read(props.formula).then(show).catch(failed).finally(ready);
+  };
+  if (props.defer && element instanceof HTMLElement) props.defer(element, load);
+  else load();
   return element;
 }

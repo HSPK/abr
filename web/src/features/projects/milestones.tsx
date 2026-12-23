@@ -8,7 +8,7 @@ import { sameOrder, startMilestoneDrag } from "../../shared/inventory-reorder.ts
 import { FormattedBody } from "./document-editor.tsx";
 import { issueProgress } from "./issues-model.ts";
 import { TargetDate } from "./plan-facts.tsx";
-import { PlanSection } from "./plan-section.tsx";
+import { PlanEditorActions, PlanSection } from "./plan-section.tsx";
 import type { PlanningProps } from "./plan.ts";
 
 function same(a?: ProjectMilestone, b?: ProjectMilestone) {
@@ -298,13 +298,13 @@ function MilestoneRow(props: PlanningProps & {
           <Show when={confirm()}>
             <div class="milestone-confirm" role="alert">
               <span>{confirm() === "delete" ? "Delete milestone? Issues will stay." : "Discard unsaved edits?"}</span>
-              <Button class="button text-button" disabled={removing()} onClick={() => setConfirm(undefined)}>Cancel</Button>
-              <Button class="button text-button" disabled={removing() || !!writing()}
-                aria-label={confirm() === "delete" ? "Confirm delete milestone" : "Discard milestone"}
-                onClick={() => {
+              <PlanEditorActions cancel={() => setConfirm(undefined)} cancelDisabled={removing()}
+                confirmDisabled={removing() || !!writing()} action={confirm() === "delete" ? "Delete" : "Discard"}
+                ariaLabel={confirm() === "delete" ? "Confirm delete milestone" : "Discard milestone"}
+                confirm={() => {
                   if (confirm() === "delete") void remove();
                   else { discard(); setEditing(false); }
-                }}>{confirm() === "delete" ? "Delete" : "Discard"}</Button>
+                }} />
             </div>
           </Show>
           <div inert={!!confirm()}>

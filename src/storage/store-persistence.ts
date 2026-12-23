@@ -29,7 +29,7 @@ interface CallJob extends BaseJob {
 type Job = MetadataJob | CallJob;
 interface Flight { id: number; jobs: Job[]; startedAt: number }
 const writeCall = (call: StoreCall) => call.method !== "flush" &&
-  call.method !== "getProject" && !isReceiptRead(call.method);
+  call.method !== "getProject" && call.method !== "readProject" && !isReceiptRead(call.method);
 
 export class StorePersistence {
   private readonly worker: Worker;

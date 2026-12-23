@@ -5,7 +5,7 @@
 .session-files .file-workspace-toolbar { padding-left: calc(var(--panel-header-toolbar-x) + (var(--sidebar-toggle-size) - var(--file-nav-size)) / 2); }
 .file-navigation-actions { display: flex; flex: 0 0 auto; gap: 2px; }
 .file-search-options .button[aria-pressed="true"] { color: var(--text); background: var(--selected); }
-.file-workspace-toolbar .icon-button { flex: 0 0 var(--file-nav-size); min-height: var(--file-nav-size); height: var(--file-nav-size); width: var(--file-nav-size); padding: 0; color: var(--muted); }
+.file-workspace-toolbar .icon-button { --toolbar-button-size: var(--file-nav-size); flex: 0 0 var(--toolbar-button-size); color: var(--muted); }
 @media (pointer: coarse) {
   .file-workspace-toolbar { --file-nav-size: 40px; }
 }
@@ -50,7 +50,7 @@
 .file-search-form input { min-height: 30px; font-size: var(--text-caption); background: var(--surface); border: 0; border-radius: var(--radius); }
 .file-search-query { display: flex; align-items: center; gap: 4px; }
 .file-search-query input { flex: 1; min-width: 0; }
-.file-search-query .icon-button { width: 28px; height: 28px; min-height: 28px; padding: 5px; }
+:is(.file-search-query, .file-document-footer, .document-tools) .icon-button { --toolbar-button-size: 28px; --toolbar-button-padding: 5px; }
 .file-search-options { display: flex; align-items: center; gap: 4px; }
 .file-search-options .button { min-height: 25px; padding: 3px 7px; font-size: var(--text-meta); }
 .file-search-results { position: relative; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: none; user-select: none; -webkit-user-select: none; }
@@ -65,6 +65,7 @@
 .file-match-copy mark { color: inherit; background: light-dark(#eee0a6, #65572c); }
 .file-search-foot { border-top: 1px solid var(--line); font-size: var(--text-micro); }
 .file-document { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden; overscroll-behavior: none; }
+.file-document-progress { position: absolute; inset: 0; z-index: 2; }
 .file-document-empty { position: relative; flex: 1; display: grid; place-items: center; color: var(--muted); font-size: var(--text-caption); }
 .file-document-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--text-caption); }
 .file-document-info { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
@@ -81,8 +82,8 @@
 .file-find button[aria-label="Match whole word"] { text-decoration: underline; }
 .file-find output { padding-inline: 3px; color: var(--muted); font: var(--text-meta) var(--mono); }
 .file-diff-view { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden; overscroll-behavior: none; }
-.file-document-footer { --action-icon-size: 14px; --action-highlight-size: 24px; display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 3px 6px 3px 8px; font-size: var(--text-micro); color: var(--muted); border-top: 1px solid var(--line); }
-.file-document-footer .icon-button { width: 28px; height: 28px; min-height: 28px; padding: 5px; }
+:is(.file-document-footer, .document-tools) { --action-icon-size: 14px; --action-highlight-size: 24px; }
+.file-document-footer { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 3px 6px 3px 8px; font-size: var(--text-micro); color: var(--muted); border-top: 1px solid var(--line); }
 .file-document-meta { flex: 0 1 auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .file-document-footer .file-explorer-back { display: none; }
 .vscode-files[data-compact="true"] .file-workspace-toolbar { flex-wrap: wrap; }

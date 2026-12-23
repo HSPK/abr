@@ -21,6 +21,13 @@
 }
 [data-folding] { overflow: clip; }
 .fold-body[inert]:not([data-folding]) { display: none; }
+:is(.panel-header, .file-workspace-toolbar, .file-search-query, .file-document-footer, .document-tools) .icon-button,
+.navigation-group > .group-action {
+  width: var(--toolbar-button-size);
+  height: var(--toolbar-button-size);
+  min-height: var(--toolbar-button-size);
+  padding: var(--toolbar-button-padding, 0);
+}
 /* Rows paint on the hit target; toolbar actions paint on their inset ::before. */
 :is(.inventory-row, .sidebar-destination, .message-marker, .file-tree-row, .file-search-hit,
     .session-tool-row summary, .session-change-row, .agent-list-row, .todo-item-expandable > summary,

@@ -22,7 +22,7 @@ if (publish) {
 const files = run("git", "ls-files", "src", "extensions/copilot", "web/assets").split("\n")
   .filter(path => !path.startsWith("src/") || path.endsWith(".ts") && !path.endsWith(".d.ts"))
   .map(path => path.replace(/^src\/(.*)\.ts$/, "dist/$1.js"));
-run("tar", "-czf", archive, "package.json", "package-lock.json", "docs/skills/abr/SKILL.md", "dist/web", "web/manifest.webmanifest",
+run("tar", "-czf", archive, "package.json", "package-lock.json", "docs/skills/abr/SKILL.md", "docs/session-context/AGENTS.md", "dist/web", "web/manifest.webmanifest",
   "web/terminal-surface.html", "web/file-preview-surface.html", ...files);
 const digest = createHash("sha256").update(readFileSync(archive)).digest("hex");
 console.log(`${tag} ${commit}  sha256:${digest}  ${archive}`);

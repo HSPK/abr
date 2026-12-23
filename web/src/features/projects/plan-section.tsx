@@ -14,6 +14,20 @@ export function PlanDialog(props: {
     onRequestClose={props.close}>{props.children}</Modal>;
 }
 
+export function PlanEditorActions(props: {
+  action: string; ariaLabel: string; cancelDisabled: boolean; confirmDisabled: boolean;
+  cancel(): void; confirm: "submit" | (() => void);
+}) {
+  return <>
+    <Button class="button text-button" type="button" disabled={props.cancelDisabled} onClick={props.cancel}>Cancel</Button>
+    <Button class={props.confirm === "submit" ? "button primary" : "button text-button"}
+      type={props.confirm === "submit" ? "submit" : "button"} disabled={props.confirmDisabled}
+      aria-label={props.ariaLabel} onClick={props.confirm === "submit" ? undefined : props.confirm}>
+      {props.action}
+    </Button>
+  </>;
+}
+
 export function PlanSection(props: {
   title: string; actions?: JSX.Element; children: JSX.Element; collapsed?: boolean;
 }) {

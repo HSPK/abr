@@ -6,6 +6,7 @@ import type { InventoryAlias } from "../protocol/inventory-aliases.js";
 import type { ProjectColor, ProjectColorMutation } from "../protocol/project-colors.js";
 import type { ReadMarker, ReadMarkerMutation } from "../protocol/read-markers.js";
 import type { IssueSessionLink, Project, ProjectTarget } from "../protocol/projects.js";
+import type { ProjectRead, ProjectReadReply } from "../protocol/project-context.js";
 
 export const MAX_REALTIME_BYTES = 32 * 1024 * 1024;
 export interface RealtimeSnapshot {
@@ -31,6 +32,7 @@ export interface ResultWriteOutcome {
 }
 export interface StoreCalls {
   getProject: { args: [target: ProjectTarget]; result: Project };
+  readProject: { args: [input: ProjectRead]; result: ProjectReadReply | undefined };
   linkIssueSession: { args: [link: IssueSessionLink]; result: ReturnType<BridgeStore["linkIssueSession"]> };
   setProject: { args: [project: Project]; result: Project | undefined };
   setProjectFile: { args: [file: string]; result: Project | undefined };
@@ -64,7 +66,7 @@ export class PendingInputError extends Error {}
 type MaybePromise<T> = T | Promise<T>;
 export type StoreAccess = Pick<BridgeStore, "getSession" | "sessions" | "sessionName" | "annotations" | "readMarkers" | "machines" | "hasMachine" | "hasProject" |
   "onChange" | "notifyHistoryChanged" | "pendingPayloadBytes" | "validBrowserSession" | "persistenceStatus" | "favorites" | "aliases" | "projectColors"> & {
-  [K in "getProject" | "setProject" | "linkIssueSession" | "command" | "commandReceipt" | "addCommand" | "setResult" | "connectionDelivery" | "claimConnectionDelivery" |
+  [K in "getProject" | "readProject" | "setProject" | "linkIssueSession" | "command" | "commandReceipt" | "addCommand" | "setResult" | "connectionDelivery" | "claimConnectionDelivery" |
     "settleConnectionDelivery" | "setAnnotations" | "saveBrowserSession" | "revokeBrowserSession" | "setFavorite" | "setAlias" | "setReadMarker" | "setProjectColor"]:
     (...args: StoreCalls[K]["args"]) => MaybePromise<StoreCalls[K]["result"]>;
 };

@@ -1,4 +1,4 @@
-import { For, Show, batch, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
+import { Show, batch, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import { createStore, unwrap } from "solid-js/store";
 import { Dialog } from "@kobalte/core/dialog";
 import { projectKey } from "../../../../src/protocol/favorites.ts";
@@ -13,7 +13,7 @@ import { sameOrder } from "../../shared/inventory-reorder.ts";
 import { failureMessage, RequestFailure } from "../../shared/request.ts";
 import { resolveId } from "../../shared/short-id.ts";
 import type { ProjectRequest } from "./client.ts";
-import { issueChoice, IssueDescription, IssueLabelInput, IssueMenus, IssueMilestone, parentChoices } from "./issues-fields.tsx";
+import { issueChoice, IssueDescription, IssueLabelChips, IssueLabelInput, IssueMenus, IssueMilestone, parentChoices } from "./issues-fields.tsx";
 import { IssueMore, type IssueDraft } from "./issue-more.tsx";
 import { issueIndex, recordActivity } from "./issues-model.ts";
 import type { PlanningProps } from "./plan.ts";
@@ -313,12 +313,7 @@ export function CreateIssue(props: {
             placeholder="Milestone" disabled={saving()} change={milestoneId => edit({ milestoneId })} />
         </Show>
         {inline && session()}
-        <For each={draft.labels}>{label =>
-          <Button class="project-inline chip" aria-label={`Remove label ${label}`} disabled={saving()}
-            onClick={() => edit({ labels: draft.labels.filter(item => item !== label) })}>
-            <span>{label}</span><Icon name="close" />
-          </Button>
-        }</For>
+        <IssueLabelChips creating labels={draft.labels} disabled={saving()} change={labels => edit({ labels })} />
         <IssueLabelInput id={`${prefix}-labels`} creating subIssue={inline} issues={issues()} labels={draft.labels}
           value={labelText()} disabled={saving()} input={setLabelText} commit={() => batch(() => {
             edit({ labels: labels() });

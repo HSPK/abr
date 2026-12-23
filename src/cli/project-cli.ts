@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { Option, type Command } from "commander";
 import { projectKey, projectPath } from "../protocol/favorites.js";
+import { issueInfo, projectOverview, type ProjectRead } from "../protocol/project-context.js";
 import {
   effectiveMilestone, emptyProjectPlan, issueKey, issuePriorities, issueStatuses, milestoneProgress,
   projectHealth, projectStatuses, recordActivity, recordIssueUpdate, removeIssue, removeMilestone,
@@ -16,15 +17,17 @@ interface Options extends ClientOptions {
   priority?: ProjectIssue["priority"]; health?: ProjectPlan["health"] | "none";
   milestone?: string; parent?: string; labels?: string; dueDate?: string;
   session?: string; unlinkSession?: string; blockedBy?: string; related?: string; duplicate?: string; unlink?: string;
+  markdown?: string; stdin?: boolean;
 }
 
-function overview(project: Project) {
-  const { plan = emptyProjectPlan(), documents, ...fields } = project;
-  return {
-    ...fields, health: plan.health, targetDate: plan.targetDate, issueProgress: milestoneProgress(plan),
-    milestones: plan.milestones.length, issues: plan.issues.length, latestUpdate: plan.updates[0],
-    documents: documents.map(({ id, title }) => ({ id, title })), resources: plan.resources,
-  };
+async function readMarkdown() {
+  if (process.stdin.isTTY) throw new Error("Pipe Markdown to --stdin.");
+  let text = "";
+  for await (const chunk of process.stdin.setEncoding("utf8")) {
+    text += chunk;
+    if (text.length > 65536) throw new Error("Document exceeds 65,536 characters.");
+  }
+  return text;
 }
 
 function milestone(plan: ProjectPlan, id: string) {
@@ -41,13 +44,6 @@ function findIssue(project: Project, id: string) {
   const item = project.plan?.issues.find(item => String(item.id) === id || issueKey(project, item.id) === id);
   if (!item) throw new Error("Issue not found. Use the number or key from `abr issue list`.");
   return item;
-}
-
-function issueInfo(project: Project, item: ProjectIssue) {
-  const { images, ...fields } = item;
-  const parent = item.parentId ? project.plan?.issues.find(issue => issue.id === item.parentId) : undefined;
-  return { ...fields, key: issueKey(project, item.id), effectiveMilestoneId: effectiveMilestone(item, parent),
-    imageCount: images?.length ?? 0 };
 }
 
 function editIssue(project: Project, item: ProjectIssue, options: Options & { status?: ProjectIssue["status"] }) {
@@ -86,7 +82,7 @@ export function registerProjectCommands(program: Command, clientFor: ClientFacto
       .option("--machine <id>", "Exact machine ID (default: configured machine)")
       .option("--cwd <path>", "Exact project directory (default: current directory)");
   }
-  const projects = group("project", "Project overview and progress updates");
+  const projects = group("project", "Project overview, documents and progress updates");
   const milestones = group("milestone", "Project milestones and progress");
   const issues = group("issue", "Project issues, links and comments");
 
@@ -102,6 +98,18 @@ export function registerProjectCommands(program: Command, clientFor: ClientFacto
       display("Projects", { projects: [...targets.values()] }, options.json);
     });
 
+  function inspect(command: Command, query: (...args: string[]) => ProjectRead["query"]) {
+    command.option("--json", "Output JSON").action(async () => {
+      const options = command.optsWithGlobals<Options>();
+      const target = { machineId: options.machine ?? (await loadConfig()).machineId, cwd: options.cwd ?? process.cwd() };
+      const client = await clientFor(options);
+      if (options.full) return display(command.description(), await client.project(target), options.json);
+      const { result, ...identity } = await client.readProject({ ...target, query: query(...command.processedArgs) });
+      const { kind, ...fields } = result;
+      const data = result.kind === "overview" ? { ...result.project, latestUpdate: result.latestUpdate } : fields;
+      display(command.description(), { ...identity, ...data }, options.json);
+    });
+  }
   function read(command: Command, view: Read) {
     operation(command, (_, options, ...args) => project => view(project, options, ...args), false);
   }
@@ -112,6 +120,7 @@ export function registerProjectCommands(program: Command, clientFor: ClientFacto
   function operation(command: Command, handle: Edit, write: boolean) {
     command.option("--json", "Output JSON").action(async () => {
       const options = command.optsWithGlobals<Options>();
+      if (options.stdin) options.markdown = await readMarkdown();
       const machineId = options.machine ?? (await loadConfig()).machineId;
       const client = await clientFor(options);
       const project = await client.project({ machineId, cwd: options.cwd ?? process.cwd() });
@@ -128,8 +137,8 @@ export function registerProjectCommands(program: Command, clientFor: ClientFacto
   const health = () => new Option("--health <health>", "Project health").choices([...projectHealth, "none"]);
   const priority = () => new Option("--priority <priority>", "Priority").choices(issuePriorities);
   const date = () => new Option("--target-date <date>", "Target YYYY-MM-DD (empty clears)");
-  read(projects.command("info").description("Show project overview").option("--full", "Include the full plan, images and documents"),
-    (project, options) => options.full ? project : overview(project));
+  inspect(projects.command("info").description("Show project overview").option("--full", "Include the full plan, images and documents"),
+    () => ({ kind: "overview" }));
   edit(projects.command("update").description("Update project properties")
     .option("--summary <text>", "Short summary").option("--description <markdown>", "Project description")
     .option("--progress <percent>", "Stored project progress (0-100), separate from issue completion", integer)
@@ -148,7 +157,10 @@ export function registerProjectCommands(program: Command, clientFor: ClientFacto
       if (options.health) plan.health = options.health === "none" ? undefined : options.health;
       if (options.targetDate !== undefined) plan.targetDate = options.targetDate || undefined;
     }
-    return overview;
+    return saved => {
+      const { project, latestUpdate } = projectOverview(saved);
+      return { ...project, latestUpdate };
+    };
   });
   edit(projects.command("note <text>").description("Post a progress update").addOption(health()),
     (project, options, text) => {
@@ -158,6 +170,30 @@ export function registerProjectCommands(program: Command, clientFor: ClientFacto
       return saved => ({ update: saved.plan!.updates[0] });
     });
   read(projects.command("activity").description("List project updates"), project => ({ updates: project.plan?.updates ?? [] }));
+
+  const documents = projects.command("document").description("Project Overview documents");
+  inspect(documents.command("list").description("List document IDs and titles"), () => ({ kind: "documents" }));
+  inspect(documents.command("search <text>").description("Search titles and Markdown"), search => ({ kind: "documents", search }));
+  inspect(documents.command("info <id>").description("Read one document by ID"), id => ({ kind: "document", id }));
+  for (const create of [true, false]) {
+    const command = create ? documents.command("create <title>").description("Create a project document")
+      : documents.command("update <id>").description("Edit a document at the reviewed revision").option("--title <title>", "New title");
+    edit(command.option("--markdown <text>", "Set the Markdown body")
+      .addOption(new Option("--stdin", "Read Markdown from standard input").conflicts("markdown")), (project, options, arg) => {
+      const doc = create ? { id: randomUUID(), title: arg, markdown: "" } : project.documents.find(row => row.id === arg);
+      if (!doc) throw new Error("Document not found. Use the ID from `abr project document list`.");
+      if (!create && options.revision === undefined) throw new Error("Read the document first and pass its project --revision.");
+      if (!create && options.title === undefined && options.markdown === undefined) throw new Error("Specify a document title or Markdown.");
+      if (options.title !== undefined) doc.title = options.title;
+      if (options.markdown !== undefined) doc.markdown = options.markdown;
+      if (create) project.documents.push(doc);
+      return saved => {
+        const document = saved.documents.find(row => row.id === doc.id);
+        if (!document) throw new Error("Document save unconfirmed. Read the project again before retrying.");
+        return { document };
+      };
+    });
+  }
 
   read(milestones.command("list").description("List milestones in project order"), ({ plan = emptyProjectPlan() }) =>
     ({ milestones: plan.milestones.map(item => milestoneInfo(plan, item)) }));
@@ -208,7 +244,8 @@ export function registerProjectCommands(program: Command, clientFor: ClientFacto
     return { issues: rows };
   });
   const detail = (id: string): View => project => ({ issue: issueInfo(project, findIssue(project, id)) });
-  read(issues.command("info <issue>").description("Show issue by number or key"), (project, _, id) => detail(id)(project));
+  inspect(issues.command("info <issue>").description("Show issue and project overview by number or key"),
+    issue => ({ kind: "issue", issue }));
   for (const create of [true, false]) {
     const command = create ? issues.command("create <title>").description("Create issue")
       : issues.command("update <issue>").description("Update issue").option("--title <title>", "New title")

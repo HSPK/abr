@@ -1,15 +1,15 @@
 import { Show, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { Button, Icon, LoadingPlaceholder } from "../../components/index.ts";
-import { view } from "../../app/state.ts";
 import { machineError, type MachineActions } from "./types.ts";
 import { fileLanguage, fileLineCount, fileSize } from "./file-model.ts";
-import { renderStaticPreview } from "./static-preview.ts";
+import { previewFormat } from "./preview-format.ts";
+import { RegisteredPreview } from "./preview-provider.tsx";
 import type { FileWorkspace } from "./file-workspace.ts";
 import type { createSourceView } from "./source-view.ts";
 import { FileDiff } from "./file-diff.tsx";
+import { FilePaneNote } from "./file-pane-note.tsx";
 import { FileViewSwitch } from "./file-toolbar.tsx";
-import { FileVideo } from "./file-video.tsx";
 import { watchFileResource } from "./file-refresh.ts";
 import { loadSourceView } from "./source-runtime.ts";
 
@@ -17,31 +17,38 @@ export function FilePreview(props: {
   model: FileWorkspace; machineId: string; actions: MachineActions; active: boolean; back(): void;
   fileScope?: JSX.Element; sessionFooterHost?: HTMLElement; findHost?: HTMLElement; refreshed?(): void; gitRoot?: string;
 }) {
-  let sourceHost!: HTMLDivElement, frame!: HTMLIFrameElement;
+  let sourceHost!: HTMLDivElement;
   let editor: ReturnType<typeof createSourceView> | undefined, disposed = false, renderVersion = 0;
-  let controller: AbortController | undefined;
   const [mode, setMode] = createSignal<"source" | "preview" | "diff">("source");
-  const [needsFrame, setNeedsFrame] = createSignal(false);
-  const [frameReady, setFrameReady] = createSignal(false);
   const [notice, setNotice] = createSignal("");
   const [busy, setBusy] = createSignal(false);
+  const [previewBusy, setPreviewBusy] = createSignal(false);
   const [visible, setVisible] = createSignal(!document.hidden);
   const [diffFind, setDiffFind] = createSignal<() => void>();
   const file = props.model.document;
-  const previewFile = createMemo(file, undefined, { equals: (a, b) => a === b ||
-    Boolean(a && b && !a.binary && !b.binary && a.path === b.path && a.content === b.content) });
+  const previewFile = createMemo(file, undefined, { equals: (a, b) => {
+    if (a === b) return true;
+    if (!a || !b || a.path !== b.path || a.binary !== b.binary || a.size !== b.size) return false;
+    if (a.binary) return !!a.revision && a.revision === b.revision && a.mediaUrl === b.mediaUrl;
+    return a.content === b.content && a.truncated === b.truncated && a.startLine === b.startLine &&
+      (!a.truncated || a.revision === b.revision);
+  } });
   const openingName = () => props.model.openingPath().split(/[\\/]/).at(-1) || "file";
-  const previewable = () => /\.(?:html?|md|markdown|png|jpe?g|gif|webp|svg|ico)$/i.test(file()?.path ?? "");
-  const video = () => file()?.videoUrl;
+  const format = createMemo(() => previewFormat(file()?.path ?? ""));
+  const previewActive = () => props.active && visible() && mode() === "preview";
+  const loading = () => props.model.opening() || busy() || (previewActive() && previewBusy());
+  const mountedPreview = createMemo<string | undefined>(previous => {
+    const path = previewFile()?.path;
+    return format() && (previewActive() || previous === path) ? path : undefined;
+  });
   const canDiff = () => Boolean(props.gitRoot && props.model.capabilities().gitDiff);
   const nextMode = () => {
     if (mode() === "source" && canDiff()) return "diff";
-    if (mode() !== "preview" && previewable()) return "preview";
+    if (mode() !== "preview" && format()) return "preview";
     return "source";
   };
   const lineCount = () => fileLineCount(file()?.content ?? "");
   createEffect(() => { if (mode() === "diff" && !canDiff()) setMode("source"); });
-  let renderedPath = "";
   createEffect(on(() => props.active, active => {
     if (!active) return;
     setVisible(!document.hidden);
@@ -62,42 +69,25 @@ export function FilePreview(props: {
     onCleanup(() => { stop(); props.model.cancelFileRefresh(); });
   }));
   createEffect(on(file, (current, previous) => {
-    if (current?.videoUrl) setMode("preview");
-    else if (current?.targetLine && (current.targetLine !== previous?.targetLine || current.column !== previous?.column)) setMode("source");
-    else if (current?.path !== previous?.path && mode() !== "diff") setMode(current && previewable() && !current.targetLine ? "preview" : "source");
+    if (format()?.stream) setMode("preview");
+    else if (current?.targetLine && (current.path !== previous?.path || current.targetLine !== previous?.targetLine || current.column !== previous?.column)) setMode("source");
+    else if (current?.path !== previous?.path && mode() !== "diff") setMode(format() && !current?.targetLine ? "preview" : "source");
     if (current?.path !== previous?.path) setNotice("");
   }));
   createEffect(on(mode, () => setNotice("")));
-  createEffect(() => { if (props.active && visible() && mode() === "preview" && file() && !video()) setNeedsFrame(true); });
   createEffect(() => {
-    const selectedMode = mode(), current = selectedMode === "preview" ? previewFile() : file();
-    const ready = frameReady(), active = props.active && visible(), dark = view.theme === "dark", root = props.model.root();
-    controller?.abort(); controller = new AbortController();
-    const version = ++renderVersion, signal = controller.signal;
-    if (!current || current.videoUrl || !active) { setBusy(false); return; }
+    const current = file(), version = ++renderVersion;
+    if (!current || current.binary || mode() !== "source" || !props.active || !visible()) { setBusy(false); return; }
     setBusy(true);
-    void (async () => {
-      try {
-        if (selectedMode === "source" && !current.binary) {
-          const runtime = await loadSourceView();
-          if (disposed || version !== renderVersion) return;
-          editor ??= runtime.createSourceView(sourceHost);
-          editor.update(current);
-          setNotice("");
-        } else if (selectedMode === "preview" && ready) {
-          const sameFile = renderedPath === current.path;
-          const message = await renderStaticPreview(frame, current, { root, machineId: props.machineId, actions: props.actions,
-            capabilities: props.model.capabilities(), dark, signal, preserveScroll: sameFile });
-          if (version === renderVersion) {
-            renderedPath = current.path;
-            setNotice(message);
-          }
-        }
-      } catch (error) { if (!disposed && version === renderVersion && !signal.aborted) setNotice(machineError(error)); }
-      finally { if (version === renderVersion) setBusy(false); }
-    })();
+    void loadSourceView().then(runtime => {
+      if (disposed || version !== renderVersion) return;
+      editor ??= runtime.createSourceView(sourceHost);
+      editor.update(current);
+      setNotice("");
+    }).catch(error => { if (version === renderVersion) setNotice(machineError(error)); })
+      .finally(() => { if (version === renderVersion) setBusy(false); });
   });
-  onCleanup(() => { disposed = true; renderVersion++; controller?.abort(); editor?.destroy(); });
+  onCleanup(() => { disposed = true; renderVersion++; editor?.destroy(); });
   const findButton = () => <Show when={props.active && (mode() === "source" && !file()?.binary || mode() === "diff" && diffFind())}>
     <Button type="button" class="button icon-button file-find-toggle" aria-label="Find in file" aria-keyshortcuts="Control+f Meta+f"
       disabled={busy() || props.model.opening() || mode() === "source" && !editor}
@@ -106,17 +96,17 @@ export function FilePreview(props: {
   const hasSelection = () => Boolean(file() || props.model.fileProblem());
   const footer = () => <Show when={hasSelection() || props.sessionFooterHost}><footer class="file-document-footer">
     {props.fileScope}
-    <Show when={file() && props.active && !video() && nextMode() !== mode()}>
+    <Show when={file() && props.active && !format()?.stream && nextMode() !== mode()}>
       <FileViewSwitch current={mode()} next={nextMode()} onClick={() => setMode(nextMode())} />
     </Show>
     <Show when={hasSelection()}>
       <Button class="button icon-button file-explorer-back" aria-label="Back to files" onClick={props.back}><Icon name="back" /></Button>
     </Show>
     <Show when={file()}>{current => <>
-      <Show when={!props.sessionFooterHost}><div class="file-document-info"><span class="file-document-name" role={props.model.opening() ? "status" : undefined} title={props.model.openingPath() || current().path}>
-        {props.model.opening() ? `Opening ${openingName()}…` : current().path.split(/[\\/]/).at(-1)}
+      <Show when={!props.sessionFooterHost}><div class="file-document-info"><span class="file-document-name" title={props.model.openingPath() || current().path}>
+        {props.model.opening() ? openingName() : current().path.split(/[\\/]/).at(-1)}
       </span>
-      <span class="file-document-meta" title={fileSize(current().size)}>
+      <span class="file-document-meta" hidden={props.model.opening()} title={fileSize(current().size)}>
         <Show when={!current().binary} fallback={`${fileSize(current().size)} · `}>
           {current().startLine > 1 ? `Lines ${current().startLine}–${current().startLine + lineCount() - 1}`
             : `${lineCount().toLocaleString()}${current().truncated ? "+" : ""} lines`} ·{" "}
@@ -127,30 +117,30 @@ export function FilePreview(props: {
     <Show when={hasSelection() && !props.sessionFooterHost}><Button class="button icon-button file-preview-close" aria-label="Close file preview"
       onClick={() => { props.model.clearFile(); props.back(); }}><Icon name="close" /></Button></Show>
   </footer></Show>;
-  return <section class="file-document" aria-label="File preview" aria-busy={Boolean(props.model.opening() || busy())} data-open={hasSelection() || props.model.opening()} data-loading={props.model.opening()}>
-    <Show when={props.model.opening() && file()}>
-      <LoadingPlaceholder variant="overlay" class="file-document-progress" label={`Opening ${openingName()}`} />
+  return <section class="file-document" aria-label="File preview" aria-busy={loading()} data-open={hasSelection() || props.model.opening()} data-loading={loading()}>
+    <Show when={loading()}>
+      <LoadingPlaceholder class="file-document-progress" label={props.model.opening() ? `Opening ${openingName()}` : "Loading file preview"} />
     </Show>
     <Show when={file()} fallback={
       <div class="file-document-empty">
         <Show when={props.model.fileProblem()} fallback={
-          <Show when={props.model.opening()} fallback={<span role="status">Select a file</span>}>
-            <LoadingPlaceholder variant="overlay" label={`Opening ${openingName()}`} />
-          </Show>
+          <Show when={!props.model.opening()}><span role="status">Select a file</span></Show>
         }>
           {problem => <span role="alert">{problem().message}</span>}
         </Show>
       </div>
     }>{current => <>
-      <Show when={props.model.fileProblem()}>{problem => <p class="file-pane-note" role="alert">{problem().message}</p>}</Show>
-      <Show when={notice()}><p class="file-pane-note" role="status">{notice()}</p></Show>
-      <Show when={current().binary && mode() === "source"}><p class="file-pane-note">Binary file. Source view is unavailable.</p></Show>
+      <Show when={props.model.fileProblem()}>{problem => <FilePaneNote role="alert">{problem().message}</FilePaneNote>}</Show>
+      <Show when={notice()}><FilePaneNote role="status">{notice()}</FilePaneNote></Show>
+      <Show when={current().binary && mode() === "source"}><FilePaneNote>Binary file. Source view is unavailable.</FilePaneNote></Show>
     </>}</Show>
     <div ref={sourceHost} class="file-source-view" hidden={!file() || mode() !== "source" || file()?.binary} aria-busy={busy()} />
-    <Show when={needsFrame()}><iframe ref={frame} class="file-html-preview" title="Rendered file preview" src="/file-preview-surface" sandbox="allow-same-origin"
-      hidden={!file() || video() !== undefined || mode() !== "preview"} onLoad={() => setFrameReady(true)} /></Show>
-    <Show when={props.active && visible() && mode() === "preview" && video()} keyed>{url =>
-      <FileVideo url={url} download={() => { const current = file(); if (current) void props.model.download(current.path); }} />
+    <Show when={mountedPreview()} keyed>{_path =>
+      <div class="registered-preview" hidden={mode() !== "preview"}>
+        <RegisteredPreview provider={format()!.provider} format={format()!.key} file={previewFile()!}
+          active={previewActive()} machineId={props.machineId} actions={props.actions} model={props.model} notice={setNotice}
+          setLoading={setPreviewBusy} />
+      </div>
     }</Show>
     <Show when={mode() === "diff" && props.gitRoot}>{root =>
       <Show when={file()}>{current => <FileDiff path={current().path} root={root()} machineId={props.machineId}

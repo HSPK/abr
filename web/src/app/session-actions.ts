@@ -201,7 +201,7 @@ export function createSessionActions(context: SessionActionsContext) {
       if (!state.authenticated || state.epoch !== epoch) return;
       const value = { ...snapshot, name: name === session.nativeTitle ? "" : name };
       if (value.name === snapshot.name) return;
-      if (!validAnnotations(value)) { notify("Use a session name up to 128 characters without control characters."); return; }
+      if (!validAnnotations(value)) { notice("session-title-error", "Use a session name up to 128 characters without control characters."); return; }
       try {
         await writeAnnotations(id, value);
       } catch (error) {
@@ -362,16 +362,16 @@ export function createSessionActions(context: SessionActionsContext) {
       issueFromMessage(context.source, context.selection?.().trim() || context.text);
       return;
     }
-    if (format && context.kind === "message" && context.formula) { void render.copyFormula(context.formula, format); return; }
+    if (format && context.kind === "message" && context.formula) return render.copyFormula(context.formula, format);
     if ((action === "edit-message" || action === "withdraw-message") && context.kind === "message" && context.target) {
       messageControls.openHistory(context.target, action === "edit-message"); return;
     }
-    if ((action === "copy-message" || action === "copy-tool") && (context.kind === "message" || context.kind === "tool")) void render.copy(context.text);
-    else if (action === "copy-link" && context.kind === "message" && context.link) void render.copy(context.link);
-    else if (action === "copy-code" && context.kind === "message") void render.copy(context.code?.());
-    else if (action === "copy-selection") void render.copy(context.selection?.());
-    else if (action === "copy-id" && context.kind === "session") void render.copy(context.id);
-    else if (action === "copy-path" && (context.kind === "session" || context.kind === "project")) void render.copy(context.cwd);
+    if ((action === "copy-message" || action === "copy-tool") && (context.kind === "message" || context.kind === "tool")) return render.copy(context.text);
+    else if (action === "copy-link" && context.kind === "message" && context.link) return render.copy(context.link);
+    else if (action === "copy-code" && context.kind === "message") return render.copy(context.code?.());
+    else if (action === "copy-selection") return render.copy(context.selection?.());
+    else if (action === "copy-id" && context.kind === "session") return render.copy(context.id);
+    else if (action === "copy-path" && (context.kind === "session" || context.kind === "project")) return render.copy(context.cwd);
     else if (action === "project-alias" && context.kind === "project") {
       const id = projectKey(context.machineId, context.cwd);
       if (sidebarProjects().has(id)) setRenaming({ kind: "project", id, controller: aliases });

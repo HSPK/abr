@@ -1,10 +1,16 @@
 .message-recovery { display: grid; gap: 8px; min-width: 0; }
 .message-recovery p { margin: 0; overflow-wrap: anywhere; }
 .message-recovery textarea { width: 100%; min-height: 64px; max-height: 112px; resize: vertical; }
-.inline-message-editor { grid-column: 1 / -1; display: grid; gap: 8px; min-width: 0; margin: 0; }
-.inline-message-editor textarea { width: 100%; min-height: 80px; max-height: 360px; box-sizing: border-box; resize: vertical; padding: 10px 12px; font: inherit; line-height: inherit; border: 1px solid var(--line); border-radius: 8px; color: inherit; background: var(--surface); }
-.inline-message-editor p { margin: 0; overflow-wrap: anywhere; }
-.inline-message-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
-@media (any-pointer: coarse), (max-width: 820px) {
-  .inline-message-editor textarea { font-size: max(var(--text-input), 1em); }
+.message-recovery-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.inline-message-actions { display: flex; align-items: center; gap: 4px; margin: 0; }
+.sender-line .inline-message-actions .button { min-height: var(--message-avatar-size); padding-block: 0; }
+.inline-message-actions .icon-button { width: var(--message-avatar-size); height: var(--message-avatar-size); flex: none; }
+.event > textarea.inline-message-editor {
+  field-sizing: content;
+  min-height: 1lh;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
+.event > .inline-message-error { grid-column: 1 / -1; margin: 0; }

@@ -1,7 +1,31 @@
 import { children, Show, type JSX } from "solid-js";
+import { Button } from "@kobalte/core/button";
 import { Dialog } from "@kobalte/core/dialog";
 import { view, closeDialog, openDialog } from "../app/state.ts";
 import { Icon } from "./icon.tsx";
+
+export type DialogActionsProps = {
+  class?: string;
+  secondaryId?: string;
+  secondaryLabel?: string;
+  secondaryHidden?: boolean;
+  onSecondary: () => void;
+  primaryLabel: string;
+  primaryAriaLabel?: string;
+  primaryDisabled?: boolean;
+} & (
+  | { primaryType: "submit"; onPrimary?: never }
+  | { primaryType?: "button"; onPrimary(): void }
+);
+
+export function DialogActions(props: DialogActionsProps) {
+  return <div class={props.class ?? "dialog-actions"}>
+    <Button class="button secondary" type="button" id={props.secondaryId} hidden={props.secondaryHidden}
+      onClick={() => props.onSecondary()}>{props.secondaryLabel ?? "Cancel"}</Button>
+    <Button class="button primary" type={props.primaryType ?? "button"} aria-label={props.primaryAriaLabel}
+      disabled={props.primaryDisabled} onClick={props.onPrimary}>{props.primaryLabel}</Button>
+  </div>;
+}
 
 export interface ModalProps {
   id: string;

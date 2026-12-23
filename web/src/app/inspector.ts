@@ -13,7 +13,7 @@ export interface InspectorControllerContext {
   setSidebar: (open: boolean) => void;
   notice: (id: string, message?: string) => void;
   notify: (message: string) => void;
-  copy: (value: string, onError?: (message: string) => void) => Promise<void>;
+  copy: (value: string, onError?: (message: string) => void) => Promise<boolean>;
 }
 
 /** Manages the session inspector dialog state, copy feedback, and focus restoration. */

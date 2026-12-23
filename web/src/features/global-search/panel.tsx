@@ -1,9 +1,12 @@
-import { For, Show, batch, createEffect, createMemo, createRenderEffect, createSelector, createSignal, indexArray, on, onCleanup, onMount, untrack } from "solid-js";
+import { For, Show, batch, createEffect, createMemo, createRenderEffect, createSelector, createSignal, indexArray, on, onCleanup, onMount, untrack, type JSX } from "solid-js";
 import { Button, EmptyState, Icon, LoadingPlaceholder, Modal } from "../../components/index.ts";
+import { SearchInput } from "../../components/search-input.tsx";
+import { SessionIndicator } from "../../components/session-indicator.tsx";
 import { closeDialog, openDialog, setView, view } from "../../app/state.ts";
 import type { ApplicationActions, GlobalSessionResult } from "../../app/contracts.ts";
 import type { NavigationEntry } from "../../../../src/protocol/navigation-protocol.ts";
 import { filterMachines, sessionIndicator } from "../../domain/model.ts";
+import { nextTabIndex } from "../../shared/tab-navigation.ts";
 import { formatSearchTime } from "../settings/search-time-zone.ts";
 import { scheduleMessageSearch } from "../timeline/navigation-model.ts";
 import "./panel.css";
@@ -84,6 +87,16 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
     const message = messages()[index];
     if (!messageLoading() && message && props.actions().openWorkspace("sessions")) props.actions().openGlobalMessage(message.sequence);
   }
+  function SearchResultRow(row: {
+    index: number; kind: Scope; title: string; detail: string; onOpen: () => void; children?: JSX.Element;
+  }) {
+    return <button id={`global-search-result-${row.index}`} role="option" aria-selected={isActive(row.index)}
+      class="inventory-row global-search-result" data-kind={row.kind} tabIndex={-1} title={row.detail} aria-description={row.detail}
+      onPointerMove={event => { if (event.pointerType !== "touch") setActive(row.index); }} onClick={row.onOpen}>
+      {row.children}
+      <span class="global-search-result-title">{row.title}</span>
+    </button>;
+  }
   function MessageResults() {
     // Keep up to one page of buttons while refining. Only the current prefix belongs in the listbox.
     const count = createMemo(() => messages().length);
@@ -99,11 +112,8 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
     }, []);
     const buttons = createMemo(indexArray(rows, (message, index) => {
       const detail = createMemo(() => formatSearchTime(message().timestamp));
-      return <button id={`global-search-result-${index}`} role="option" aria-selected={isActive(index)}
-        class="inventory-row global-search-result" data-kind="messages" tabIndex={-1} title={detail()} aria-description={detail()}
-        onPointerMove={event => { if (event.pointerType !== "touch") setActive(index); }} onClick={() => openMessage(index)}>
-        <span class="global-search-result-title">{message().preview}</span>
-      </button> as HTMLButtonElement;
+      return <SearchResultRow index={index} kind="messages" title={message().preview} detail={detail()}
+        onOpen={() => openMessage(index)} /> as HTMLButtonElement;
     }), [], { equals: sameRows });
     // Only the suffix changes length. Insert a new page together without moving retained options.
     let mounted = 0;
@@ -187,7 +197,7 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
     initialFocus="global-search-input" closeLabel="Close search">
     <div class="global-search-input-row">
       <Icon name="search" />
-      <input id="global-search-input" class="global-search-input" type="search" autocomplete="off" spellcheck={false} maxLength={256}
+      <SearchInput id="global-search-input" class="global-search-input" maxLength={256}
         role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="global-search-results"
         aria-activedescendant={resultCount() ? `global-search-result-${active()}` : undefined}
         aria-label={`Search ${scope()}`} placeholder={`Search ${scope()}…`}
@@ -202,15 +212,14 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
         })} />
     </div>
     <div class="global-search-scopes" role="tablist" aria-label="Search scope">
-      <For each={scopes}>{item =>
+      <For each={scopes}>{(item, index) =>
         <Button id={`global-search-tab-${item}`} class="button" role="tab" aria-selected={scope() === item}
           aria-controls="global-search-body" tabIndex={scope() === item ? 0 : -1}
           onKeyDown={event => {
-            if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+            const next = nextTabIndex(event.key, index(), scopes.length);
+            if (next === -1) return;
             event.preventDefault();
-            const index = event.key === "Home" ? 0 : event.key === "End" ? scopes.length - 1
-              : (scopes.indexOf(item) + (event.key === "ArrowRight" ? 1 : scopes.length - 1)) % scopes.length;
-            chooseScope(scopes[index]!, false);
+            chooseScope(scopes[next]!, false);
           }} onClick={() => chooseScope(item)}>
           {item[0]!.toUpperCase() + item.slice(1)}
         </Button>}</For>
@@ -224,14 +233,12 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
             const { project, machine, historyUpdatedAt } = result.session;
             return [project, machine, historyUpdatedAt && formatSearchTime(historyUpdatedAt)].filter(Boolean).join(" · ");
           }) : () => result.detail;
-          return <button id={`global-search-result-${index()}`} role="option" aria-selected={isActive(index())}
-            class="inventory-row global-search-result" data-kind={result.kind} tabIndex={-1} title={detail()} aria-description={detail()}
-            onPointerMove={event => { if (event.pointerType !== "touch") setActive(index()); }} onClick={() => openResult(result)}>
+          return <SearchResultRow index={index()} kind={result.kind} detail={detail()} onOpen={() => openResult(result)}
+            title={result.kind === "sessions" ? result.session.title || "Untitled session" : result.title}>
             <Show when={session && sessionIndicator(session)}>{indicator =>
-              <span class="session-indicator" role="img" aria-label={indicator().label} title={indicator().label} data-state={indicator().state} />
+              <SessionIndicator state={indicator().state} label={indicator().label} title={indicator().label} />
             }</Show>
-            <span class="global-search-result-title">{result.kind === "sessions" ? result.session.title || "Untitled session" : result.title}</span>
-          </button>;
+          </SearchResultRow>;
         }}</For>
         <Show when={scope() === "messages"}><MessageResults /></Show>
       </div>

@@ -35,7 +35,7 @@ export function UpdateRow(props: { request: UpdateRequest; webVersion: string; n
       setUpdates(status);
       retry = running(status.phase);
       if (status.error) setInstall(undefined);
-      if (action && status.error) props.notify(status.error);
+      if (action && status.error && view.page !== "settings") props.notify(status.error);
       if (action?.action === "install" && newer(action.version, status.current)) expected = action.version;
       setWarning(!retry && !status.error && expected && newer(expected, status.current)
         ? `Server did not switch to v${expected}. Check the service log.` : "");
@@ -44,7 +44,7 @@ export function UpdateRow(props: { request: UpdateRequest; webVersion: string; n
       if (id !== sequence) return;
       retry = deadline > Date.now();
       setWarning(retry ? "Reconnecting to the server…" : "Could not confirm update status. Check again.");
-      if (action && !retry) props.notify(warning());
+      if (action && !retry && view.page !== "settings") props.notify(warning());
       if (!retry) setUpdates(undefined);
     } finally {
       if (id === sequence) {

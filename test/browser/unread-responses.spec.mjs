@@ -47,7 +47,7 @@ test("independent signed-in browsers share read and manual unread changes live",
   } finally { await other.close(); }
 });
 
-test("a failed read update restores the server indicator and allows an explicit retry", async ({ page, request }) => {
+test("a failed read update silently restores the server indicator and allows an explicit retry", async ({ page, request }) => {
   await control(request, "reset");
   await complete(request, "retry-reply");
   await page.goto("/");
@@ -55,10 +55,12 @@ test("a failed read update restores the server indicator and allows an explicit 
   await page.locator("#connect").click();
   await expandSessionProjects(page);
   await page.route("**/api/session-read-marker", route => route.fulfill({ status: 503, json: { code: "storage_unavailable" } }));
+  const failed = page.waitForResponse("**/api/session-read-marker");
   await select(page, DOCS);
-  await expect(page.getByText(/Read status could not be synced/)).toBeVisible();
+  expect((await failed).status()).toBe(503);
   const dot = card(page, DOCS).locator(".session-indicator");
   await expect(dot).toHaveAttribute("data-state", "unread");
+  await expect(page.locator("#toast")).toBeHidden();
   expect(await serverReadMarker(page, DOCS)).toBeUndefined();
   await page.unroute("**/api/session-read-marker");
   await select(page, DOCS);

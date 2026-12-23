@@ -354,6 +354,39 @@ for (const width of [1440, 390, 320]) test(`panel header search and TODO depende
   expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
 });
 
+test("desktop split panes scroll the full conversation title independently of header actions", async ({ page, request }, info) => {
+  await page.setViewportSize({ width: 1140, height: 780 });
+  await login(page, request);
+  const title = "Review the deployment checklist and verify every step of the payments migration before scheduling the rollout";
+  await control(request, "session", { id: PAYMENTS, patch: { title } });
+  const heading = page.locator(".conversation-heading");
+  const input = heading.getByLabel("Session name");
+  await expect(input).toHaveValue(title);
+  await open(page, "Plan");
+  await expect(page.locator("#session-tools-panel")).toBeVisible();
+  const trail = heading.locator(".conversation-trail");
+  await expect(trail).toHaveCSS("scrollbar-width", "none");
+  expect(await input.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const actions = heading.getByLabel("Session actions");
+  const before = await actions.boundingBox();
+  await trail.hover();
+  await page.mouse.wheel(0, 1000);
+  await expect.poll(() => trail.evaluate(el => el.scrollLeft)).toBeGreaterThan(80);
+  expect(await actions.boundingBox()).toEqual(before);
+  await expect(heading.locator(".project-crumb")).not.toBeInViewport();
+  await page.screenshot({ path: info.outputPath("desktop-split-header.png"), fullPage: true, animations: "disabled" });
+  await trail.click();
+  await expect(input).toBeFocused();
+  await input.press("Home");
+  await expect.poll(async () => (await input.boundingBox()).x).toBeGreaterThanOrEqual((await trail.boundingBox()).x);
+  await input.press("Escape");
+  await page.mouse.wheel(-1000, 0);
+  await expect.poll(() => trail.evaluate(el => el.scrollLeft)).toBe(0);
+  await expect(heading.locator(".project-crumb")).toBeInViewport({ ratio: 1 });
+  await page.getByRole("button", { name: "Close session tools" }).click();
+  await expect(heading.getByLabel("Choose session panel")).toBeInViewport({ ratio: 1 });
+});
+
 test("the desktop title opens a panel directly and leaves one panel picker", async ({ page, request }, info) => {
   await login(page, request);
   await page.locator("#message").fill("Keep this draft");

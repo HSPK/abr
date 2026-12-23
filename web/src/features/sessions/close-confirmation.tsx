@@ -1,22 +1,24 @@
 import { createSignal, onCleanup, onMount } from "solid-js";
 import { Dialog } from "@kobalte/core/dialog";
 import { closeDialog, onDialogClose, openDialog } from "../../app/state.ts";
-import { Button, Modal } from "../../components/index.ts";
+import { DialogActions, Modal } from "../../components/index.ts";
 
 const key = "abr.confirm-session-close.v1";
 const dialog = "session-close-dialog";
 const [ask, setAsk] = createSignal(true);
+const [closePreferenceError, setClosePreferenceError] = createSignal("");
 const [pending, setPending] = createSignal<{ title: string; confirm(): void }>();
-export { ask as confirmSessionClose };
+export { ask as confirmSessionClose, closePreferenceError };
 
-export function setConfirmSessionClose(value: boolean, notify?: (message: string) => void) {
+export function setConfirmSessionClose(value: boolean) {
   setAsk(value);
+  setClosePreferenceError("");
   try {
     if (value) localStorage.removeItem(key);
     else localStorage.setItem(key, "false");
   } catch (error) {
     if (!(error instanceof DOMException)) throw error;
-    notify?.("Could not save the close confirmation preference. It applies to this tab only.");
+    setClosePreferenceError("Could not save the close confirmation preference. It applies to this tab only.");
   }
 }
 
@@ -26,7 +28,7 @@ export function requestSessionClose(title: string, confirm: () => void) {
   openDialog(dialog);
 }
 
-export function SessionCloseDialog(props: { notify(message: string): void }) {
+export function SessionCloseDialog() {
   const [skip, setSkip] = createSignal(false);
   onCleanup(onDialogClose(dialog, () => { setPending(undefined); setSkip(false); }));
   onMount(() => {
@@ -36,7 +38,10 @@ export function SessionCloseDialog(props: { notify(message: string): void }) {
       console.warn("[abr] Browser storage unavailable; session closes require confirmation.");
     }
     const sync = (event: StorageEvent) => {
-      if (event.storageArea === localStorage && (event.key === key || event.key === null)) setAsk(event.newValue !== "false");
+      if (event.storageArea === localStorage && (event.key === key || event.key === null)) {
+        setAsk(event.newValue !== "false");
+        setClosePreferenceError("");
+      }
     };
     window.addEventListener("storage", sync);
     onCleanup(() => window.removeEventListener("storage", sync));
@@ -45,7 +50,7 @@ export function SessionCloseDialog(props: { notify(message: string): void }) {
     const target = pending(), remember = skip();
     closeDialog(dialog);
     if (!target) return;
-    if (remember) setConfirmSessionClose(false, props.notify);
+    if (remember) setConfirmSessionClose(false);
     target.confirm();
   }
   return <Modal id={dialog} class="session-close-dialog" title="Close session" hideCloseButton initialFocus="session-close-cancel">
@@ -55,10 +60,8 @@ export function SessionCloseDialog(props: { notify(message: string): void }) {
     </Dialog.Description>
     <footer class="session-close-footer">
       <label class="close-confirm-choice"><input type="checkbox" checked={skip()} onChange={event => setSkip(event.currentTarget.checked)} />Don't ask again</label>
-      <div class="session-close-actions">
-        <Button id="session-close-cancel" class="button secondary" onClick={() => closeDialog(dialog)}>Cancel</Button>
-        <Button class="button primary" aria-label="Close session" onClick={confirm}>Close</Button>
-      </div>
+      <DialogActions class="session-close-actions" secondaryId="session-close-cancel" onSecondary={() => closeDialog(dialog)}
+        primaryLabel="Close" primaryAriaLabel="Close session" onPrimary={confirm} />
     </footer>
   </Modal>;
 }

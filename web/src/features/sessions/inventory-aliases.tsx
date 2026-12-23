@@ -5,6 +5,7 @@ import type { RuntimeState } from "../../app/runtime-state.ts";
 import type { Request } from "../../shared/request.ts";
 import { failureMessage, RequestFailure } from "../../shared/request.ts";
 import { isRecord } from "../../shared/guards.ts";
+import { inlineEditKey } from "../../shared/inline-edit.ts";
 import { projectFolderName } from "../../domain/project-groups.ts";
 
 type Rename = { kind: "machine" | "project"; id: string; controller: InventoryAliases };
@@ -117,12 +118,7 @@ export function AliasInput(props: {
         setDraft(event.currentTarget.value); setError("");
       }}
       onBlur={() => void commit()}
-      onKeyDown={event => {
-        if (event.isComposing || event.keyCode === 229 || !["Enter", "Escape"].includes(event.key)) return;
-        event.preventDefault(); event.stopPropagation();
-        if (event.key === "Escape") reset();
-        input.blur();
-      }} />
+      onKeyDown={event => inlineEditKey(event, reset)} />
     <Show when={error()}>
       <span class="alias-error" role="alert">{error()}
         <Button class="button text-button" disabled={busy()} onClick={() => void commit(true)}>Reload latest</Button>

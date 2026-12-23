@@ -1,6 +1,7 @@
 import { For, Show, createMemo, createRenderEffect } from "solid-js";
 import { unwrap } from "solid-js/store";
 import { Button, Icon } from "../../components/index.ts";
+import { SearchInput } from "../../components/search-input.tsx";
 import { navigationBucketIndex, navigationView as nav, type NavigationBucket, type UserNavigationActions } from "./navigation-model.ts";
 import "./navigation.css";
 
@@ -107,8 +108,7 @@ export function UserNavigation(props: { actions: () => UserNavigationActions; hi
         <Button id="user-index-close" class="button icon-button" aria-label="Close user messages"><Icon name="close" /></Button>
       </div>
       <div class="user-index-search">
-        <input id="user-index-search" type="search" aria-label="Find a question" placeholder="Find a question…" maxLength={256}
-          autocomplete="off" spellcheck={false}
+        <SearchInput id="user-index-search" aria-label="Find a question" placeholder="Find a question…" maxLength={256}
           value={nav.query} onInput={event => {
             if (!event.isComposing && event.currentTarget.value !== nav.query) {
               props.actions().search(event.currentTarget.value, event.inputType === "insertFromPaste" || (event.data?.length ?? 0) > 1);

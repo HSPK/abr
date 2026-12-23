@@ -30,6 +30,39 @@ async function openProject(page) {
   return project;
 }
 
+for (const phone of [false, true]) test.describe(`project context on ${phone ? "phone" : "desktop"}`, () => {
+  test.use(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : {});
+  test("Overview and agent reads use the same live documents", async ({ page, request }, info) => {
+    const read = async query => {
+      const response = await request.post("/api/project/read", { headers, data: { ...target, query } });
+      expect(response.ok()).toBe(true);
+      return (await response.json()).result;
+    };
+    const activate = locator => phone ? locator.tap() : locator.click();
+    const project = await openProject(page);
+    const doc = { id: crypto.randomUUID(), title: "Routing guide", markdown: "Review **routing**" };
+    const data = { ...await (await request.get(projectUrl, { headers })).json(), summary: "Payment services",
+      description: "Keep retries **safe**.", documents: [doc] };
+    expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+    await expect(project.getByLabel("Project summary")).toHaveValue(data.summary);
+    await expect(project.getByLabel("Project description")).toContainText("Keep retries safe.");
+    await expect(project.getByRole("heading", { name: "Shared memory" })).toHaveCount(0);
+    const open = project.getByRole("button", { name: doc.title });
+    await expect(open).toBeVisible();
+    await page.screenshot({ path: info.outputPath("project-context.png"), fullPage: true, animations: "disabled" });
+    await activate(open);
+    const body = project.getByLabel("Document body");
+    await expect(body.locator("strong")).toHaveText("routing");
+    await body.fill("Use one router.");
+    await activate(project.getByLabel("Close document"));
+    await expect(open).toBeVisible();
+    const overview = await read({ kind: "overview" });
+    expect(overview.project.documents).toEqual([{ id: doc.id, title: doc.title }]);
+    expect(overview.project.description).toBe(data.description);
+    expect((await read({ kind: "document", id: doc.id })).document.markdown.trim()).toBe("Use one router.");
+  });
+});
+
 test("clearing a sparse issue filter retains matching rows and restores distant controls", async ({ page, request }) => {
   const data = await (await request.get(projectUrl, { headers })).json();
   const issues = Array.from({ length: 150 }, (_, i) => ({
@@ -751,6 +784,8 @@ test("issue Markdown places pasted images at the caret, preserves legacy images 
     const clipboardData = new DataTransfer();
     clipboardData.items.add(new File([Uint8Array.from(atob(png), c => c.charCodeAt(0))], "new.png", { type: "image/png" }));
     clipboardData.setData("text/plain", "Do not duplicate the clipboard text");
+    // Some clipboards expose the image only through items.
+    Object.defineProperty(clipboardData, "files", { value: new DataTransfer().files });
     el.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
   }, png);
   await expect(images).toHaveCount(2);
@@ -3452,10 +3487,11 @@ test.describe("Home Screen tablet", () => {
   });
 });
 
-test.describe("project phone", () => {
-  test.use({ viewport: { width: 402, height: 874 }, isMobile: true, hasTouch: true });
+for (const phone of [false, true]) test.describe(`project trail on ${phone ? "phone" : "desktop"}`, () => {
+  test.use(phone ? { viewport: { width: 402, height: 874 }, isMobile: true, hasTouch: true }
+    : { viewport: { width: 910, height: 720 } });
 
-  test("long issue breadcrumbs scroll by touch without moving header actions", async ({ page, request }, info) => {
+  test("long issue breadcrumbs scroll without moving header actions", async ({ page, request }, info) => {
     const data = await (await request.get(projectUrl, { headers })).json();
     const parent = { id: 1, title: "Prepare the next release for the mobile workspace", status: "Todo", priority: "None",
       description: "", labels: [], sessionIds: [], relations: [], activity: [] };
@@ -3463,9 +3499,10 @@ test.describe("project phone", () => {
     data.plan = { nextIssue: 3, milestones: [], resources: [], updates: [], issues: [parent, child] };
     expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
     const project = await openProject(page);
-    await project.getByRole("tab", { name: "Issues" }).tap();
-    await project.getByLabel(`Open issue ${parent.title}`).tap();
-    await project.locator("#issue-detail").getByLabel(`Open issue ${child.title}`).tap();
+    const activate = locator => phone ? locator.tap() : locator.click();
+    await activate(project.getByRole("tab", { name: "Issues" }));
+    await activate(project.getByLabel(`Open issue ${parent.title}`));
+    await activate(project.locator("#issue-detail").getByLabel(`Open issue ${child.title}`));
     const trail = project.locator(".project-trail");
     await expect(trail.locator("#project-issue-dialog-title")).toHaveText(child.title);
     await expect(trail).toHaveCSS("scrollbar-width", "none");
@@ -3473,23 +3510,32 @@ test.describe("project phone", () => {
       labels.every(el => el.scrollWidth <= el.clientWidth))).toBe(true);
     const actions = project.getByRole("button", { name: "Issue actions" });
     const before = await actions.boundingBox();
-    const box = await trail.boundingBox();
-    const touch = await page.context().newCDPSession(page);
-    const y = box.y + box.height / 2;
-    for (let step = 0; step <= 8; step++) {
-      await touch.send("Input.dispatchTouchEvent", { type: step ? "touchMove" : "touchStart",
-        touchPoints: [{ x: box.x + box.width * (.9 - step * .1), y }] });
+    if (phone) {
+      const box = await trail.boundingBox();
+      const touch = await page.context().newCDPSession(page);
+      const y = box.y + box.height / 2;
+      for (let step = 0; step <= 8; step++) {
+        await touch.send("Input.dispatchTouchEvent", { type: step ? "touchMove" : "touchStart",
+          touchPoints: [{ x: box.x + box.width * (.9 - step * .1), y }] });
+      }
+      await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await touch.detach();
+    } else {
+      await trail.hover();
+      await page.mouse.wheel(0, 1000);
     }
-    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    await touch.detach();
     await expect.poll(() => trail.evaluate(el => el.scrollLeft)).toBeGreaterThan(80);
     await trail.evaluate(el => { el.scrollLeft = el.scrollWidth; });
     await expect(trail.getByLabel("Copy issue ID", { exact: true })).toBeInViewport();
     expect(await actions.boundingBox()).toEqual(before);
-    await page.screenshot({ path: info.outputPath("phone-issue-trail.png"), animations: "disabled", fullPage: true });
-    await actions.tap();
+    await page.screenshot({ path: info.outputPath("issue-trail.png"), animations: "disabled", fullPage: true });
+    await activate(actions);
     await expect(page.getByRole("menuitem", { name: "Delete issue" })).toBeVisible();
   });
+});
+
+test.describe("project phone", () => {
+  test.use({ viewport: { width: 402, height: 874 }, isMobile: true, hasTouch: true });
 
   test("issue title and breadcrumb align above paired phone properties", async ({ page, request }, info) => {
     await page.emulateMedia({ colorScheme: "dark" });

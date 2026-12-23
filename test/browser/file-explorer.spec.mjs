@@ -1,6 +1,11 @@
 import { test, expect } from "@playwright/test";
+import { utils, write } from "@e965/xlsx";
+import { strToU8, zipSync } from "fflate";
+import { packTar } from "modern-tar";
+import SevenZip from "7z-wasm";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { dirname, join } from "node:path";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rmdir, unlink, writeFile } from "node:fs/promises";
 import { CONTROL_URL, TEST_TOKEN, MACHINE, PAYMENTS } from "./fixtures.mjs";
 import { expectDividerCentered, newMachineTab, openMachine, openSidebar } from "./panels.mjs";
@@ -29,6 +34,380 @@ async function openSessionFiles(page) {
 test.beforeEach(async ({ request }) => {
   const response = await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: {} });
   expect(response.ok()).toBe(true);
+});
+for (const width of [1440, 390]) test.describe(`document previews at ${width}px`, () => {
+  const phone = width === 390;
+  test.use({ viewport: { width, height: 880 }, hasTouch: phone, isMobile: phone });
+  const click = locator => phone ? locator.tap() : locator.click();
+  const button = (page, name) => page.getByRole("button", { name, exact: true });
+  async function expectLoading(page, info, name) {
+    const pane = page.getByRole("region", { name: "File preview", exact: true });
+    const spinner = pane.getByRole("status", { name: "Loading file preview" });
+    await expect(spinner).toBeVisible();
+    await expect(pane).not.toContainText(/Loading |Opening /);
+    await expect.poll(() => spinner.evaluate(el => getComputedStyle(el, "::before").opacity)).toBe("1");
+    const area = await pane.boundingBox(), box = await spinner.boundingBox();
+    expect(Math.abs(box.x + box.width / 2 - area.x - area.width / 2)).toBeLessThan(1);
+    expect(Math.abs(box.y + box.height / 2 - area.y - area.height / 2)).toBeLessThan(1);
+    await expect(spinner).toHaveCSS("place-items", "center");
+    await page.screenshot({ path: info.outputPath(`${name}-loading.png`), fullPage: true });
+  }
+  async function expectCompactTools(page, name) {
+    const tools = page.locator(".document-tools:visible");
+    await expect(tools).toHaveCount(1);
+    expect((await tools.boundingBox()).height).toBeLessThanOrEqual(30);
+    const action = button(page, name);
+    if (!phone) await action.hover();
+    const surface = await action.evaluate(el => {
+      const highlight = getComputedStyle(el, "::before");
+      return { width: parseFloat(highlight.width), height: parseFloat(highlight.height),
+        target: el.offsetHeight, background: getComputedStyle(el).backgroundColor, highlight: highlight.backgroundColor };
+    });
+    expect(surface.width).toBe(surface.height);
+    expect(surface.width).toBeGreaterThan(0);
+    expect(surface.height).toBeLessThan(surface.target);
+    if (!phone) {
+      expect(surface.background).toBe("rgba(0, 0, 0, 0)");
+      expect(surface.highlight).not.toBe(surface.background);
+    }
+  }
+  async function withFiles(page, files, run) {
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await login(page);
+    const root = join(await page.getByRole("textbox", { name: "Workspace folder" }).inputValue(), "assets");
+    for (const [name, content] of Object.entries(files)) await writeFile(join(root, name), content);
+    try {
+      const item = name => page.getByRole("treeitem", { name, exact: true });
+      await click(item("assets"));
+      await run(async name => {
+        if (phone && await button(page, "Back to files").isVisible()) await click(button(page, "Back to files"));
+        await click(item(name));
+        await expect(page.locator(".file-document-footer .file-document-name:visible")).toHaveText(name);
+      });
+      await expect(page.locator("#machines-page")).toHaveCount(1);
+      expect(errors).toEqual([]);
+    } finally {
+      for (const name of Object.keys(files)) await unlink(join(root, name));
+    }
+  }
+  async function examples(...names) {
+    const directory = new URL("../../preview-examples/", import.meta.url);
+    test.skip(!existsSync(directory), "Requires local preview-examples fixtures");
+    return Object.fromEntries(await Promise.all(names.map(async name =>
+      [name, await readFile(new URL(name, directory))])));
+  }
+  async function returnToFiles(page) {
+    await click(page.getByRole("tab", { name: "Overview", exact: true }));
+    await click(page.getByRole("tab", { name: "Files", exact: true }));
+    await expect(page.locator(".file-document:visible")).toHaveAttribute("aria-busy", "false");
+  }
+  test("returning to a preview reuses the revision and refreshes changed bytes only", async ({ page }) => {
+    const files = await examples("13-report.docx", "25-week.rds", "22-chart.bmp", "07-weekly.xlsx");
+    const reads = [];
+    page.on("request", request => {
+      const url = new URL(request.url());
+      if (url.pathname.endsWith("/download")) reads.push(url.searchParams.get("path"));
+      if (!url.pathname.endsWith("/workspace")) return;
+      const data = request.postDataJSON();
+      if (data.operation === "file-serve" && data.length) reads.push(data.path);
+    });
+    await withFiles(page, files, async open => {
+      for (const name of Object.keys(files)) {
+        const start = reads.length;
+        await open(name);
+        await expect(page.locator(".file-document:visible")).toHaveAttribute("aria-busy", "false");
+        const before = reads.length;
+        expect(before - start).toBe(1);
+        expect(reads.at(-1).endsWith(`/${name}`)).toBe(true);
+        await returnToFiles(page);
+        expect(reads).toHaveLength(before);
+      }
+      const before = reads.length, path = reads.at(-1);
+      const book = utils.book_new();
+      utils.book_append_sheet(book, utils.aoa_to_sheet([["Updated"], ["Revision two"]]), "New");
+      await click(page.getByRole("tab", { name: "Overview", exact: true }));
+      await writeFile(path, write(book, { type: "buffer" }));
+      await click(page.getByRole("tab", { name: "Files", exact: true }));
+      await expect(page.getByRole("cell", { name: "Revision two" })).toBeVisible();
+      expect(reads).toHaveLength(before + 1);
+    });
+  });
+  test("Office and notebook previews show saved content without running scripts", async ({ page }, info) => {
+    const files = await examples("13-report.docx", "14-slides.pptx", "15-rides.ipynb");
+    const book = JSON.parse(files["15-rides.ipynb"]);
+    book.cells.push({ cell_type: "code", source: ["print(1)"], outputs: [{ data: {
+      "text/html": '<script>window.executed=true</script><img src="https://example.invalid/test.png"><table><tr><td>Saved cell</td></tr></table>',
+    } }] });
+    files["15-rides.ipynb"] = JSON.stringify(book);
+    const frame = page.frameLocator(".file-html-preview:visible");
+    await withFiles(page, files, async open => {
+      await open("13-report.docx");
+      await expect(frame.getByRole("heading", { name: "城市骑行周报" })).toBeVisible();
+      await expect(frame.getByRole("cell", { name: "567" })).toBeVisible();
+      await expect.poll(() => frame.locator("img").evaluate(img => img.naturalWidth)).toBe(640);
+      await page.screenshot({ path: info.outputPath("word.png"), fullPage: true });
+      await open("14-slides.pptx");
+      await expect(frame.locator("main")).toContainText("城市骑行");
+      await expect.poll(() => frame.locator("body").evaluate(el => el.ownerDocument.fonts.size)).toBeGreaterThan(0);
+      await click(button(page, "Next slide"));
+      await expect(frame.locator("main")).toContainText("每日趋势");
+      const title = frame.locator("main span").filter({ hasText: "每日趋势" });
+      await expect.poll(() => title.evaluate(el => el.offsetWidth / parseFloat(getComputedStyle(el).fontSize))).toBeCloseTo(4, 1);
+      await expect(frame.locator("main img")).toBeInViewport({ ratio: 0.99 });
+      await expect.poll(() => frame.locator("main").evaluate(el => {
+        const slide = el.firstElementChild.getBoundingClientRect(), bounds = el.getBoundingClientRect();
+        return Math.abs(slide.left + slide.right - bounds.left - bounds.right);
+      })).toBeLessThan(2);
+      await page.screenshot({ path: info.outputPath("slides.png"), fullPage: true });
+      await click(frame.getByRole("button", { name: "Slide 3" }));
+      await expect(frame.locator("main")).toContainText("Saturday: 567 rides");
+      await open("15-rides.ipynb");
+      await expect(frame.getByRole("heading")).toHaveText("城市骑行周报");
+      await expect.poll(() => frame.locator("body").evaluate(el => el.ownerDocument.fonts.size)).toBeGreaterThan(0);
+      await expect(frame.locator("code")).toContainText(["rides =", "2618"]);
+      await expect(frame.getByAltText("Notebook output")).toBeVisible();
+      await expect(frame.getByRole("cell")).toHaveText("Saved cell");
+      await expect(frame.locator("script, [src^='https:']")).toHaveCount(0);
+      await page.screenshot({ path: info.outputPath("notebook.png"), fullPage: true });
+      await click(button(page, "Source"));
+      await expect(page.getByLabel("File source", { exact: true })).toContainText("nbformat");
+    });
+  });
+  test("audio seeks, changes playback rate and stops when opening RDS data", async ({ page }, info) => {
+    await withFiles(page, await examples("16-tones.wav", "25-week.rds"), async open => {
+      await open("16-tones.wav");
+      const audio = page.getByLabel("Audio preview");
+      await expect.poll(() => audio.evaluate(el => el.duration)).toBeCloseTo(3.6);
+      await click(page.getByLabel("Playback speed", { exact: true }).first());
+      await click(page.getByRole("option", { name: "1.5×" }));
+      expect(await audio.evaluate(el => el.playbackRate)).toBe(1.5);
+      const url = await audio.evaluate(el => el.currentSrc);
+      const response = await page.request.get(url, { headers: { Range: "bytes=1-12" } });
+      expect(response.status()).toBe(206);
+      expect((await response.body()).length).toBe(12);
+      expect((await page.request.get(url.replace("/audio?", "/video?"))).status()).toBe(415);
+      await audio.evaluate(async el => { el.muted = true; el.currentTime = 1; await el.play(); });
+      await expect.poll(() => audio.evaluate(el => el.currentTime)).toBeGreaterThan(1.1);
+      await page.screenshot({ path: info.outputPath("audio.png"), fullPage: true });
+      await returnToFiles(page);
+      expect(await audio.evaluate(el => el.paused)).toBe(true);
+      expect(await audio.evaluate(el => el.currentTime)).toBeGreaterThan(1.1);
+      expect(await audio.evaluate(el => el.playbackRate)).toBe(1.5);
+      await open("25-week.rds");
+      await expect(audio).toHaveCount(0);
+      await expect(page.getByRole("columnheader", { name: "rides" })).toBeVisible();
+      await expect(page.getByRole("row", { name: /Sat.*567/ })).toBeVisible();
+      await page.screenshot({ path: info.outputPath("rds.png"), fullPage: true });
+    });
+  });
+  test("Chinese archive paths stay distinct and ZIP skips unselected payloads", async ({ page }, info) => {
+    const a = "结果/测试.csv", b = "汇总/记录.csv";
+    const zip = zipSync({ [a]: strToU8("first"), [b]: strToU8("second"), "large.bin": [new Uint8Array(2 ** 21), { level: 0 }] });
+    const tar = await packTar([{ header: { name: a, size: 5 }, body: "first" }, { header: { name: b, size: 6 }, body: "second" }]);
+    const seven = await SevenZip({ print() {} });
+    seven.FS.mkdir("结果"); seven.FS.mkdir("汇总");
+    seven.FS.writeFile(a, "first"); seven.FS.writeFile(b, "second");
+    seven.callMain(["a", "cn.7z", a, b]);
+    let transferred = 0;
+    page.on("request", request => {
+      if (!request.url().endsWith("/workspace")) return;
+      const data = request.postDataJSON();
+      if (data.operation === "file-serve" && data.path.endsWith("cn.zip")) transferred += data.length;
+    });
+    await withFiles(page, { "cn.zip": zip, "cn.tar": tar, "cn.7z": seven.FS.readFile("cn.7z") }, async open => {
+      for (const name of ["cn.zip", "cn.tar", "cn.7z"]) {
+        await open(name);
+        for (const [path, text] of [[a, "first"], [b, "second"]]) {
+          const [folder, file] = path.split("/");
+          await click(page.locator(".archive-tree summary").filter({ hasText: folder }));
+          await click(page.locator(".archive-entry").filter({ hasText: file }));
+          await expect(page.locator(".archive-content pre")).toHaveText(text);
+          await click(button(page, "Back to archive"));
+        }
+        if (name === "cn.zip") await page.screenshot({ path: info.outputPath("chinese-zip.png"), fullPage: true });
+      }
+      expect(transferred).toBeGreaterThan(0);
+      expect(transferred).toBeLessThan(128 * 1024);
+    });
+  });
+  test("CSV keeps a complete boundary row but drops an unfinished quoted record", async ({ page }) => {
+    const prefix = "ID,Value\r\n1,complete\r\n";
+    await page.route("**/workspace", route => {
+      const q = route.request().postDataJSON();
+      if (q.operation !== "file-document" || !q.path.endsWith(".csv")) return route.continue();
+      const content = q.path.endsWith("quoted.csv") ? prefix + '2,"unfinished\r\n' : prefix;
+      return route.fulfill({ json: { operation: q.operation, path: q.path, content, size: 500000, truncated: true, binary: false } });
+    });
+    await withFiles(page, { "boundary.csv": prefix, "quoted.csv": prefix }, async open => {
+      for (const name of ["boundary.csv", "quoted.csv"]) {
+        await open(name);
+        const table = page.getByRole("table", { name: "Table preview" });
+        await expect(table.getByRole("cell", { name: "complete", exact: true })).toBeVisible();
+        await expect(table).toHaveAttribute("aria-rowcount", "2");
+      }
+    });
+  });
+  test("archive previews browse nested text and images without writing extracted files", async ({ page }, info) => {
+    const names = ["17-reports.zip", "18-reports.tar", "18-reports.tar.gz", "20-reports.7z", "19-week.txt.gz"];
+    await withFiles(page, await examples(...names), async open => {
+      for (const name of names) {
+        await open(name);
+        if (!name.endsWith(".txt.gz")) await click(page.locator(".archive-tree summary").filter({ hasText: "reports" }));
+        await click(page.locator(".archive-entry").filter({ hasText: "week.txt" }));
+        await expect(page.locator(".archive-content")).toContainText("Saturday: 567 rides");
+        await click(button(page, "Back to archive"));
+        if (name.endsWith(".zip")) {
+          await page.screenshot({ path: info.outputPath("archive.png"), fullPage: true });
+          await click(page.locator(".archive-entry").filter({ hasText: "chart.png" }));
+          await expect.poll(() => page.locator(".archive-content img").evaluate(img => img.naturalWidth)).toBe(640);
+          await click(button(page, "Back to archive"));
+        }
+      }
+    });
+  });
+  test("extended image previews decode AVIF, BMP, TIFF and HEIC and support zoom", async ({ page }, info) => {
+    const names = ["21-chart.avif", "22-chart.bmp", "23-chart.tiff", "24-chart.heic"];
+    await withFiles(page, await examples(...names), async open => {
+      for (const name of names) {
+        await open(name);
+        const image = page.getByRole("img", { name: "Image preview" });
+        await expect(image).toBeInViewport();
+        expect(await image.evaluate(el => [el.width, el.height])).toEqual([640, 360]);
+        const initial = (await image.boundingBox()).width;
+        await click(button(page, "Zoom in"));
+        await expect.poll(async () => (await image.boundingBox()).width).toBeGreaterThan(initial);
+        await click(button(page, "Fit to width"));
+      }
+      await page.screenshot({ path: info.outputPath("image.png"), fullPage: true });
+    });
+  });
+  test("tables retain original fields, scroll under fixed headers and switch formatted worksheets", async ({ page }, info) => {
+    const book = utils.book_new();
+    const first = utils.aoa_to_sheet([["Rate", "Uncached", "Cached"],
+      [0.42, { t: "n", f: "A2*100" }, { t: "n", f: "A2*100", v: 42 }]]);
+    first.A2.z = "0.0%";
+    utils.book_append_sheet(book, first, "Rates");
+    utils.book_append_sheet(book, utils.aoa_to_sheet([["Name"], ["Second tab"]]), "Names");
+    const table = page.getByRole("table", { name: "Table preview" });
+    await withFiles(page, {
+      "results.csv": 'ID,Notes,Value\n001,"a,b",0\n002,"two\nlines",1\n' + "003,test,4\n".repeat(28000),
+      "wide.tsv": `ID\tNotes${"\tExtra".repeat(20)}\n0004\t<iframe>example</iframe>`,
+      "book.xlsx": write(book, { type: "buffer", compression: true }),
+    }, async open => {
+      await open("results.csv");
+      await expect(table.getByText("001", { exact: true })).toBeVisible();
+      await expect(table.getByText("a,b", { exact: true })).toBeVisible();
+      await expect(table.getByText("two lines")).toBeVisible();
+      await expect(page.getByText(/Partial table/)).toBeVisible();
+      await page.locator(".table-preview").evaluate(el => el.scrollTop = 3000);
+      await expect(table.getByText("001", { exact: true })).toHaveCount(0);
+      await expect(table.getByRole("columnheader", { name: "Notes" })).toBeInViewport();
+      await click(button(page, "Source"));
+      await expect(page.getByLabel("File source", { exact: true })).toContainText('001,"a,b"');
+      await open("wide.tsv");
+      await expect(table.getByText("0004", { exact: true })).toBeVisible();
+      await expect(table.getByText("<iframe>example</iframe>")).toBeVisible();
+      expect(await page.locator(".table-preview").evaluate(el => {
+        el.scrollLeft = 100;
+        return el.scrollLeft;
+      })).toBe(100);
+      await open("book.xlsx");
+      await expect(table.getByText("42.0%")).toBeVisible();
+      await expect(table.getByRole("cell", { name: "=A2*100", exact: true })).toBeVisible();
+      await expect(table.getByRole("cell", { name: "42", exact: true })).toBeVisible();
+      await click(page.getByLabel("Worksheet", { exact: true }).first());
+      await click(page.getByRole("option", { name: "Names" }));
+      await expect(table.getByText("Second tab")).toBeVisible();
+      await page.screenshot({ path: info.outputPath("workbook.png"), fullPage: true });
+    });
+  });
+  test("JSON trees expand, preserve large integers, isolate malformed records and jump by number", async ({ page }, info) => {
+    const tree = page.locator(".json-preview");
+    await withFiles(page, {
+      "values.json": " ".repeat(270000) + '{"meta":{"value":9007199254740993}}',
+      "rows.jsonl": '{"a":1}\ninvalid\n\n{"b":2}\n',
+    }, async open => {
+      await open("values.json");
+      await click(tree.locator("summary").filter({ hasText: "meta" }));
+      await expect(tree).toContainText("9007199254740993");
+      await page.screenshot({ path: info.outputPath("json.png"), fullPage: true });
+      await open("rows.jsonl");
+      await expect(tree).toContainText('"a": 1');
+      await expectCompactTools(page, "Next record");
+      await page.screenshot({ path: info.outputPath("jsonl-toolbar.png"), fullPage: true });
+      await click(button(page, "Next record"));
+      await expect(tree.getByRole("alert")).toContainText("Invalid JSON in record 2");
+      const position = page.getByLabel("Record number");
+      await position.fill("3"); await position.press("Enter");
+      await expect(tree).toContainText('"b": 2');
+      await click(button(page, "Source"));
+      await expect(page.getByLabel("File source", { exact: true })).toContainText("invalid");
+    });
+  });
+  test("PDF renders, zooms, jumps, finds text and clears when switching files", async ({ page, context }, info) => {
+    const source = await context.newPage();
+    await source.setContent('<h1>Introduction</h1><h1 style="break-before:page">Needle<br>across lines</h1><h1 style="break-before:page">Appendix</h1>');
+    await source.evaluate(() => {
+      const canvas = document.body.appendChild(document.createElement("canvas"));
+      canvas.width = canvas.height = 480;
+      const ctx = canvas.getContext("2d"), data = ctx.createImageData(480, 480);
+      for (let i = 0; i < data.data.length; i += 4) {
+        data.data[i] = Math.random() * 255; data.data[i + 1] = Math.random() * 255; data.data[i + 3] = 255;
+      }
+      ctx.putImageData(data, 0, 0);
+    });
+    const bytes = await source.pdf({ format: "A4" });
+    expect(bytes.length).toBeGreaterThan(256 * 1024);
+    await source.close();
+    await withFiles(page, { "pages.pdf": bytes, "broken.pdf": "not a PDF" }, async open => {
+      let release;
+      const held = new Promise(resolve => { release = resolve; });
+      await page.route("**/workspace", async route => {
+        const query = route.request().postDataJSON();
+        if (query.operation === "file-serve" && query.length && query.path.endsWith("/pages.pdf")) await held;
+        return route.continue();
+      });
+      try {
+        await open("pages.pdf");
+        await expectLoading(page, info, "pdf");
+      } finally { release(); }
+      const first = page.locator('canvas[aria-label="Page 1"]');
+      await expect.poll(() => first.evaluate(canvas => {
+        const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+        return pixels.some((value, index) => index % 4 === 0 && value < 100 && pixels[index + 3] === 255);
+      })).toBe(true);
+      const initial = (await first.boundingBox()).width;
+      await expect(page.locator(".file-document-progress")).toHaveCount(0);
+      await expectCompactTools(page, "Zoom in");
+      await page.screenshot({ path: info.outputPath("pdf-toolbar.png"), fullPage: true });
+      await click(button(page, "Zoom in"));
+      await expect.poll(async () => (await first.boundingBox()).width).toBeGreaterThan(initial);
+      await click(button(page, "Fit to width"));
+      const position = page.getByLabel("Page number");
+      await position.fill("3"); await position.press("Enter");
+      await expect(page.locator('canvas[aria-label="Page 3"]')).toBeInViewport();
+      await expect(position).toHaveValue("3");
+      await click(button(page, "Find in PDF"));
+      const search = page.getByLabel("Search PDF");
+      await search.fill("needle"); await search.press("Enter");
+      await expect(page.locator(".pdf-preview mark")).toBeInViewport();
+      await expectCompactTools(page, "Next match");
+      await expect(position).toHaveValue("2");
+      await page.setViewportSize({ width: width - 30, height: 830 });
+      await expect(page.locator(".pdf-preview mark")).toBeInViewport();
+      await expect(position).toHaveValue("2");
+      await page.screenshot({ path: info.outputPath("pdf.png"), fullPage: true });
+      await search.fill("needle across"); await search.press("Enter");
+      await expect(page.locator(".pdf-preview mark")).toHaveCount(2);
+      await returnToFiles(page);
+      await expect(position).toHaveValue("2");
+      await expect(page.locator(".pdf-preview mark")).toHaveCount(2);
+      await open("broken.pdf");
+      await expect(page.getByRole("alert").filter({ hasText: "PDF unavailable" })).toBeVisible();
+      await expect(page.locator(".pdf-preview canvas")).toHaveCount(0);
+    });
+  });
 });
 test("file and folder menus copy the clicked item's paths and name without download support", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -419,7 +798,8 @@ test("switching files immediately identifies the target while retaining the prev
     await page.getByRole("treeitem", { name: "README.txt", exact: true }).click();
     await expect(page.locator(".file-document")).toHaveAttribute("data-loading", "true");
     await expect(page.locator(".file-document-progress")).toBeVisible();
-    await expect(page.locator(".file-document-name")).toHaveText("Opening README.txt…");
+    await expect(page.locator(".file-document-progress")).toHaveAccessibleName("Opening README.txt");
+    await expect(page.locator(".file-document-name")).toHaveText("README.txt");
     await expect(source).toContainText("Preview guide");
     await expect(page.locator(".file-source-view")).toHaveCSS("opacity", "1");
     release();

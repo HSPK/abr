@@ -4,7 +4,7 @@ import { newer, releaseChanged, type UpdateReply, type UpdateStatus } from "../p
 import { HttpError } from "../shared/service.js";
 import { sendWire } from "../shared/transport.js";
 import { version } from "../shared/version.js";
-import { latestRelease } from "./release.js";
+import { latestRelease, preparationTimeoutMs } from "./release.js";
 import { manualUpdate, type RuntimeUpdate } from "./runtime.js";
 
 type Peer = UpdateStatus["daemons"][number] & { socket: WebSocket };
@@ -58,7 +58,8 @@ export class UpdateCoordinator {
         if (error) reject(new Error(`${peer.hostname}: ${error}`));
         else resolve();
       };
-      const timer = setTimeout(() => finish(activate ? "Restart not confirmed." : "Preparation timed out."), activate ? 120000 : 300000);
+      const timer = setTimeout(() => finish(activate ? "Restart not confirmed." : "Preparation timed out."),
+        activate ? 120000 : preparationTimeoutMs);
       timer.unref();
       this.pending.set(id, { peer, target, activate, finish });
       if (!sendWire(peer.socket, { type: "update-request", id, action, version: target, machineId: peer.id })) finish("Disconnected.");

@@ -3,7 +3,9 @@ import { textHint } from "../../shared/text-hint.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import { stabilizeMenuPointer } from "../../shared/menu-pointer.ts";
+import { nextTabIndex } from "../../shared/tab-navigation.ts";
 import { Button, EmptyState, Icon, Modal } from "../../components/index.ts";
+import { ActiveFilterChips, RemovableChip } from "../../components/chips.tsx";
 import { InventoryToolbar, inventoryScrollEdges } from "../../components/inventory.tsx";
 import { FilterMenu } from "../../components/filter-menu.tsx";
 import { view, setView, openDialog, closeDialog } from "../../app/state.ts";
@@ -23,9 +25,12 @@ const tabLimitMessage = "Close an existing tab before opening another.";
 const machineStates = [{ value: "all", label: "All states" }, { value: "online", label: "Online" }, { value: "offline", label: "Offline" }];
 export function MachineBrowser(props: { actions: () => ApplicationActions }) {
   const dismiss = () => setView("machine", "filtersOpen", false);
-  function changeStatus(status: string) {
+  function setStatus(status: string) {
     props.actions().setMachineStatus(status);
     dismiss();
+  }
+  function changeStatus(status: string) {
+    setStatus(status);
     document.getElementById("machine-filter-toggle")?.focus({ preventScroll: true });
   }
   createEffect(() => {
@@ -46,11 +51,11 @@ export function MachineBrowser(props: { actions: () => ApplicationActions }) {
       fields={[{ id: "machine-status-filter", name: "Status", label: "Machine status", icon: "filter-status",
         value: view.machine.status, options: machineStates, change: changeStatus, keywords: machineStates.map(item => item.label) }]} />
     <Show when={view.machine.status !== "all"}>
-      <div class="active-filters" role="group" aria-label="Active machine filters">
-        <Button class="button chip chip-hit-area active-filter-chip" aria-label="Clear machine status filter" onClick={() => changeStatus("all")}>
-          <span>{machineStates.find(item => item.value === view.machine.status)?.label}</span><Icon name="close" />
-        </Button>
-      </div>
+      <ActiveFilterChips label="Active machine filters">
+        <RemovableChip variant="filter" label="Clear machine status filter" returnFocusId="machine-filter-toggle" onRemove={() => setStatus("all")}>
+          <span>{machineStates.find(item => item.value === view.machine.status)?.label}</span>
+        </RemovableChip>
+      </ActiveFilterChips>
     </Show>
     <div id="machine-tree-scroll" class="registry-scroll machine-tree-scroll" ref={inventoryScrollEdges}>
       <MachineList selected={view.page === "machines" ? view.selectedMachine : null} select={select} />
@@ -196,8 +201,7 @@ export function MachinesPage(props: { actions: MachineActions }) {
     const elements = [...list.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
     const index = elements.indexOf(event.target as HTMLButtonElement);
     if (index < 0) return;
-    const next = event.key === "ArrowRight" ? (index + 1) % elements.length : event.key === "ArrowLeft" ? (index + elements.length - 1) % elements.length
-      : event.key === "Home" ? 0 : event.key === "End" ? elements.length - 1 : -1;
+    const next = nextTabIndex(event.key, index, elements.length);
     if (next >= 0) { event.preventDefault(); elements[next]!.click(); elements[next]!.focus(); }
   }
   return <section id="machines-page" class="page-panel machine-workspace" aria-labelledby="machines-tab"

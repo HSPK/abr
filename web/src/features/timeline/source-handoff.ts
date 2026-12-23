@@ -73,17 +73,17 @@ interface PreparedWindow {
   position: ReadingPosition;
   activeSequence: number | null;
   detail?: MessageDetail;
-  missing?: boolean;
+  missingLink?: boolean;
 }
 
 async function prepareWindow(t: TimelineController, tail: TimelinePage, epoch: string | null, signal: AbortSignal,
   current: () => boolean): Promise<PreparedWindow | null> {
   const session = t.session!;
   const position = t.reading.capture();
-  const fallback = () => ({ page: tail, position: { ...position, follow: true, anchor: null }, activeSequence: null, missing: true });
   if (position.follow) return { page: retainReadingWindow(t, tail, epoch, true) ?? tail, position, activeSequence: null };
   // A direct message link has no known epoch until the first bootstrap.
   const linked = !t.booted && position.epoch === null && !position.anchor && !position.eventId && position.sequence !== undefined;
+  const fallback = () => ({ page: tail, position: { ...position, follow: true, anchor: null }, activeSequence: null, missingLink: linked });
   let sequence = position.epoch === epoch || linked ? position.sequence : undefined;
   let detail: MessageDetail | undefined;
   const present = position.eventId ? tail.events.find(entry => entry.event.id === position.eventId)
@@ -172,7 +172,7 @@ export async function bootstrap(t: TimelineController, version: number, signal: 
       if (earlyIndex) t.paintUsers();
       t.reading.commit(prepared.page, { follow: prepared.position.follow, anchor: prepared.position.anchor,
         anchorSequence: prepared.position.sequence, activeSequence: prepared.activeSequence });
-      if (prepared.missing) t.notify("Your reading position is no longer available. Showing the latest messages.");
+      if (prepared.missingLink) t.notify("The linked message is no longer available. Showing the latest messages.");
       if (!earlyIndex) t.paintUsers();
       t.stateChanged();
       t.scheduleOlderUsers();

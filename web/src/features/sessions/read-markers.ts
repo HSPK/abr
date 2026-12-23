@@ -10,7 +10,7 @@ interface Pending { desired: Intent }
 const initial: ReadMarker = { revision: 0, responseId: null, manualUnread: false };
 
 export function createReadMarkers(context: {
-  state: RuntimeState; request: Request; render(session: NamedSession): void; sync(): void; notify(message: string): void; disconnect(message: string): void;
+  state: RuntimeState; request: Request; render(session: NamedSession): void; sync(): void; disconnect(message: string): void;
 }) {
   const saved = new Map<string, ReadMarker>(), pending = new Map<string, Pending>();
   const failed = new Map<string, string>();
@@ -57,7 +57,6 @@ export function createReadMarkers(context: {
       if (pending.get(id) !== entry) return;
       if (error instanceof RequestFailure && error.kind === "auth") { context.disconnect(failureMessage(error)); return; }
       failed.set(id, JSON.stringify([entry.desired.generation, entry.desired.responseId, revision]));
-      context.notify("Read status could not be synced. Try again from the session menu.");
       context.sync();
     } finally {
       if (pending.get(id) === entry) { pending.delete(id); renderIfChanged(id); }

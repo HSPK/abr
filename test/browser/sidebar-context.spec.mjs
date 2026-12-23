@@ -143,6 +143,18 @@ test("inline session title edits preserve the caret, draft and original session 
   expect(writes).toEqual([{ name: "支付 / Review", tags: [], revision: 0 }, { name: "", tags: [], revision: 1 }]);
 });
 
+test("an invalid session title reports locally and clears when editing resumes", async ({ page }) => {
+  await login(page);
+  const title = page.locator(".conversation-heading input");
+  await title.fill("Invalid\u007ftitle");
+  await title.press("Enter");
+  await expect(page.locator("#session-title-error")).toContainText("control characters");
+  await expect(page.locator("#toast")).toBeHidden();
+  await title.focus();
+  await expect(page.locator("#session-title-error")).toBeHidden();
+  await expect(title).toHaveValue("Payments API");
+});
+
 test("inline title conflicts do not overwrite another editor's title or tags", async ({ page }) => {
   await login(page);
   const title = page.locator(".conversation-heading input");
@@ -363,6 +375,23 @@ test("concurrent metadata edits require explicit reload rather than overwriting 
   const inventory = await (await page.request.get("/api/sessions")).json();
   expect(inventory.annotations[DOCS]).toEqual({ name: "First browser name", tags: ["review"], revision: 2 });
   await other.close();
+});
+
+test("a denied copy stays retryable in its menu without a toast", async ({ page }) => {
+  await login(page);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => { throw new DOMException("Denied"); } } });
+    document.execCommand = () => false;
+  });
+  await page.locator(".event.assistant .markdown p").first().click({ button: "right" });
+  const item = page.getByRole("menuitem", { name: /Copy message/ });
+  await item.click();
+  await expect(item.getByRole("alert")).toHaveText("Copy failed");
+  await expect(page.locator("#toast")).toBeHidden();
+  await page.evaluate(() => { navigator.clipboard.writeText = async text => { window.copied = text; }; });
+  await item.click();
+  await expect(item).toBeHidden();
+  expect(await page.evaluate(() => window.copied)).toContain("## Retry strategy");
 });
 
 test("message context menus copy public content and code while input fields keep their native menu", async ({ page, context }) => {

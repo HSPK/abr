@@ -1,6 +1,7 @@
 import { For, Show, children, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { Button, Icon } from "./index.ts";
+import { SearchInput } from "./search-input.tsx";
 import { PickerList, type SelectControlProps } from "./select-control.tsx";
 import { shouldFocusMenuInput } from "../shared/menu-pointer.ts";
 import { COMPACT_LAYOUT_QUERY } from "../shared/viewport.ts";
@@ -173,7 +174,7 @@ export function FilterMenu(props: {
     }}>
     <div class="picker-search" onPointerEnter={() => close()}>
       <Icon name="search" />
-      <input type="search" aria-label="Find a filter" placeholder="Add filter..." autocomplete="off" spellcheck={false}
+      <SearchInput aria-label="Find a filter" placeholder="Add filter..."
         value={query()} onInput={event => { close(); setQuery(event.currentTarget.value); }}
         onKeyDown={event => {
           if (!event.isComposing && (event.key === "Enter" || event.key === "ArrowDown")) {

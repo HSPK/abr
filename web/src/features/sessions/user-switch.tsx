@@ -5,7 +5,7 @@ import { inspectionSnapshotSchema, type AccountOption } from "../../../../src/pr
 import { postCommand, rejectedCommand } from "../../app/command-response.ts";
 import { MAX_PENDING_COMMANDS, pendingCommand, type NamedSession, type PendingCommand, type RuntimeState, type SessionTarget } from "../../app/runtime-state.ts";
 import { closeDialog, dialogOpen, onDialogClose, openDialog, setView, view } from "../../app/state.ts";
-import { Button, Icon, Modal, Notice } from "../../components/index.ts";
+import { Button, DialogActions, Icon, Modal, Notice } from "../../components/index.ts";
 import { commandId, supportsSecureIds } from "../../shared/command-id.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { failureMessage, RequestFailure, type Request } from "../../shared/request.ts";
@@ -304,10 +304,9 @@ export function SessionUserSwitchDialog(props: { controller: SessionUserSwitch }
       </Show>
       <Notice id={notice} class={view.notices[notice] === confirming ? "user-switch-state" : "notice danger"} alert={view.notices[notice] !== confirming} />
     </div>
-    <div class="dialog-actions">
-      <Button class="button secondary" id="user-switch-cancel" onClick={() => closeDialog(dialog)}>Cancel</Button>
-      <Button class="button primary" disabled={state().loading || state().busy || Boolean(state().attemptId) || !props.controller.candidate}
-        onClick={() => void props.controller.confirm()}>{state().busy ? "Switching…" : "Switch user"}</Button>
-    </div>
+    <DialogActions secondaryId="user-switch-cancel" onSecondary={() => closeDialog(dialog)}
+      primaryLabel={state().busy ? "Switching…" : "Switch user"}
+      primaryDisabled={state().loading || state().busy || Boolean(state().attemptId) || !props.controller.candidate}
+      onPrimary={() => void props.controller.confirm()} />
   </Modal>;
 }

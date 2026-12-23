@@ -76,7 +76,7 @@
 .session-files-status-host .file-document-footer { width: 100%; gap: 4px; padding: 2px 6px; }
 .session-files-status-host .file-document-footer:not(:has(.file-view-switch)) { display: none; }
 .session-files[data-compact="true"][data-document="true"] .file-document-footer:has(.file-explorer-back) { display: flex; }
-.session-files-status-host .file-document-footer .icon-button { width: 32px; height: 32px; min-height: 32px; padding: 0; color: var(--muted); }
+.session-files-status-host .file-document-footer .icon-button { --toolbar-button-size: 32px; --toolbar-button-padding: 0; color: var(--muted); }
 @media (pointer: coarse) {
   .session-files-status-host .file-document-footer .button { min-height: 40px; min-width: 40px; }
 }

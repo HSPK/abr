@@ -1,8 +1,9 @@
 import { ContextMenu } from "@kobalte/core/context-menu";
 import { useMenuContext } from "@kobalte/core/menu";
 import { For, Show, createEffect, createSignal, on, type JSX } from "solid-js";
+import { ContextMenuSurface } from "../../components/context-menu-surface.tsx";
+import { CopyMenuItem } from "../../components/copy-button.tsx";
 import { Icon } from "../../components/index.ts";
-import { stabilizeMenuPointer } from "../../shared/menu-pointer.ts";
 import { fileName, relativeFilePath } from "./file-model.ts";
 import type { FileWorkspace } from "./file-workspace.ts";
 
@@ -57,11 +58,11 @@ export function FileActionsMenu(props: {
     if (action === "new-folder" && current.folder && canMutate()) { skipFocusRestore = true; props.createFolder?.(current.path); }
     if (action === "upload" && current.folder && canMutate()) props.uploadTo?.(current.path);
     if (action === "download" && !current.folder && props.model.capabilities().fileServing) void props.model.download(current.path);
-    if (action === "copy-path" && !current.workspace) void props.model.copy(current.path);
-    if (action === "copy-name" && !current.workspace) void props.model.copy(fileName(current.path));
+    if (action === "copy-path" && !current.workspace) return props.model.copy(current.path);
+    if (action === "copy-name" && !current.workspace) return props.model.copy(fileName(current.path));
     if (action === "copy-relative" && !current.workspace) {
       const path = relativePath();
-      if (path) void props.model.copy(path);
+      if (path) return props.model.copy(path);
     }
   }
   return <ContextMenu modal={false} fitViewport overflowPadding={8} overlap onOpenChange={setOpen}>
@@ -79,7 +80,7 @@ export function FileActionsMenu(props: {
       }}>
       {props.children}
     </ContextMenu.Trigger>
-    <ContextMenu.Portal><ContextMenu.Content ref={stabilizeMenuPointer} class="context-menu file-actions-menu" aria-label={props.extraActions ? "File tab actions" : target()?.folder ? "Folder actions" : "File actions"}
+    <ContextMenuSurface class="file-actions-menu" aria-label={props.extraActions ? "File tab actions" : target()?.folder ? "Folder actions" : "File actions"}
       onCloseAutoFocus={event => {
         event.preventDefault();
         if (skipFocusRestore) { skipFocusRestore = false; return; }
@@ -95,11 +96,11 @@ export function FileActionsMenu(props: {
         <ContextMenu.Separator class="context-separator" />
       </>}</Show>
       <Show when={!target()?.workspace}>
-        <ContextMenu.Item class="context-item" onSelect={() => run("copy-path")}><Icon name="copy" />Copy path</ContextMenu.Item>
+        <CopyMenuItem label="Copy path" copy={() => run("copy-path")} />
         <Show when={relativePath()}>
-          <ContextMenu.Item class="context-item" onSelect={() => run("copy-relative")}><Icon name="copy" />Copy relative path</ContextMenu.Item>
+          <CopyMenuItem label="Copy relative path" copy={() => run("copy-relative")} />
         </Show>
-        <ContextMenu.Item class="context-item" onSelect={() => run("copy-name")}><Icon name="copy" />Copy name</ContextMenu.Item>
+        <CopyMenuItem label="Copy name" copy={() => run("copy-name")} />
       </Show>
       <Show when={target()?.folder
         ? Boolean((!target()?.workspace && props.setRoot) || ((props.createFolder || props.uploadTo) && canMutate()))
@@ -117,6 +118,6 @@ export function FileActionsMenu(props: {
           </Show>
         </Show>
       </Show>
-    </ContextMenu.Content></ContextMenu.Portal>
+    </ContextMenuSurface>
   </ContextMenu>;
 }

@@ -30,6 +30,7 @@ import { userOverviewResponseSchema, userWindowResponseSchema } from "../protoco
 import { PersistenceError } from "../storage/store-persistence.js";
 import { extensionReloadRequestSchema, type ExtensionReloadReply } from "../protocol/session-extension-protocol.js";
 import { issueSessionLinkSchema, projectSchema, projectTargetSchema } from "../protocol/projects.js";
+import { projectReadSchema } from "../protocol/project-context.js";
 import { sendFileDownload } from "./file-download.js";
 import { version } from "../shared/version.js";
 import { updateAction } from "../protocol/updates.js";
@@ -49,6 +50,17 @@ const assets: Record<string, { file: string; type: string }> = {
   "/assets/terminal-runtime.js": { file: "./web/assets/terminal-runtime.js", type: "text/javascript; charset=utf-8" },
   "/assets/terminal-surface.css": { file: "./web/assets/terminal-surface.css", type: "text/css; charset=utf-8" },
   "/assets/source-view.js": { file: "./web/assets/source-view.js", type: "text/javascript; charset=utf-8" },
+  "/assets/delimited-worker.js": { file: "./web/assets/delimited-worker.js", type: "text/javascript; charset=utf-8" },
+  "/assets/workbook-worker.js": { file: "./web/assets/workbook-worker.js", type: "text/javascript; charset=utf-8" },
+  "/assets/rds-worker.js": { file: "./web/assets/rds-worker.js", type: "text/javascript; charset=utf-8" },
+  "/assets/office-worker.js": { file: "./web/assets/office-worker.js", type: "text/javascript; charset=utf-8" },
+  "/assets/archive-worker.js": { file: "./web/assets/archive-worker.js", type: "text/javascript; charset=utf-8" },
+  "/assets/zip-preview.js": { file: "./web/assets/zip-preview.js", type: "text/javascript; charset=utf-8" },
+  "/assets/7zz.wasm": { file: "./web/assets/7zz.wasm", type: "application/wasm" },
+  "/assets/heic-worker.js": { file: "./web/assets/heic-worker.js", type: "text/javascript; charset=utf-8" },
+  "/assets/tiff-worker.js": { file: "./web/assets/tiff-worker.js", type: "text/javascript; charset=utf-8" },
+  "/assets/pdf-engine.js": { file: "./web/assets/pdf-engine.js", type: "text/javascript; charset=utf-8" },
+  "/assets/pdf.worker.min.mjs": { file: "./web/assets/pdf.worker.min.mjs", type: "text/javascript; charset=utf-8" },
   "/assets/katex.js": { file: "./web/assets/katex.js", type: "text/javascript; charset=utf-8" },
   "/assets/inter-latin-wght-normal.woff2": { file: "./web/assets/inter-latin-wght-normal.woff2", type: "font/woff2" },
   "/assets/noto-sans-sc-chinese-simplified-400-normal.woff2": { file: "./web/assets/noto-sans-sc-chinese-simplified-400-normal.woff2", type: "font/woff2" },
@@ -236,7 +248,11 @@ export function createHttpService(options: HttpOptions): Server {
       let content = cached?.raw ?? await readFile(file);
       const styleNonce = assetPath === "/" ? randomBytes(18).toString("base64") : undefined;
       if (styleNonce) content = Buffer.from(content.toString("utf8").replace("</head>", `<meta name="abr-style-nonce" content="${styleNonce}"></head>`));
-      const policy = url.pathname === "/terminal-surface"
+      const policy = url.pathname === "/assets/archive-worker.js"
+        ? "default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'self'; frame-ancestors 'none'"
+        : url.pathname === "/assets/heic-worker.js"
+        ? "default-src 'none'; worker-src blob:; frame-ancestors 'none'"
+        : url.pathname === "/terminal-surface"
         ? "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'"
         : url.pathname === "/file-preview-surface"
           ? "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-same-origin"
@@ -294,6 +310,15 @@ export function createHttpService(options: HttpOptions): Server {
         options.updates.refresh();
       }
       return json(response, 200, options.updates.status(), redact);
+    }
+    if (options.web && url.pathname === "/api/project/read" && request.method === "POST") {
+      const input = projectReadSchema.safeParse(await body(request, 32768));
+      if (!input.success) throw new HttpError(400, "Invalid project read");
+      const { machineId, cwd, query } = input.data;
+      if (!options.store.hasProject(machineId, cwd)) throw new HttpError(404, "Project is no longer available");
+      const result = await options.store.readProject(input.data);
+      if (!result) throw new HttpError(404, query.kind === "issue" ? "Issue not found" : "Document not found");
+      return json(response, 200, result, redact, request);
     }
     if (options.web && url.pathname === "/api/project/issue-session" && request.method === "POST") {
       const link = issueSessionLinkSchema.safeParse(await body(request, 32768));
@@ -423,7 +448,7 @@ export function createHttpService(options: HttpOptions): Server {
       }
       throw new HttpError(405, "Method not allowed");
     }
-    const download = /^\/api\/machines\/([^/]+)\/(download|video)$/.exec(url.pathname);
+    const download = /^\/api\/machines\/([^/]+)\/(download|video|audio)$/.exec(url.pathname);
     if (options.web && request.method === "GET" && download?.[1]) {
       webAuth?.sameOrigin(request, false);
       if (request.headers["sec-fetch-site"] && request.headers["sec-fetch-site"] !== "same-origin")
@@ -434,7 +459,7 @@ export function createHttpService(options: HttpOptions): Server {
       if (fileDownloads >= 8) throw new HttpError(429, "Too many active file downloads");
       fileDownloads++;
       try { await sendFileDownload(response, url.searchParams, machineId, options.workspaceCall,
-        download[2] === "video" ? { range: request.headers.range } : undefined); }
+        download[2] === "download" ? undefined : { range: request.headers.range, audio: download[2] === "audio" }); }
       finally { fileDownloads--; }
       return;
     }

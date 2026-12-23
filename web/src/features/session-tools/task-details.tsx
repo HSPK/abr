@@ -1,28 +1,23 @@
-import { Show, createEffect, createSignal, onCleanup } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import type { InspectionSnapshot, ShellDetail } from "../../../../src/protocol/session-inspection-protocol.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
-import { Button, Icon } from "../../components/index.ts";
-import { copyText } from "../../shared/clipboard.ts";
+import { CopyButton } from "../../components/copy-button.tsx";
+import { useSecondClock } from "../../shared/clock.ts";
 import { formatDuration } from "../../shared/format.ts";
 import { sessionToolsView } from "./controller.ts";
 
 export type BackgroundTask = Extract<InspectionSnapshot, { kind: "tasks" }>["rows"][number];
 
 export function TaskDetails(props: { task: BackgroundTask; actions: () => ApplicationActions }) {
-  const [now, setNow] = createSignal(Date.now());
   const [detail, setDetail] = createSignal<ShellDetail>();
   const [notice, setNotice] = createSignal("");
-  const [copied, setCopied] = createSignal(false);
   const running = () => props.task.status === "running" && !props.task.completedAt;
+  const now = useSecondClock(() => running() && sessionToolsView.online);
+  const startedAt = createMemo(() => Date.parse(props.task.startedAt ?? ""));
   const duration = () => {
     const end = running() ? now() : Date.parse(props.task.completedAt ?? "");
-    return formatDuration(end - Date.parse(props.task.startedAt ?? ""));
+    return formatDuration(end - startedAt());
   };
-  createEffect(() => {
-    if (!running() || !sessionToolsView.online) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    onCleanup(() => clearInterval(timer));
-  });
   createEffect(() => {
     if (props.task.type !== "shell") return;
     if (!sessionToolsView.online || !sessionToolsView.shellDetails) {
@@ -43,24 +38,13 @@ export function TaskDetails(props: { task: BackgroundTask; actions: () => Applic
       setNotice(result?.disabled ? "Tool details are disabled. Enable with abr ext details on." : result ? "" : "Shell details unavailable. Refresh to retry.");
     });
   });
-  let copyTimer: ReturnType<typeof setTimeout> | undefined;
-  onCleanup(() => clearTimeout(copyTimer));
-  async function copy(command: string) {
-    try {
-      await copyText(command);
-      setCopied(true);
-      clearTimeout(copyTimer);
-      copyTimer = setTimeout(() => setCopied(false), 1500);
-    } catch { props.actions().notify("Could not copy command"); }
-  }
   return <div class="background-detail">
     <Show when={duration()}>{value => <div>Duration: {value()}</div>}</Show>
     <Show when={notice() && !detail()}><div role="status">{notice()}</div></Show>
     <Show when={detail()}>{data => <>
       <div class="background-field">Command
         <Show when={data().command?.text && !data().command?.truncated}>
-          <Button class="button icon-button" aria-label={copied() ? "Command copied" : "Copy command"}
-            onClick={() => void copy(data().command!.text)}><Icon name={copied() ? "check" : "copy"} /></Button>
+          <CopyButton label="Copy command" copiedLabel="Command copied" value={() => data().command!.text} />
         </Show>
       </div>
       <pre>{data().command?.text || "Command unavailable"}</pre>

@@ -4,17 +4,20 @@ import { markdownHtml } from "../../shared/markdown-fragment.ts";
 import { binaryBytes } from "../../../../extensions/copilot/image-input.mjs";
 import { FILE_SERVE_CHUNK_BYTES } from "../../../../src/protocol/local-report-protocol.ts";
 import type { WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
-import { fileName, fileTransferUrl } from "./file-model.ts";
+import { fileName } from "./file-model.ts";
+import { previewResponse } from "./preview-bytes.ts";
 import type { MachineActions } from "./types.ts";
 import type { OpenFile } from "./file-workspace.ts";
+import type { PreviewFormat } from "./preview-format.ts";
 
 type Asset = Extract<WorkspaceReply, { operation: "asset" }>;
-const baseStyle = (theme: CSSStyleDeclaration) => `body{margin:0;padding:20px;font:14px/1.65 system-ui,sans-serif;color:#202124;background:#fff;overflow-wrap:anywhere}
+export const baseStyle = (theme: CSSStyleDeclaration) => `body{margin:0;padding:20px;font:14px/1.65 system-ui,sans-serif;color:#202124;background:#fff;overflow-wrap:anywhere}
 body[data-dark=true]{color:${theme.color};background:${theme.backgroundColor}}h1,h2,h3{line-height:1.35}pre{overflow:auto;padding:12px;background:#8881;border-radius:6px}
 code{font:12px/1.6 ui-monospace,monospace}img{max-width:100%;height:auto}table{border-collapse:collapse;max-width:100%}td,th{padding:6px 10px;border:1px solid #8885}
 a{color:#2563ab}body[data-dark=true] a{color:#8cb7ed}blockquote{margin-left:0;padding-left:16px;border-left:3px solid #8885}hr{border:0;border-top:1px solid #8885}`;
 
 interface PreviewOptions {
+  format: PreviewFormat;
   root: string; machineId: string; actions: MachineActions; dark: boolean; signal: AbortSignal; preserveScroll: boolean;
   capabilities: Extract<WorkspaceReply, { operation: "file-capabilities" }>;
 }
@@ -33,13 +36,8 @@ async function selectedImage(file: OpenFile, { actions, machineId, root, capabil
   if (item.operation !== "file-serve" || item.path !== file.path || item.size !== file.size || !item.mime.startsWith("image/"))
     return { error: "Image changed or is unavailable. Reopen the file." };
   if (length) return { src: `data:${item.mime};base64,${item.data}` };
-  const response = await fetch(fileTransferUrl(machineId, "download", item), {
-    signal, mode: "same-origin", credentials: "same-origin", redirect: "error", cache: "no-store",
-  });
-  if (!response.ok || response.headers.get("content-length") !== String(item.size)) {
-    await response.body?.cancel();
-    return { error: "Image transfer failed. Reopen the file." };
-  }
+  const response = await previewResponse(machineId, item, signal).catch(() => undefined);
+  if (!response) return { error: "Image transfer failed. Reopen the file." };
   // The sandbox accepts data: images only, never authenticated download URLs.
   const blob = await response.blob();
   signal.throwIfAborted();
@@ -62,8 +60,8 @@ export async function renderStaticPreview(frame: HTMLIFrameElement, file: OpenFi
   if (!doc || !win) return "Preview document is unavailable.";
   const signal = options.signal;
   const purify = createDOMPurify(win as unknown as WindowLike);
-  const markdown = /\.(?:md|markdown)$/i.test(file.path);
-  const image = /\.(?:png|jpe?g|gif|webp|svg|ico)$/i.test(file.path);
+  const markdown = options.format === "markdown";
+  const image = options.format === "image";
   const html = markdown ? markdownHtml(file.content) : file.content;
   const cleanNode = image ? doc.implementation.createHTMLDocument().documentElement
     : purify.sanitize(html, { WHOLE_DOCUMENT: true, RETURN_DOM: true, ADD_TAGS: ["style", "link"],

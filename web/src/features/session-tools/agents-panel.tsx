@@ -21,8 +21,9 @@ import {
   type ModelProvider,
   type TimelineItem,
 } from "../../domain/model.ts";
+import { agentElapsed, agentProgressState, agentTiming, type AgentTiming } from "../../shared/agent-progress.ts";
 import { useSecondClock } from "../../shared/clock.ts";
-import { formatElapsedHMS, formatTimestamp } from "../../shared/format.ts";
+import { formatTimestamp } from "../../shared/format.ts";
 import { ModelBrandIcon } from "../timeline/model-brand.tsx";
 import { sessionToolsView } from "./controller.ts";
 import { shortId } from "../../shared/short-id.ts";
@@ -30,22 +31,18 @@ import { SubagentConversation } from "./subagent-conversation.tsx";
 import { openSubagentTool, subagentConversationHost, subagentSnapshot } from "./subagent-store.ts";
 
 type TaskInspectionRow = Extract<InspectionSnapshot, { kind: "tasks" }>["rows"][number];
-type ProgressState = "running" | "completed" | "failed" | "pending";
 
-interface MergedAgent {
+interface MergedAgent extends AgentTiming {
   selectionKey: string;
   id?: string;
   label: string;
   status: string;
-  progressState: ProgressState;
   model?: string;
   modelName?: string;
   provider: ModelProvider;
   progressText: string;
   startedAt?: string;
-  startMs?: number;
   endedAt?: string;
-  durationMs?: number;
   description?: string;
   agentType?: string;
   executionMode?: string;
@@ -70,27 +67,6 @@ function normalizeStatus(raw?: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
-function toProgressState(status: string): ProgressState {
-  const value = status.toLowerCase().replaceAll(/[\s-]+/g, "_");
-  if (["working", "running", "in_progress", "starting", "loading", "active"].includes(value)) return "running";
-  if (["completed", "complete", "done", "succeeded", "success"].includes(value)) return "completed";
-  if (["failed", "error", "blocked"].includes(value)) return "failed";
-  return "pending";
-}
-
-function parseMs(value?: string): number | undefined {
-  if (!value) return undefined;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
-
-function settledDurationMs(durationMs?: number, start?: number, endedAt?: string): number | undefined {
-  if (typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs >= 0) return durationMs;
-  const end = parseMs(endedAt);
-  if (start !== undefined && end !== undefined && end >= start) return end - start;
-  return undefined;
-}
-
 function buildMergedAgent(
   row: TaskInspectionRow | undefined,
   record: AgentRecord | undefined,
@@ -102,14 +78,13 @@ function buildMergedAgent(
   const status = record?.state && record.state !== "Unknown"
     ? normalizeStatus(record.state)
     : normalizeStatus(row?.status);
-  const progressState = toProgressState(status);
+  const progressState = status.toLowerCase() === "blocked" ? "failed" : agentProgressState(status);
   const model = row?.resolvedModel || record?.model || row?.model;
   const modelName = resolveModelDisplayName(model, undefined, models);
   const provider = resolveModelProvider(model, modelName);
   const startedAt = record?.startedAt || row?.startedAt;
-  const startMs = parseMs(startedAt);
   const endedAt = record?.endedAt || row?.completedAt;
-  const durationMs = settledDurationMs(record?.durationMs, startMs, endedAt);
+  const timing = agentTiming(progressState, { startedAt, endedAt, durationMs: record?.durationMs }, "omit");
   const description = record?.description || row?.description;
   const error = record?.error;
   const progressText = safe(progressState === "running"
@@ -121,15 +96,13 @@ function buildMergedAgent(
     id,
     label,
     status,
-    progressState,
+    ...timing,
     model,
     modelName,
     provider,
     progressText,
     startedAt,
-    startMs,
     endedAt,
-    durationMs,
     description,
     agentType: record?.agentType || row?.agentType,
     executionMode: record?.executionMode || row?.executionMode,
@@ -171,14 +144,6 @@ function AgentActivity(props: { text: string }) {
   const text = document.createTextNode("");
   createRenderEffect(() => { text.data = props.text; });
   return <span class="agent-list-activity" ref={textHint}>{text}</span>;
-}
-
-function agentElapsed(agent: Pick<MergedAgent, "progressState" | "startMs" | "durationMs">, now: () => number): string {
-  if (agent.progressState === "running") {
-    const start = agent.startMs;
-    return start !== undefined ? formatElapsedHMS(Math.max(0, now() - start)) : "";
-  }
-  return formatElapsedHMS(agent.durationMs);
 }
 
 function metadataEntries(agent: MergedAgent): { label: string; value: string }[] {

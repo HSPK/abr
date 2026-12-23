@@ -1,8 +1,8 @@
 import type { GitStatusEntry, WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
-import { videoMimeType } from "../../../../src/protocol/local-report-protocol.ts";
+import { audioMimeType, videoMimeType } from "../../../../src/protocol/local-report-protocol.ts";
 export type Directory = Extract<WorkspaceReply, { operation: "directory" }>;
 export type FileEntry = Directory["entries"][number];
-export function fileTransferUrl(machineId: string, operation: "download" | "video", file: { path: string; root: string; revision: string }) {
+export function fileTransferUrl(machineId: string, operation: "download" | "video" | "audio", file: { path: string; root: string; revision: string }) {
   const query = new URLSearchParams({ path: file.path, root: file.root, revision: file.revision });
   return `/api/machines/${encodeURIComponent(machineId)}/${operation}?${query}`;
 }
@@ -36,7 +36,11 @@ export function fileTreeStatus(root: string, entries: readonly GitStatusEntry[])
 const languages: Record<string, string> = {
   ts: "TypeScript", tsx: "TypeScript", mts: "TypeScript", cts: "TypeScript",
   js: "JavaScript", jsx: "JavaScript", mjs: "JavaScript", cjs: "JavaScript",
-  py: "Python", pyw: "Python", pyi: "Python", json: "JSON", jsonc: "JSON", jsonl: "JSON",
+  py: "Python", pyw: "Python", pyi: "Python", json: "JSON", jsonc: "JSON", jsonl: "JSONL",
+  ndjson: "JSONL", pdf: "PDF", csv: "CSV", tsv: "TSV", xlsx: "Excel",
+  rds: "RDS", ipynb: "Notebook", docx: "Word", pptx: "PowerPoint",
+  avif: "AVIF", bmp: "BMP", heic: "HEIC", heif: "HEIF", tif: "TIFF", tiff: "TIFF",
+  zip: "ZIP", tar: "TAR", gz: "Gzip", tgz: "TAR", "7z": "7-Zip",
   html: "HTML", htm: "HTML", svg: "SVG", xml: "XML", css: "CSS", scss: "SCSS", less: "Less",
   md: "Markdown", markdown: "Markdown", mdx: "MDX", yaml: "YAML", yml: "YAML",
   sh: "Shell", bash: "Shell", zsh: "Shell", ps1: "PowerShell", go: "Go", rs: "Rust",
@@ -46,6 +50,7 @@ const languages: Record<string, string> = {
 };
 export function fileLanguage(path: string, binary = false) {
   if (videoMimeType(path)) return "Video";
+  if (audioMimeType(path)) return "Audio";
   const name = path.split(/[\\/]/).at(-1)?.toLowerCase() ?? "";
   if (name === "dockerfile") return "Dockerfile";
   if (name === "makefile" || name === "gnumakefile") return "Makefile";

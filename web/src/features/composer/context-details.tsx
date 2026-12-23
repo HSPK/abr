@@ -1,5 +1,7 @@
 import { For, Show, createMemo, createSignal, createEffect, mapArray } from "solid-js";
 import { Button, EmptyState, Icon, LoadingPlaceholder } from "../../components/index.ts";
+import { UsageMeter } from "../../components/usage-meter.tsx";
+import { SearchInput } from "../../components/search-input.tsx";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { view, setView } from "../../app/state.ts";
 import { tokenCount } from "../../app/usage.ts";
@@ -76,10 +78,7 @@ export function ContextComposition(props: { actions: () => ApplicationActions })
           <section aria-label="Context totals">
             <div class="context-composition-total"><strong>{tokenCount(value().totalTokens)} / {tokenCount(value().limit)} tokens</strong>
               <span>{value().limit ? `${Math.round(value().totalTokens / value().limit * 100)}%` : "—"}</span></div>
-            <div class="context-bar" role="meter" aria-label="Detailed context window used" aria-valuemin={0}
-              aria-valuemax={Math.max(value().limit, value().totalTokens)} aria-valuenow={value().totalTokens}>
-              <span style={{ width: `${value().limit ? Math.min(100, value().totalTokens / value().limit * 100) : 0}%` }} />
-            </div>
+            <UsageMeter label="Detailed context window used" value={value().totalTokens} limit={value().limit} />
             <p class="field-help context-model">Tokenized with {value().modelId} · {value().modelSource}</p>
           </section>
           <table class="context-composition-table" aria-label="Context categories">
@@ -97,7 +96,7 @@ export function ContextComposition(props: { actions: () => ApplicationActions })
           </dl>
           <section aria-label="Context sources" class="context-sources">
             <label class="visually-hidden" for="context-source-search">Search context sources</label>
-            <input id="context-source-search" type="search" placeholder="Search sources" value={query()}
+            <SearchInput id="context-source-search" placeholder="Search sources" value={query()}
               onInput={event => setQuery(event.currentTarget.value)} />
             <table class="context-composition-table" aria-label="Context source tokens">
               <thead><tr><th>Source</th><th>Tokens</th><th>Of context</th></tr></thead>

@@ -89,7 +89,8 @@ test("clipboard denial is explicit and offline machine identifiers remain copyab
     document.execCommand = () => false;
   });
   await copy.click();
-  await expect(page.locator("#toast")).toContainText("Clipboard access was denied");
+  await expect(copy).toHaveAccessibleDescription(/Clipboard access was denied/);
+  await expect(page.locator("#toast")).toBeHidden();
   await expect(page.locator("#machines-page")).toBeVisible();
   await control(request, "machine", { id: OTHER_MACHINE, connected: false });
   await expect(page.locator(`.machine-row[data-machine-id="${OTHER_MACHINE}"] .session-indicator`)).toHaveAttribute("aria-label", "Offline");

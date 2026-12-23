@@ -7,8 +7,10 @@ import { emptyProjectPlan, projectSchema, type Project, type ProjectDocument, ty
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { setView, view } from "../../app/state.ts";
 import { Button, Icon, LoadingPlaceholder } from "../../components/index.ts";
+import { HeaderTrail } from "../../components/header-trail.tsx";
 import { PaneResize, paneWidth } from "../../components/pane-resize.tsx";
 import { projectFolderName } from "../../domain/project-groups.ts";
+import { inlineEditKey } from "../../shared/inline-edit.ts";
 import { failureMessage, RequestFailure } from "../../shared/request.ts";
 import { createScrollIndicator } from "../../shared/scrollbar.ts";
 import { resolveId, shortId } from "../../shared/short-id.ts";
@@ -28,7 +30,6 @@ import { navigationForProject, type ProjectNavigation } from "./navigation.ts";
 import { Issues } from "./issues.tsx";
 import { IssueSurface } from "./issues-detail.tsx";
 import { Updates } from "./updates.tsx";
-import { issueTask } from "./issue-launch.ts";
 import type { PlanningProps } from "./plan.ts";
 import "./projects.css";
 
@@ -173,7 +174,7 @@ export function ProjectPage(props: SessionListProps & {
     }</Show>
     <header class="panel-header project-header" hidden={Boolean(editor())}>
       <Show when={first()}>{session => <>
-        <div class="project-trail">
+        <HeaderTrail class="project-trail">
           <div class="project-crumb-host">
             <Show when={session().cwd} fallback={<>
               <span class="project-emblem"><ProjectMark icon={appearance().icon} /></span>
@@ -188,7 +189,7 @@ export function ProjectPage(props: SessionListProps & {
             </Show>
           </div>
           <div id="project-issue-header" class="issue-header-host" />
-        </div>
+        </HeaderTrail>
         <div id="project-issue-actions" />
       </>}</Show>
     </header>
@@ -228,7 +229,7 @@ export function ProjectPage(props: SessionListProps & {
               </>}>
                 <ProjectInfo target={{ machineId: session().machineId, cwd: session().cwd }} request={props.app.projectRequest}
                   initial={props.app.projectRequest.cached(key)} agent={props.app.issueAgent} navigation={navigation}
-                  startSession={task => props.app.conversations.openIssue(task)}
+                  startSession={(task, action) => props.app.conversations.openIssue(task, action)}
                   tab={tab()} insightsHost={insightsHost} insightsOpen={insights()} showContent={showContent} issueHost={issueHost} toolbar={toolbar}
                   editor={editor()} returned={returned()} notify={props.app.notify}
                   openDocument={(project, doc, pending, trigger) => {
@@ -264,7 +265,7 @@ function ProjectInfo(props: {
   tab: ProjectTab; insightsHost: HTMLElement; insightsOpen: boolean; showContent(): void;
   issueHost: HTMLDivElement; toolbar: HTMLDivElement; intro: JSX.Element; children: JSX.Element;
   agent: PlanningProps["agent"];
-  startSession(task: ReturnType<typeof issueTask>): void;
+  startSession: PlanningProps["startSession"];
   editor: DocumentDraft | undefined; returned: Project | undefined; initial: Project | undefined;
   openDocument(project: Project, doc: ProjectDocument | undefined, pending: Promise<Project> | undefined, trigger?: HTMLElement): void;
 }) {
@@ -486,7 +487,7 @@ function ProjectInfo(props: {
     editMilestone: id => setView("projectRoute", id ? milestoneRoute(id) : ""),
     save: plan => planning.disabled ? Promise.resolve(false) : save({ ...current()!, plan }, true),
     agent: props.agent,
-    startSession: issue => props.startSession(issueTask(current()!, issue)),
+    startSession: props.startSession,
   };
   onCleanup(props.request.bindPlan(projectId, planning));
   const insightsVisited = createMemo<boolean>(seen => seen || !planning.issueId && (props.insightsOpen || !!planning.milestoneId), false);
@@ -514,12 +515,7 @@ function ProjectInfo(props: {
       <input class="project-summary inline-text" id="project-summary" aria-label="Project summary" placeholder={ready() ? "Add a short summary…" : ""} maxLength={280}
         value={draft()?.summary ?? current()?.summary ?? ""} autocomplete="off" enterkeyhint="done"
         disabled={!ready()} onInput={event => editText({ summary: event.currentTarget.value })}
-        onBlur={commitText} onKeyDown={event => {
-          if (event.isComposing || event.keyCode === 229 || !["Enter", "Escape"].includes(event.key)) return;
-          event.preventDefault(); event.stopPropagation();
-          if (event.key === "Escape") discard();
-          event.currentTarget.blur();
-        }} />
+        onBlur={commitText} onKeyDown={event => inlineEditKey(event, discard)} />
       <div class="project-details" aria-busy={loading() || busy()}>
         <Show when={ready()}>
           <PlanResources {...planning} documents={resourceDocuments()}

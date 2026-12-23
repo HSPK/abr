@@ -156,11 +156,11 @@ test("a failed submission shows visible delivery text without declaring the heal
   await page.route("**/api/commands", route => { attempts++; return route.abort("connectionfailed"); });
   await page.locator("#message").fill("Network failure fixture");
   await page.locator("#message").press("Enter");
-  await expect(page.locator("#toast")).toHaveText("Delivery confirmation is delayed. Checking automatically; nothing was resent.");
   await expect(page.locator("#action-error")).toBeHidden();
   await expect(page.locator("#command-feedback")).toBeHidden();
   await expect(page.locator(".local-message-status")).toHaveCount(0);
   await expect(page.locator(".local-message-error")).toHaveText("Confirming delivery");
+  await expect(page.locator("#toast")).toBeHidden();
   await expect(page.locator(".local-message-error .visually-hidden, .local-message-error .ui-icon")).toHaveCount(0);
   await expect(page.locator("#connection-status")).toHaveClass("connection-dot connected");
   expect(attempts).toBe(1);
@@ -188,8 +188,7 @@ test("storage failures are not network failures and receipt reads recover withou
   await page.locator("#message").press("Enter");
   await expect(page.locator(".local-message-error")).toHaveText("Confirming delivery");
   await expect(page.locator(".local-message-error")).toHaveAttribute("data-state", "confirming");
-  await expect(page.locator("#toast")).toContainText("server storage recovers");
-  await expect(page.locator("#toast")).not.toContainText("unreachable");
+  await expect(page.locator("#toast")).toBeHidden();
   await expect.poll(() => reads).toBeGreaterThanOrEqual(2);
   await expect(page.locator("#connection-status")).toHaveClass("connection-dot connected");
   await page.screenshot({ path: info.outputPath("delivery-confirming-desktop.png"), fullPage: true, animations: "disabled" });
@@ -335,7 +334,7 @@ test("an incomplete slash completes on Enter and an exact command sends on the n
   expect(commands[0]).toMatchObject({ kind: "slash", text: "/help" });
 });
 
-test("a definitive adapter rejection restores untouched input and displays the reason", async ({ page, request }) => {
+test("a definitive adapter rejection restores untouched input and Retry resubmits once", async ({ page, request }, info) => {
   await control(request, "reset", { deferCommands: true });
   await login(page);
   await page.locator("#message").fill("Input that must not disappear.");
@@ -348,6 +347,17 @@ test("a definitive adapter rejection restores untouched input and displays the r
   await expect(page.locator("#command-feedback")).toContainText("This input mode is unavailable.");
   await expect(page.locator("#message")).toHaveValue("Input that must not disappear.");
   expect((await control(request, "commands")).commands).toHaveLength(1);
+  const retry = page.getByRole("button", { name: "Retry unsent message" });
+  await expect(retry).toBeVisible();
+  await page.screenshot({ path: info.outputPath("rejected.png"), fullPage: true, animations: "disabled" });
+  await retry.click();
+  await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(2);
+  const next = (await control(request, "commands")).commands[1];
+  expect(next.id).not.toBe(commands[0].id);
+  expect(next).toEqual({ ...commands[0], id: next.id });
+  await expect(page.locator("#message")).toHaveValue("");
+  await expect(page.locator("#draft-notice")).toBeHidden();
+  await expect(retry).toHaveCount(0);
 });
 
 test("late rejection never replaces a newer draft or another selected session", async ({ page, request }) => {
@@ -542,6 +552,12 @@ test("a permanently unconfirmed delivery settles to Delivery unconfirmed, stops 
   expect(receiptReads).toBe(readsWhenSettled);
   const dismiss = page.locator(".local-message-dismiss");
   await expect(dismiss).toBeVisible();
+  const retry = page.getByRole("button", { name: "Retry delivery check" });
+  await retry.click();
+  await expect.poll(() => receiptReads).toBeGreaterThan(readsWhenSettled);
+  await expect(badge).toHaveText("Confirming delivery");
+  await expect(badge).toHaveText("Delivery unconfirmed", { timeout: 12000 });
+  expect((await control(request, "commands")).commands).toHaveLength(1);
   await dismiss.click();
   await expect(page.locator(`.event.user[data-entry-key="outgoing:${commands[0].id}"]`)).toHaveCount(0);
   expect((await control(request, "commands")).commands).toHaveLength(1);
@@ -549,6 +565,26 @@ test("a permanently unconfirmed delivery settles to Delivery unconfirmed, stops 
 
 test.describe("touch input", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  test("Retry stays beside Dismiss and cannot send to a replacement generation", async ({ page, request }, info) => {
+    await control(request, "reset", { deferCommands: true });
+    await login(page);
+    await page.locator("#message").fill("Only for the original generation");
+    await page.locator("#send").tap();
+    await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
+    const [command] = (await control(request, "commands")).commands;
+    await control(request, "command-result", { commandId: command.id, status: "rejected", error: "Not sent" });
+    const retry = page.getByRole("button", { name: "Retry unsent message" });
+    await expect(retry).toBeVisible();
+    const left = await page.locator(".local-message-dismiss").boundingBox(), right = await retry.boundingBox();
+    expect(right.x).toBeGreaterThanOrEqual(left.x + left.width);
+    expect(right.y).toBe(left.y);
+    await page.screenshot({ path: info.outputPath("retry-touch.png"), fullPage: true, animations: "disabled" });
+    await control(request, "session", { id: PAYMENTS, patch: { generation: "generation-2" } });
+    await expect(page.locator(`.session-card[data-session-id="${PAYMENTS}"]`)).toHaveAttribute("data-generation", "generation-2");
+    await retry.tap();
+    await expect(page.locator("#action-error")).toContainText("Nothing was sent");
+    expect((await control(request, "commands")).commands).toHaveLength(1);
+  });
   test("IME confirmation preserves a near-limit draft and Send uses only the shortened text", async ({ page, request }) => {
     await control(request, "reset");
     await login(page);

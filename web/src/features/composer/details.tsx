@@ -1,6 +1,8 @@
 import { For, Index, Show, batch, createEffect, createMemo, createSelector, createSignal, createUniqueId, mapArray, on, onCleanup, untrack, type JSX } from "solid-js";
 import { Popover } from "@kobalte/core/popover";
 import { Button, EmptyState, Icon, Notice, PopoverTrigger } from "../../components/index.ts";
+import { UsageMeter } from "../../components/usage-meter.tsx";
+import { SearchInput } from "../../components/search-input.tsx";
 import { view, type ModelOption } from "../../app/state.ts";
 import { contextPercent, reportTime, tokenCount } from "../../app/usage.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
@@ -283,8 +285,8 @@ export function ModelChoices(props: {
       style={{ "--effort-rows": maxEfforts() ? maxEfforts() + 1 : 0 }}>
       <section class="model-picker-list">
         <div class="model-search"><Icon name="search" />
-          <input type="search" aria-label="Search models" aria-controls={modelsId} placeholder="Search models" value={query()}
-            maxLength={256} autocomplete="off" spellcheck={false} onInput={event => setQuery(event.currentTarget.value)}
+          <SearchInput aria-label="Search models" aria-controls={modelsId} placeholder="Search models" value={query()}
+            maxLength={256} onInput={event => setQuery(event.currentTarget.value)}
             onKeyDown={event => {
               if (event.isComposing || event.keyCode === 229) return;
               if (event.key === "Enter") {
@@ -377,9 +379,7 @@ function UsageDetails(props: { actions: () => ApplicationActions }) {
       </span>
     </h3>
       <Show when={view.usage?.context} fallback={<p class="field-help">Context size has not been reported.</p>}>{context => <>
-        <div class="context-bar" role="meter" aria-label="Context window used" aria-valuenow={context().currentTokens} aria-valuemin={0} aria-valuemax={Math.max(context().tokenLimit, context().currentTokens)}>
-          <span style={{ width: `${Math.min(100, percent() ?? 0)}%` }} />
-        </div>
+        <UsageMeter label="Context window used" value={context().currentTokens} limit={context().tokenLimit} />
         <p class="usage-context-values">{tokenCount(context().currentTokens)} / {tokenCount(context().tokenLimit)} tokens · {percent()}%</p>
       </>}</Show>
       <Show when={view.controls.contextTier}><p class="field-help">Context tier: {view.controls.contextTier === "long_context" ? "Long context" : "Default"}</p></Show>

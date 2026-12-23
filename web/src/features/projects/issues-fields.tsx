@@ -1,8 +1,9 @@
-import { Show, createMemo, createSignal, createUniqueId, onCleanup, type JSX } from "solid-js";
+import { For, Show, createMemo, createSignal, createUniqueId, onCleanup, type JSX } from "solid-js";
 import { Selection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import { MAX_IMAGES } from "../../../../extensions/copilot/image-input.mjs";
 import { issueKey, issuePriorities, issueStatuses, type ProjectIssue, type ProjectPlan, type ProjectTarget } from "../../../../src/protocol/projects.ts";
+import { RemovableChip } from "../../components/chips.tsx";
 import { DeferredSelect, Picker, SearchSelectControl } from "../../components/select-control.tsx";
 import { FormattedBody } from "./document-editor.tsx";
 import { insertIssueImages } from "./issue-images.tsx";
@@ -19,6 +20,17 @@ export function labelChoices(issues: ProjectIssue[]) {
   const options = [...labels].sort().map(value => ({ value, label: value }));
   labelsByIssues.set(issues, options);
   return options;
+}
+
+export function IssueLabelChips(props: {
+  labels: string[]; disabled: boolean; creating?: boolean; change(labels: string[]): void;
+}) {
+  return <For each={props.labels}>{label =>
+    <RemovableChip variant="label" label={`Remove label ${label}`} disabled={props.disabled}
+      onRemove={() => props.change(props.labels.filter(item => item !== label))}>
+      {props.creating ? <span>{label}</span> : label}
+    </RemovableChip>
+  }</For>;
 }
 
 export function IssueLabelInput(props: {

@@ -25,7 +25,7 @@ export class TeamsConnection {
   get view() { return this.store[0]; }
   constructor(context: ConnectionContext) {
     this.context = context;
-    this.panel = new ConnectionsController(context);
+    this.panel = new ConnectionsController(context, () => this.view.selectedAccountId);
     onDialogClose("teams-dialog", () => {
       this.controller?.abort();
       this.accountController?.abort();
@@ -164,7 +164,6 @@ export class TeamsConnection {
     } catch (error) {
       if (epoch === state.epoch && !controller.signal.aborted && this.view.target === target) {
         this.failure(error);
-        if (epoch === state.epoch) this.context.notify(failureMessage(error));
         this.store[1]("revision", "");
       }
     } finally {

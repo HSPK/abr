@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
-import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import ts from "typescript";
+import { extname, join, relative, sep } from "node:path";
+import { checkComponent, checkComponentStyles } from "./component-rules.mjs";
 
 const violations = [];
 const entrypoints = new Set(["cli.ts", "client.ts", "daemon.ts", "protocol.ts", "server.ts"]);
@@ -21,19 +21,11 @@ async function inspect(directory) {
       const text = await readFile(path, "utf8");
       const lines = text.split("\n").length - Number(text.endsWith("\n"));
       if (lines > 800) violations.push(`${path}: ${lines} lines exceeds 800`);
-      if (path.startsWith(join("web", "src", "components") + sep) && [".ts", ".tsx"].includes(extname(path))) {
-        const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
-        for (const statement of source.statements) {
-          if ((!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) ||
-              !statement.moduleSpecifier || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
-          const target = statement.moduleSpecifier.text;
-          if (!target.startsWith(".")) continue;
-          const destination = relative(resolve("web/src/features"), resolve(dirname(path), target));
-          if (destination !== ".." && !destination.startsWith(`..${sep}`) && !isAbsolute(destination)) {
-            violations.push(`${path}: shared components must not import feature code (${target})`);
-          }
-        }
-      }
+      if (!path.startsWith(join("web", "src") + sep)) continue;
+      const file = relative("web/src", path).split(sep).join("/");
+      const report = message => violations.push(`${path}: ${message}`);
+      if (file.endsWith(".ts") || file.endsWith(".tsx")) checkComponent(file, text, report);
+      if (file.endsWith(".css")) checkComponentStyles(file, text, report);
     }
   }
 }
@@ -41,4 +33,4 @@ await inspect("web");
 if (violations.length) {
   console.error(violations.join("\n"));
   process.exitCode = 1;
-} else console.log("Architecture: stable backend entrypoints, feature-independent UI components, TypeScript frontend within 800 lines.");
+} else console.log("Architecture: stable entrypoints, shared UI boundaries and component ownership, frontend within 800 lines.");

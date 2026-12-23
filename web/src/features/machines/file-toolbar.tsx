@@ -18,6 +18,26 @@ export function FileViewSwitch(props: { current: keyof typeof views; next: keyof
   </Button>;
 }
 
+export function FileNavigation(props: {
+  model: FileWorkspace;
+  disabled?: boolean;
+  navigate(direction: -1 | 1): void;
+  home(): void;
+  homeLabel: string;
+  children?: JSX.Element;
+}) {
+  const disabled = () => props.disabled || props.model.changingRoot();
+  return <>
+    <Button type="button" class="button icon-button" aria-label="Back folder" disabled={disabled() || !props.model.canBack()}
+      onClick={() => props.navigate(-1)}><Icon name="back" /></Button>
+    <Button type="button" class="button icon-button" aria-label="Forward folder" disabled={disabled() || !props.model.canForward()}
+      onClick={() => props.navigate(1)}><Icon name="forward" /></Button>
+    {props.children}
+    <Button type="button" class="button icon-button" aria-label={props.homeLabel} disabled={disabled()}
+      onClick={() => props.home()}><Icon name="home" /></Button>
+  </>;
+}
+
 export function FileToolbar(props: {
   model: FileWorkspace;
   label: string;

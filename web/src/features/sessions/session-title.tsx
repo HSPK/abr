@@ -1,6 +1,7 @@
-import { createSignal } from "solid-js";
+import { createSignal, onCleanup } from "solid-js";
 import type { ApplicationActions } from "../../app/contracts.ts";
-import { view } from "../../app/state.ts";
+import { notice, view } from "../../app/state.ts";
+import { inlineEditKey } from "../../shared/inline-edit.ts";
 import "./session-title.css";
 
 export function SessionTitle(props: { id: string; actions: () => ApplicationActions }) {
@@ -9,6 +10,7 @@ export function SessionTitle(props: { id: string; actions: () => ApplicationActi
   const title = () => draft() ?? view.target.title ?? "";
   let save: ReturnType<ApplicationActions["beginTitleEdit"]>;
   let original = "";
+  onCleanup(() => notice("session-title-error"));
 
   async function commit() {
     const submit = save;
@@ -22,9 +24,10 @@ export function SessionTitle(props: { id: string; actions: () => ApplicationActi
 
   return <span class="session-title">
     <span class="session-title-size" aria-hidden="true">{view.target.title}</span>
-    <input aria-label="Session name" value={title()} maxLength={128} autocomplete="off" spellcheck={false}
+    <input aria-label="Session name" aria-describedby="session-title-error" value={title()} maxLength={128} autocomplete="off" spellcheck={false}
       disabled={saving()} aria-busy={saving()} enterkeyhint="done"
       onFocus={event => {
+        notice("session-title-error");
         save = props.actions().beginTitleEdit(props.id);
         if (!save) { event.currentTarget.blur(); return; }
         original = title();
@@ -32,12 +35,6 @@ export function SessionTitle(props: { id: string; actions: () => ApplicationActi
       }}
       onInput={event => setDraft(event.currentTarget.value)}
       onBlur={() => void commit()}
-      onKeyDown={event => {
-        if (event.isComposing || event.keyCode === 229 || !["Enter", "Escape"].includes(event.key)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (event.key === "Escape") save = undefined;
-        event.currentTarget.blur();
-      }} />
+      onKeyDown={event => inlineEditKey(event, () => { save = undefined; })} />
   </span>;
 }

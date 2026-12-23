@@ -1,7 +1,27 @@
-import { Show, createEffect, createSignal, on } from "solid-js";
+import { Show, createEffect, createSignal, on, type JSX } from "solid-js";
 import { Button, Icon } from "../../components/index.ts";
 import { fileName } from "./file-model.ts";
 import type { FileUploader } from "./file-upload.ts";
+
+export function createUploadPicker(upload: (path: string, files: FileList) => void, root: () => string): {
+  pick: (path: string) => void;
+  input: JSX.Element;
+} {
+  let uploadInput!: HTMLInputElement;
+  let uploadDir = "";
+  function pick(path: string) {
+    uploadDir = path;
+    uploadInput.value = "";
+    uploadInput.click();
+  }
+  const input = <input ref={uploadInput} type="file" multiple class="visually-hidden" tabIndex={-1} aria-label="Upload files"
+    onChange={event => {
+      const files = event.currentTarget.files;
+      if (files?.length) upload(uploadDir || root(), files);
+      event.currentTarget.value = "";
+    }} />;
+  return { pick, input };
+}
 
 export function FileUploadOverlay(props: { uploader: FileUploader }) {
   return <Show when={props.uploader.dragging()}>

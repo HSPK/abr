@@ -4,10 +4,11 @@ import { useMenuContext } from "@kobalte/core/menu";
 import { view, setView } from "./state.ts";
 import type { ApplicationActions } from "./contracts.ts";
 import type { ContextAction, ContextTarget } from "./context-types.ts";
+import { ContextMenuSurface } from "../components/context-menu-surface.tsx";
+import { CopyMenuItem } from "../components/copy-button.tsx";
 import { Icon } from "../components/index.ts";
 import { openContextMenu } from "../shared/menu-trigger.ts";
 import { createTouchDoubleTap } from "../shared/touch-double-tap.ts";
-import { stabilizeMenuPointer } from "../shared/menu-pointer.ts";
 import { favoriteKey, projectKey } from "../../../src/protocol/favorites.ts";
 import { folderColors } from "../../../src/protocol/project-colors.ts";
 import { projectAppearance } from "../features/sessions/project-colors.ts";
@@ -124,7 +125,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
     const captured = context();
     if (!captured) return;
     if (typeof action === "string" && ["search-group", "info", "restart", "close", "fork", "rename", "tags", "switch-user", "teams", "project-alias", "machine-alias", "edit-message", "withdraw-message", "create-issue"].includes(action)) deferredAction = { action, target: captured };
-    else props.actions.contextAction(action, captured);
+    else return props.actions.contextAction(action, captured);
   }
   const code = () => { const current = context(); return current?.kind === "message" ? current.code : undefined; };
   const cwd = () => { const current = context(); return current?.kind === "session" || current?.kind === "project" ? current.cwd : undefined; };
@@ -167,8 +168,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
         const rect = event.target.getBoundingClientRect();
         if (!event.target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: rect.left + 12, clientY: rect.top + 16 }))) event.preventDefault();
       }}>{props.children}</ContextMenu.Trigger>
-    <ContextMenu.Portal>
-      <ContextMenu.Content ref={stabilizeMenuPointer} class="context-menu" aria-label="Actions"
+    <ContextMenuSurface aria-label="Actions"
         onOpenAutoFocus={event => event.preventDefault()}
         onCloseAutoFocus={event => {
           event.preventDefault();
@@ -197,25 +197,25 @@ export function ContextSurface(props: ContextSurfaceProps) {
             <ContextMenu.Item class="context-item" onSelect={() => run("reload-connections")}><Icon name="refresh" />Reload connections</ContextMenu.Item>
           </Show>
         </Show>
-        <Show when={context()?.selection}><ContextMenu.Item class="context-item" onSelect={() => run("copy-selection")}><Icon name="copy" />Copy selection</ContextMenu.Item></Show>
+        <Show when={context()?.selection}><CopyMenuItem label="Copy selection" copy={() => run("copy-selection")} /></Show>
         <Show when={formula()}>
-          <ContextMenu.Item class="context-item" onSelect={() => run("copy-formula-latex")}><Icon name="copy" />Copy formula as LaTeX</ContextMenu.Item>
-          <ContextMenu.Item class="context-item" onSelect={() => run("copy-formula-markdown")}><Icon name="copy" />Copy formula as Markdown</ContextMenu.Item>
-          <ContextMenu.Item class="context-item" onSelect={() => run("copy-formula-html")}><Icon name="copy" />Copy formula as HTML</ContextMenu.Item>
-          <ContextMenu.Item class="context-item" onSelect={() => run("copy-formula-mathml")}><Icon name="copy" />Copy formula as MathML</ContextMenu.Item>
+          <CopyMenuItem label="Copy formula as LaTeX" copy={() => run("copy-formula-latex")} />
+          <CopyMenuItem label="Copy formula as Markdown" copy={() => run("copy-formula-markdown")} />
+          <CopyMenuItem label="Copy formula as HTML" copy={() => run("copy-formula-html")} />
+          <CopyMenuItem label="Copy formula as MathML" copy={() => run("copy-formula-mathml")} />
           <ContextMenu.Separator class="context-separator" />
         </Show>
-        <Show when={context()?.kind === "message"}><ContextMenu.Item class="context-item" onSelect={() => run("copy-message")}><Icon name="copy" />Copy message</ContextMenu.Item></Show>
-        <Show when={messageLink()}><ContextMenu.Item class="context-item" onSelect={() => run("copy-link")}><Icon name="link" />Copy link</ContextMenu.Item></Show>
+        <Show when={context()?.kind === "message"}><CopyMenuItem label="Copy message" copy={() => run("copy-message")} /></Show>
+        <Show when={messageLink()}><CopyMenuItem label="Copy link" icon="link" copy={() => run("copy-link")} /></Show>
         <Show when={issueSource()}><ContextMenu.Item class="context-item" onSelect={() => run("create-issue")}><Icon name="plan" />Create issue from message</ContextMenu.Item></Show>
         <Show when={messageTarget()}>
           <ContextMenu.Item class="context-item" disabled={!messageTarget()?.editable} onSelect={() => run("edit-message")}><Icon name="edit" />Edit message</ContextMenu.Item>
           <ContextMenu.Item class="context-item" onSelect={() => run("withdraw-message")}><Icon name="back" />Rewind from here</ContextMenu.Item>
         </Show>
-        <Show when={code()}><ContextMenu.Item class="context-item" onSelect={() => run("copy-code")}><Icon name="copy" />Copy code</ContextMenu.Item></Show>
+        <Show when={code()}><CopyMenuItem label="Copy code" copy={() => run("copy-code")} /></Show>
         <Show when={context()?.kind === "tool"}>
           <ContextMenu.Item class="context-item" onSelect={() => run("tool-details")}><Icon name="info" />Open tool details</ContextMenu.Item>
-          <ContextMenu.Item class="context-item" onSelect={() => run("copy-tool")}><Icon name="copy" />Copy tool name</ContextMenu.Item>
+          <CopyMenuItem label="Copy tool name" copy={() => run("copy-tool")} />
         </Show>
         <Show when={context()?.kind === "session"}>
           <ContextMenu.Item class="context-item" onSelect={() => run("open")}><Icon name="messages" />Open session</ContextMenu.Item>
@@ -242,8 +242,8 @@ export function ContextSurface(props: ContextSurfaceProps) {
             <ContextMenu.Item class="context-item" disabled={!sessionContext()?.canMoveDown} onSelect={() => run("session-move-down")}><Icon name="arrow-down" />Move session down</ContextMenu.Item>
           </Show>
           <ContextMenu.Separator class="context-separator" />
-          <ContextMenu.Item class="context-item" onSelect={() => run("copy-id")}><Icon name="copy" />Copy session ID</ContextMenu.Item>
-          <ContextMenu.Item class="context-item" disabled={!cwd()} onSelect={() => run("copy-path")}><Icon name="folder" />Copy workspace path</ContextMenu.Item>
+          <CopyMenuItem label="Copy session ID" copy={() => run("copy-id")} />
+          <CopyMenuItem label="Copy workspace path" icon="folder" disabled={!cwd()} copy={() => run("copy-path")} />
         </Show>
         <Show when={projectContext()}>{project => <>
           <ProjectColorMenu projectId={projectKey(project().machineId, project().cwd)} run={run} />
@@ -254,12 +254,11 @@ export function ContextSurface(props: ContextSurfaceProps) {
           </Show>
           <ContextMenu.Separator class="context-separator" />
           <ContextMenu.Item class="context-item" onSelect={() => run("project-alias")}><Icon name="edit" />Set project alias</ContextMenu.Item>
-          <ContextMenu.Item class="context-item" disabled={!cwd()} onSelect={() => run("copy-path")}><Icon name="folder" />Copy project path</ContextMenu.Item>
+          <CopyMenuItem label="Copy project path" icon="folder" disabled={!cwd()} copy={() => run("copy-path")} />
         </>}</Show>
         <Show when={context()?.kind === "machine"}>
           <ContextMenu.Item class="context-item" onSelect={() => run("machine-alias")}><Icon name="edit" />Set machine alias</ContextMenu.Item>
         </Show>
-      </ContextMenu.Content>
-    </ContextMenu.Portal>
+    </ContextMenuSurface>
   </ContextMenu>;
 }

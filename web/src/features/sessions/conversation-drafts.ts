@@ -20,7 +20,7 @@ import { BoundedCache, estimatedBytes } from "../timeline/state.ts";
 interface Destination { machineId: string; cwd: string }
 interface DraftModel { option: ModelOption; reasoningEffort?: string; contextTier?: "default" | "long_context" }
 interface ConversationDraft extends Destination, SessionTarget {
-  issue?: Pick<IssueLaunch, "issueId" | "title">;
+  issue?: Pick<IssueLaunch, "issueId" | "title"> & { direct: boolean };
   queued?: boolean;
   agentMode?: AgentMode;
   selection?: DraftModel & { command: string };
@@ -182,16 +182,18 @@ export class ConversationDrafts {
     this.select(id);
   }
 
-  openIssue(target: IssueLaunch) {
+  openIssue(target: IssueLaunch, action: "send" | "edit") {
     const { state, images, issueAgent } = this.context;
     const { machineId, cwd, issueId, title } = target;
     if (!state.authenticated || state.signingOut || view.page !== "project" ||
         projectKey(machineId, cwd) !== view.projectId || view.projectRoute !== `/i/${issueId}`) return;
-    const existing = Object.values(drafts).find(d => d.issue?.issueId === issueId && d.machineId === machineId && d.cwd === cwd);
+    const matches = Object.values(drafts).filter(d => d.issue?.issueId === issueId && d.machineId === machineId && d.cwd === cwd);
+    // New sends the saved issue, never private edits left in a closed composer.
+    const existing = matches.find(d => d.busy || d.uncertain || d.error || d.issue?.direct) ?? (action === "edit" ? matches[0] : undefined);
     if (!existing && Object.keys(drafts).length >= MAX_PENDING_COMMANDS) return this.context.notify("Finish an existing draft first.");
     const id = existing?.id ?? `draft:${++this.sequence}`;
     if (!existing) {
-      setDrafts(id, { id, generation: "local", machineId, cwd, issue: { issueId, title },
+      setDrafts(id, { id, generation: "local", machineId, cwd, issue: { issueId, title, direct: action === "send" },
         text: target.draft, hasText: Boolean(target.draft), busy: false, error: "", uncertain: false });
       images.restore(drafts[id]!, target.images);
     }
@@ -199,6 +201,7 @@ export class ConversationDrafts {
       issueAgent.open(issueId, id, "");
       if (existing?.busy) setView("issueAgent", "status", "starting");
       this.select(id);
+      if (action === "send" && !existing && view.activeCreation === id) void this.submit();
     });
   }
 
@@ -226,7 +229,7 @@ export class ConversationDrafts {
       this.context.refresh();
     });
     queueMicrotask(() => {
-      if (activeDraft() !== draft || draft.issue && view.compact) return;
+      if (activeDraft() !== draft || draft.busy || draft.issue && view.compact) return;
       (message.hidden ? document.getElementById("message-rich") : message)?.focus({ preventScroll: true });
     });
   }

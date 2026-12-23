@@ -31,8 +31,63 @@ async function fixture(t, files) {
 }
 
 test("architecture permits grouped implementations and features consuming shared controls", async t => {
-  const result = await fixture(t);
+  const result = await fixture(t, {
+    "web/src/components/search-input.tsx": 'export const SearchInput = () => <input type="search" />;',
+    "web/src/components/usage-meter.tsx": 'export const UsageMeter = () => <div role="meter" class="context-bar" />;',
+    "web/src/features/files/browser.tsx": `
+      // <input type="search" />
+      const hint = 'class="session-indicator"';
+      const view = <><SearchInput /><input type="file" /><span class="session-indicator-label" /></>;
+      const named = <Button class="button icon-button" aria-labelledby="search-label" />;
+    `,
+    "web/src/features/files/browser.css": `
+      /* .button { --row-gap: 2px; } */
+      .files .button { margin: var(--row-gap); }
+      .files { & .session-indicator { margin: 0; } }
+    `,
+  });
   assert.equal(result.status, 0, result.stderr);
+});
+
+test("component ownership identifies duplicate controls, including aliased surfaces, with a replacement", async t => {
+  const result = await fixture(t, {
+    "web/src/components/another-search.tsx": 'const x = <input type={"search"} />;',
+    "web/src/features/projects/duplicate.tsx": `
+      import { ContextMenu as Menu } from "@kobalte/core/context-menu";
+      const content = <Menu.Content />;
+      const indicator = <span class={active ? "session-indicator extra" : ""} />;
+      const chip = <button classList={{ "active-filter-chip": active }} />;
+      const bar = <div role="meter" class="context-bar" />;
+      const filters = <div class={\`active-filters \${extra}\`} />;
+      const unnamed = <button class="button icon-button" title="Not the accessible label" />;
+    `,
+    "web/src/app/copy.ts": "navigator.clipboard.writeText(value);",
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /another-search.tsx: line 1: use SearchInput/);
+  assert.match(result.stderr, /duplicate.tsx: line 3: use ContextMenuSurface/);
+  assert.match(result.stderr, /icon-button needs aria-label or aria-labelledby/);
+  for (const name of ["SessionIndicator", "RemovableChip", "ActiveFilterChips", "copyText"])
+    assert.ok(result.stderr.includes(`use ${name} from `), result.stderr);
+  assert.equal(result.stderr.match(/use UsageMeter/g)?.length, 1);
+});
+
+test("component boundaries include lazy imports, shared helpers and unscoped feature CSS", async t => {
+  const result = await fixture(t, {
+    "web/src/components/late.tsx": 'const load = () => import("../features/sessions/list.tsx");',
+    "web/src/components/index.ts": 'export const accidental = true;',
+    "web/src/shared/bad.ts": 'type Page = import("../app/state.ts").Page;',
+    "web/src/features/files/theme.css": `
+      @media (hover: hover) { .files, .button.primary:hover { color: red; } }
+      .files { --row-gap: 12px; }
+    `,
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /late.tsx: shared components must not import feature code/);
+  assert.match(result.stderr, /index.ts must only re-export primitives/);
+  assert.match(result.stderr, /shared helpers must not import UI code/);
+  assert.match(result.stderr, /theme.css: line 2: scope .button.primary:hover/);
+  assert.match(result.stderr, /theme.css: line 3: define shared token --row-gap/);
 });
 
 test("architecture rejects misplaced implementations and shared controls importing or re-exporting features", async t => {

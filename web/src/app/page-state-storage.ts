@@ -198,7 +198,6 @@ export class PageStateStorage<T extends { scope: string; drafts?: SavedPageState
     const parsed = this.schema.safeParse(value);
     if (!parsed.success) {
       this.clear();
-      this.report("Invalid saved page state was discarded.");
       return null;
     }
     if (parsed.data.scope !== scope) { this.clear(); return null; }

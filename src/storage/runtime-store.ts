@@ -9,6 +9,7 @@ import { inventoryAliasKey, inventoryAliasSchema, type InventoryAlias } from "..
 import { folderColors, projectIcons, projectColorMutationSchema, type ProjectColor, type ProjectColorMutation } from "../protocol/project-colors.js";
 import { readMarkerMutationSchema, type ReadMarker, type ReadMarkerMutation } from "../protocol/read-markers.js";
 import type { IssueSessionLink, Project, ProjectTarget } from "../protocol/projects.js";
+import type { ProjectRead } from "../protocol/project-context.js";
 
 export class RuntimeStore {
   private readonly sessionCache = new Map<string, Session>();
@@ -70,6 +71,7 @@ export class RuntimeStore {
   }
   notifyHistoryChanged(sessionId: string) { this.changed({ type: "events", sessionId }); }
   getProject(target: ProjectTarget) { return this.persistence.call("getProject", [target]); }
+  readProject(input: ProjectRead) { return this.persistence.call("readProject", [input]); }
   linkIssueSession(link: IssueSessionLink) {
     return this.persistence.call("linkIssueSession", [link], saved => {
       if (saved?.changed) this.changed({ type: "projects" });

@@ -77,11 +77,8 @@
 .panel-header :where(.icon-button) { color: var(--muted); }
 .sidebar-toolbar { position: relative; z-index: 2; gap: 4px; padding-inline: var(--panel-header-toolbar-x); background: inherit; }
 .panel-header .icon-button, .navigation-group > .group-action {
-  width: var(--panel-header-action-size);
-  min-width: var(--panel-header-action-size);
-  height: var(--panel-header-action-size);
-  min-height: var(--panel-header-action-size);
-  padding: 0;
+  --toolbar-button-size: var(--panel-header-action-size);
+  min-width: var(--toolbar-button-size);
   border-radius: var(--radius);
 }
 /* Keep the painted surface centered inside the full mouse and touch target. */
@@ -89,7 +86,7 @@
   .panel-header :is(.icon-button, .session-panel-choice, .select-control-trigger, :where(button).project-crumb, [role="tab"]),
   .sidebar-issue .select-control-trigger,
   .group-action, .group-toggle, .plan-actions .icon-button:where(:not(.chip)),
-  :is(.file-workspace-toolbar, .file-document-footer) .button,
+  :is(.file-workspace-toolbar, .file-document-footer, .document-tools) .button,
   .composer-controls > .button, .draft-destination .select-control-trigger
 ) {
   position: relative;
@@ -305,20 +302,6 @@ body.is-reordering-projects .project-sessions > .inventory-row-shell:not([data-d
 .card-heading { gap: 7px; min-height: 18px; }
 .card-source, .session-card[aria-pressed="true"] .card-source { display: inline-flex; align-items: center; width: 16px; height: 16px; padding: 0; background: transparent; color: var(--muted); }
 .card-source svg { width: 14px; height: 14px; fill: none; stroke: currentColor; }
-.session-indicator { display: inline-block; flex: 0 0 auto; width: 7px; height: 7px; margin-inline: 3px; border: 1.75px solid var(--muted); border-radius: 50%; }
-.session-indicator[data-state="working"] { background: light-dark(#15803d, #4ade80); border-color: light-dark(#15803d, #4ade80); }
-@media (prefers-reduced-motion: no-preference) {
-  :is(.conversation-status, .global-search-result) .session-indicator:is([data-state="restarting"], [data-state="creating"]) { animation: session-restarting 1.4s ease-in-out infinite; }
-}
-.session-indicator[data-state="waiting"] { background: light-dark(#2563eb, #60a5fa); border-color: light-dark(#2563eb, #60a5fa); }
-.session-indicator[data-state="idle"] { background: light-dark(#d4d4d8, #52525b); border-color: light-dark(#d4d4d8, #52525b); opacity: 1; }
-.session-indicator:is([data-state="restarting"], [data-state="creating"]) { background: var(--muted); border-color: var(--muted); }
-@keyframes session-restarting { 50% { opacity: .35; } }
-.session-indicator[data-state="attention"] { background: light-dark(#dc2626, #f87171); border-color: light-dark(#dc2626, #f87171); }
-.session-indicator[data-state="draft"] { background: light-dark(#ca8a04, #facc15); border-color: light-dark(#ca8a04, #facc15); }
-.session-indicator[data-state="unread"] { background: light-dark(#ea580c, #fb923c); border-color: light-dark(#ea580c, #fb923c); }
-.session-indicator[data-state="offline"] { background: transparent; border-color: light-dark(#a1a1aa, #71717a); opacity: .75; }
-.session-indicator[data-state="unknown"] { border-color: light-dark(#7c3aed, #a78bfa); border-style: dotted; }
 .card-context { margin-top: 2px; margin-left: 0; font-size: var(--text-meta); line-height: var(--line-compact); gap: 6px; }
 .card-machine { flex: 0 0 auto; max-width: 45%; margin: 0 0 0 auto; font-size: var(--text-meta); }
 .card-machine-id { font-size: var(--text-tiny); }
@@ -363,7 +346,7 @@ body.is-reordering-projects .project-sessions > .inventory-row-shell:not([data-d
 @keyframes surface-dismiss { from { visibility: visible; } to { visibility: hidden; } }
 @keyframes menu-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes veil-in { from { opacity: 0; } to { opacity: 1; } }
-.session-tools-panel, .inline-message-editor, .interaction-panel, .message-recovery { animation: veil-in var(--motion-fast) var(--ease-out); }
+.session-tools-panel, .interaction-panel, .message-recovery { animation: veil-in var(--motion-fast) var(--ease-out); }
 .session-tools-panel .registry-scroll, .file-tree-extent, .virtual-rows { animation: none; }
 @supports (transition-behavior: allow-discrete) {
   .toast, .user-index-panel {
@@ -592,8 +575,6 @@ body.is-reordering-projects .project-sessions > .inventory-row-shell:not([data-d
 .usage-counts dt { color: var(--muted); }
 .usage-counts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .usage-context-values { text-align: right; font-variant-numeric: tabular-nums; }
-.context-bar { height: 4px; background: var(--line); }
-.context-bar > span { display: block; height: 100%; background: var(--muted); }
 .command-feedback { margin: 0; white-space: pre-wrap; max-height: 160px; overflow: auto; overscroll-behavior: none; }
 .dialog-backdrop { position: fixed; inset: 0; z-index: 80; }
 .dialog-backdrop, dialog::backdrop { background: light-dark(#16161433, #0007); }
@@ -670,7 +651,6 @@ body.is-reordering-projects .project-sessions > .inventory-row-shell:not([data-d
   }
   .mobile-merged-header .conversation-heading { gap: var(--sidebar-toggle-gap); }
   .header-connection-dot { flex: 0 0 auto; }
-  .history-status-slot { flex-basis: 18px; width: 18px; }
   .app-layout { --drawer-duration: 200ms; --drawer-offscreen: translate3d(calc(-100% - var(--canvas-left)), 0, 0); }
   .session-panel {
     position: absolute; z-index: 30;

@@ -226,7 +226,7 @@ test("launch settings require a reload after a conflicting edit", async ({ page 
   const launcher = page.getByRole("radio", { name: "Herdr" });
   await launcher.check();
   await expect(page.locator(".session-launch-settings [role=alert]")).toContainText("changed elsewhere");
-  await expect(page.locator("#toast")).toContainText("changed elsewhere");
+  await expect(page.locator("#toast")).toBeHidden();
   await expect(launcher).toBeDisabled();
   const held = Promise.withResolvers();
   await page.route("**/api/machines/*/workspace", async route => { await held.promise; await route.continue(); }, { times: 1 });

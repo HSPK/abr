@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { textHint } from "../../shared/text-hint.ts";
 import { Button, EmptyState, Icon } from "../../components/index.ts";
+import { CopyButton } from "../../components/copy-button.tsx";
 import { InventoryRow, InventoryToolbar, inventoryScrollEdges, toggleInventorySection } from "../../components/inventory.tsx";
 import { SelectControl } from "../../components/select-control.tsx";
 import { sessionChoice, SessionDot } from "../sessions/session-choice.tsx";
@@ -19,7 +20,7 @@ export function ConnectionsPage(props: { actions: () => ApplicationActions }) {
       <section id="connection-detail" class="connection-detail" aria-label="Connection details">
         <Show when={view.selectedAccount && controller().row(view.selectedAccount) && view.selectedAccount} keyed
           fallback={<EmptyState class="connection-empty" icon="plug" message="Select a connection" />}>
-          {id => <TeamsAccount controller={controller()} id={id} copy={props.actions().copy} />}
+          {id => <TeamsAccount controller={controller()} id={id} />}
         </Show>
       </section>
     </Show>
@@ -76,7 +77,7 @@ function ConnectionList(props: { controller: ConnectionsController; select(id: s
     </div>
   </div>;
 }
-function TeamsAccount(props: { controller: ConnectionsController; id: string; copy: ApplicationActions["copy"] }) {
+function TeamsAccount(props: { controller: ConnectionsController; id: string }) {
   const state = () => props.controller.view, row = () => props.controller.row(props.id), status = () => props.controller.status(props.id);
   const account = () => state().accounts?.accounts.find(account => account.id === props.id);
   const active = () => ["connecting", "connected"].includes(status()?.status ?? "");
@@ -156,9 +157,7 @@ function TeamsAccount(props: { controller: ConnectionsController; id: string; co
           <For each={identifiers()}>{item => <div>
             <dt>{item.name}</dt>
             <dd><code ref={textHint}>{item.value}</code>
-              <Button class="button icon-button" aria-label={`Copy ${item.name}`} onClick={() => void props.copy(item.value)}>
-                <Icon name="copy" />
-              </Button>
+              <CopyButton label={`Copy ${item.name}`} value={() => item.value ?? ""} />
             </dd>
           </div>}</For>
           <Show when={status()?.lastReceivedAt}><div><dt>Last received</dt><dd><time>{status()!.lastReceivedAt}</time></dd></div></Show>

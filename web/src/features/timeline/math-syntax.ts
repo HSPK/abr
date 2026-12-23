@@ -2,7 +2,6 @@ import { Marked, type MarkedExtension, type Token, type Tokens } from "marked";
 
 export interface Formula { latex: string; display: boolean }
 export const FORMULA_LIMIT = 8192;
-export const FORMULAS_PER_MESSAGE = 64;
 export const formulaFormats = ["latex", "markdown", "html", "mathml"] as const;
 export type FormulaFormat = typeof formulaFormats[number];
 
@@ -52,7 +51,6 @@ export function mathExtension(placeholder: (formula: Formula) => string): Marked
 
 export function plainMathParts(source: string): (string | Formula)[] {
   if (!/[\[$]|\\\(/.test(source)) return [source];
-  let count = 0;
   function walk(tokens: Token[], text: string): (string | Formula)[] {
     const parts: (string | Formula)[] = [];
     let cursor = 0;
@@ -60,7 +58,7 @@ export function plainMathParts(source: string): (string | Formula)[] {
       const start = text.indexOf(token.raw, cursor);
       if (start < 0) return [text];
       parts.push(text.slice(cursor, start));
-      if (token.type === "abrMath" && "formula" in token && count++ < FORMULAS_PER_MESSAGE) parts.push(token.formula as Formula);
+      if (token.type === "abrMath" && "formula" in token) parts.push(token.formula as Formula);
       else if ("tokens" in token && Array.isArray(token.tokens)) parts.push(...walk(token.tokens, token.raw));
       else parts.push(token.raw);
       cursor = start + token.raw.length;

@@ -3,6 +3,7 @@ import { EmptyState, LoadingPlaceholder } from "../../components/index.ts";
 import { machineError, type MachineActions } from "./types.ts";
 import type { createSourceView } from "./source-view.ts";
 import type { WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
+import { FilePaneNote } from "./file-pane-note.tsx";
 import { watchFileResource } from "./file-refresh.ts";
 import { loadSourceView } from "./source-runtime.ts";
 
@@ -53,9 +54,9 @@ export function FileDiff(props: { path: string; root: string; machineId: string;
   });
   onCleanup(() => editor?.destroy());
   return <section class="file-diff-view" aria-label="Git diff" aria-busy={loading()}>
-    <Show when={error()}><p class="file-pane-note" role="alert">{error()}</p></Show>
-    <Show when={diff()?.truncated}><p class="file-pane-note" role="status">Diff exceeds the preview limit; only the beginning is shown.</p></Show>
-    <Show when={loading() && !diff()}><LoadingPlaceholder variant="overlay" label="Loading Git diff" /></Show>
+    <Show when={error()}><FilePaneNote role="alert">{error()}</FilePaneNote></Show>
+    <Show when={diff()?.truncated}><FilePaneNote role="status">Diff exceeds the preview limit; only the beginning is shown.</FilePaneNote></Show>
+    <Show when={loading() && !diff()}><LoadingPlaceholder class="file-document-progress" label="Loading Git diff" /></Show>
     <Show when={diff() && !diff()?.content && !error()}><EmptyState message="No Git changes" /></Show>
     <div ref={host} class="file-source-view" hidden={!diff()?.content} />
   </section>;

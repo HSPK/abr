@@ -44,12 +44,12 @@ export interface ApplicationActions {
   machineModels(source: ReturnType<typeof machineModelSource>["source"], cached: ModelOption[], signal: AbortSignal): Promise<ModelOption[]>;
   showSessions(): void;
   contextFor(target: Element | null): ContextTarget | null;
-  contextAction(action: ContextAction, context: ContextTarget): void;
+  contextAction(action: ContextAction, context: ContextTarget): void | Promise<boolean>;
   showSelectedMenu(anchor: HTMLElement): void;
   beginTitleEdit(id: string): ((name: string) => Promise<void>) | undefined;
   saveAnnotations(event: Event): Promise<void>;
   reloadAnnotations(): Promise<void>;
-  copy(value: unknown, onError?: (message: string) => void): Promise<unknown>;
+  copy(value: unknown, onError?: (message: string) => void): Promise<boolean>;
   openMode(): void;
   openModel(): void;
   toggleUsage(): void;

@@ -1,5 +1,6 @@
 import { For, createEffect, createSelector, createSignal, on } from "solid-js";
 import { Button, Icon } from "../../components/index.ts";
+import { nextTabIndex } from "../../shared/tab-navigation.ts";
 import type { SessionFileTab } from "./file-state.ts";
 import type { FileWorkspace } from "../machines/file-workspace.ts";
 import { FileActionsMenu } from "../machines/file-actions-menu.tsx";
@@ -53,9 +54,7 @@ export function SessionFileTabs(props: {
       target.scrollIntoView({ block: "nearest", inline: "nearest" });
       return;
     }
-    const next = event.key === "ArrowRight" ? (index + 1) % props.files.length
-      : event.key === "ArrowLeft" ? (index + props.files.length - 1) % props.files.length
-        : event.key === "Home" ? 0 : event.key === "End" ? props.files.length - 1 : -1;
+    const next = nextTabIndex(event.key, index, props.files.length);
     if (next < 0) return;
     event.preventDefault();
     props.select(props.files[next]!);

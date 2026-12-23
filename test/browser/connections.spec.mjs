@@ -189,7 +189,7 @@ test("account-scoped conflicts and failures do not disable another account's con
   await select(second, DOCS);
   await second.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(second.getByRole("alert")).toContainText("Only the second account failed");
-  await expect(page.locator("#toast")).toContainText("Only the second account failed");
+  await expect(page.locator("#toast")).toBeHidden();
   await open(page, "active@example.com");
   await expect(first.getByRole("alert")).toHaveCount(0);
   await expect(first.locator(".connection-state")).toHaveText("Connected");

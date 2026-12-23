@@ -1,7 +1,7 @@
-import { Show, createEffect, onCleanup, onMount } from "solid-js";
+import { Show, createEffect, onMount } from "solid-js";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { view } from "../../app/state.ts";
-import { Button } from "../../components/index.ts";
+import { Button, Icon } from "../../components/index.ts";
 import type { MessageControls } from "./controller.ts";
 import "./style.css";
 
@@ -15,7 +15,7 @@ export function MessageRecovery(props: { actions: () => ApplicationActions }) {
       <Show when={state().mode === "rewind-edit"}>
         <textarea aria-label="Edited message" value={state().text} readOnly />
       </Show>
-      <div class="inline-message-actions">
+      <div class="message-recovery-actions">
         <Show when={state().unknown} fallback={
           <Button class="button compact" disabled={state().busy} onClick={() => controller().cancelHistory()}>Dismiss</Button>
         }><Button class="button compact" disabled={state().busy} onClick={() => void controller().checkOutcome()}>Check receipt</Button></Show>
@@ -23,45 +23,53 @@ export function MessageRecovery(props: { actions: () => ApplicationActions }) {
     </section>
   </Show>;
 }
-export function InlineMessageEditor(props: { controller: MessageControls }) {
+
+type InlineProps = { controller: MessageControls; formId: string };
+
+function cancelOnEscape(event: KeyboardEvent, controller: MessageControls) {
+  if (event.key !== "Escape" || event.isComposing) return;
+  event.preventDefault();
+  event.stopPropagation();
+  controller.cancelHistory();
+}
+
+export function InlineMessageActions(props: InlineProps) {
   const state = props.controller.view;
   const edit = () => state.mode === "rewind-edit";
-  let textarea: HTMLTextAreaElement | undefined;
-  let form: HTMLFormElement | undefined;
+  let form!: HTMLFormElement;
   let cancel: HTMLButtonElement | undefined;
-  function resize() {
-    if (!textarea) return;
-    textarea.style.height = "auto";
-    textarea.style.height = `${Math.min(360, Math.max(80, textarea.scrollHeight))}px`;
-  }
   onMount(() => {
-    resize(); (edit() ? textarea : cancel)?.focus({ preventScroll: true });
-    const frame = requestAnimationFrame(() => form?.closest(".event")?.scrollIntoView({ block: "nearest" }));
-    onCleanup(() => cancelAnimationFrame(frame));
+    if (!edit()) cancel?.focus({ preventScroll: true });
+    form.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
-  createEffect(() => { state.text; resize(); });
-  return <form ref={form} class="inline-message-editor" aria-busy={state.busy} aria-label={edit() ? "Edit sent message" : "Rewind message"}
+  return <form ref={form} id={props.formId} class="inline-message-actions" aria-busy={state.busy}
+    aria-label={edit() ? "Edit sent message" : "Rewind message"}
     onSubmit={event => { event.preventDefault(); void props.controller.confirm(); }}
-    onKeyDown={event => {
-      if (event.key === "Escape" && !event.isComposing) { event.preventDefault(); event.stopPropagation(); props.controller.cancelHistory(); }
-    }}>
-    <Show when={edit()} fallback={<>
-      <pre class="event-content">{state.text}</pre>
-      <p class="field-help">Removes this message and all later turns from the conversation. Project files and your composer draft stay unchanged.</p>
-    </>}>
-      <textarea ref={textarea} aria-label="Edit message" value={state.text} maxLength={65536}
-        readOnly={state.busy || state.unknown} onInput={event => props.controller.setText(event.currentTarget.value)} />
-      <p class="field-help">Replaces this message and later turns. Project files and your composer draft stay unchanged.</p>
-    </Show>
-    <Show when={state.error}><p class="notice danger" role="alert">{state.error}</p></Show>
-    <div class="inline-message-actions">
-      <Button ref={cancel} type="button" class="button compact" disabled={state.busy || state.unknown}
-        onClick={() => props.controller.cancelHistory()}>{edit() ? "Cancel edit" : "Cancel rewind"}</Button>
-      <Show when={state.unknown} fallback={
-        <Button type="submit" class={edit() ? "button primary compact" : "button destructive compact"} disabled={state.busy || edit() && !state.text.trim()}>
-          {edit() ? "Save and send" : "Rewind conversation"}
-        </Button>
-      }><Button type="button" class="button compact" disabled={state.busy} onClick={() => void props.controller.checkOutcome()}>Check receipt</Button></Show>
-    </div>
+    onKeyDown={event => cancelOnEscape(event, props.controller)}>
+    <Button ref={cancel} type="button" class="button icon-button" disabled={state.busy || state.unknown}
+      aria-label={edit() ? "Cancel edit" : "Cancel rewind"} onClick={() => props.controller.cancelHistory()}><Icon name="close" /></Button>
+    <Show when={state.unknown} fallback={
+      <Button type="submit" class={edit() ? "button primary compact" : "button destructive compact"}
+        aria-label={edit() ? "Save and send" : "Rewind conversation"}
+        disabled={state.busy || edit() && !state.text.trim()}>
+        {edit() ? "Save and send" : "Rewind"}
+      </Button>
+    }><Button type="button" class="button compact" disabled={state.busy} onClick={() => void props.controller.checkOutcome()}>Check receipt</Button></Show>
   </form>;
+}
+
+export function InlineMessageEditor(props: InlineProps) {
+  const state = props.controller.view;
+  let textarea!: HTMLTextAreaElement;
+  if (!CSS.supports("field-sizing", "content")) {
+    createEffect(() => {
+      state.text;
+      textarea.style.height = "auto";
+      textarea.style.height = `${textarea.scrollHeight}px`;
+    });
+  }
+  onMount(() => textarea.focus({ preventScroll: true }));
+  return <textarea ref={textarea} form={props.formId} class="event-content inline-message-editor" rows={1} autocomplete="off"
+    aria-label="Edit message" value={state.text} maxLength={65536} readOnly={state.busy || state.unknown}
+    onKeyDown={event => cancelOnEscape(event, props.controller)} onInput={event => props.controller.setText(event.currentTarget.value)} />;
 }

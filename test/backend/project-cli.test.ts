@@ -33,12 +33,14 @@ async function fixture(t: TestContext, persistence = {}) {
     });
   }
   await service.store.flush();
-  const run = async (...args: string[]) => {
-    const { stdout } = await execute(process.execPath, [cli, ...args, "--server", url, "--json"],
+  const input = async (body: string, ...args: string[]) => {
+    const job = execute(process.execPath, [cli, ...args, "--server", url, "--json"],
       { cwd: home, env: { ...process.env, ABR_HOME: home, ABR_SERVER_TOKEN: token } });
+    job.child.stdin!.end(body);
+    const { stdout } = await job;
     return JSON.parse(stdout);
   };
-  return { run, target, other, client: new AbrClient(url, token) };
+  return { run: (...args: string[]) => input("", ...args), input, target, other, client: new AbrClient(url, token) };
 }
 
 test("project CLI pins the machine and cwd, preserves documents and refuses stale edits", async t => {
@@ -65,8 +67,62 @@ test("project CLI pins the machine and cwd, preserves documents and refuses stal
   await assert.rejects(run("issue", "create", "Wrong target", "--cwd", join(target.cwd, "missing")), /404/);
 });
 
+test("document commands share Overview content, isolate targets and protect reviewed edits", async t => {
+  const { run, input, target, other, client } = await fixture(t);
+  const original = { id: randomUUID(), title: "Routing", markdown: "# Keep me" };
+  await client.saveProject({ ...await client.project(target), documents: [original] });
+  const created = await run("project", "document", "create", "Plan", "--markdown", "Start\n\n**Routing**", "--revision", "1");
+  const id = created.document.id;
+  const list = await run("project", "document", "list");
+  assert.deepEqual(list.documents, [{ id: original.id, title: "Routing" }, { id, title: "Plan" }]);
+  const search = await run("project", "document", "search", "ROUTING");
+  assert.deepEqual(search.documents.map((row: { id: string }) => row.id), [original.id, id]);
+  assert.match(search.documents[1].excerpt, /Routing/);
+  await assert.rejects(run("project", "document", "info", id, "--machine", other, "--cwd", target.cwd), /404/);
+  const read = await run("project", "document", "info", id);
+  assert.deepEqual(read.document, created.document);
+  await assert.rejects(run("project", "document", "update", id, "--title", "Blind"), /--revision/);
+  await run("project", "note", "Web update");
+  await assert.rejects(run("project", "document", "update", id, "--title", "Stale", "--revision", String(read.revision)), /Project changed/);
+  const renamed = await run("project", "document", "update", id, "--title", "Design", "--revision", "3");
+  assert.equal(renamed.document.markdown, read.document.markdown);
+  const markdown = "# 路由\n\nUse `exact` paths.\n";
+  await input(markdown, "project", "document", "update", id, "--stdin", "--revision", String(renamed.revision));
+  const saved = await client.project(target);
+  assert.deepEqual(saved.documents, [original, { id, title: "Design", markdown }]);
+  assert.equal(saved.plan?.updates[0]?.text, "Web update");
+});
+
+test("issue context uses the inherited milestone and bounded Overview data without unrelated bodies", async t => {
+  const { run, target, client } = await fixture(t);
+  const plan = emptyProjectPlan();
+  const first = { id: randomUUID(), title: "Design" }, active = { id: randomUUID(), title: "Beta" };
+  plan.milestones.push(first, active);
+  const base = { status: "Todo" as const, priority: "None" as const, labels: [], sessionIds: [], relations: [], activity: [] };
+  plan.issues.push({ ...base, id: 1, title: "Parent", description: "Other issue", milestoneId: first.id },
+    { ...base, id: 2, title: "Child", description: "Review", parentId: 1 },
+    { ...base, id: 3, title: "Ship", status: "In progress", description: "Work", milestoneId: active.id });
+  plan.nextIssue = 4;
+  for (const day of [2, 4, 1, 3]) plan.updates.push({ id: randomUUID(), at: `2026-01-0${day}T00:00:00Z`, text: String(day).repeat(1000) });
+  const doc = { id: randomUUID(), title: "Manual", markdown: "Only when requested" };
+  await client.saveProject({ ...await client.project(target), summary: "Summary", description: "**Brief**", documents: [doc], plan });
+  const overview = await run("project", "info");
+  assert.equal(overview.currentMilestone.id, active.id);
+  assert.deepEqual(overview.documents, [{ id: doc.id, title: doc.title }]);
+  const info = await run("issue", "info", "2");
+  assert.equal(info.project.currentMilestone.id, first.id);
+  assert.equal(info.project.currentMilestone.progress.total, 1);
+  assert.deepEqual(info.project.documents, overview.documents);
+  assert.equal(info.project.summary, "Summary");
+  assert.equal(info.project.description, "**Brief**");
+  assert.deepEqual(info.project.recentUpdates.map((row: { text: string }) => row.text[0]), ["4", "3", "2"]);
+  assert.equal(info.project.recentUpdates[0].truncated, true);
+  assert.doesNotMatch(JSON.stringify(info), /Other issue|Only when requested|sharedMemory/);
+  assert.deepEqual((await run("project", "info", "--full")).documents, [doc]);
+});
+
 test("image-heavy plans larger than the writer queue round-trip and still reject stale revisions", async t => {
-  const { target, client } = await fixture(t, { maxQueueBytes: 128 * 1024 });
+  const { target, client, run } = await fixture(t, { maxQueueBytes: 128 * 1024 });
   const bytes = Buffer.alloc(360 * 1024);
   Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB", "base64").copy(bytes);
   const image = { mimeType: "image/png" as const, data: bytes.toString("base64") };
@@ -77,6 +133,9 @@ test("image-heavy plans larger than the writer queue round-trip and still reject
   });
   const project = { ...await client.project(target), plan };
   const saved = await client.saveProject(project);
+  const detail = await run("issue", "info", "1");
+  assert.equal(detail.issue.imageCount, 2);
+  assert.equal(detail.issue.images, undefined);
   await assert.rejects(client.saveProject(project), /409/);
   await client.saveProject({ ...saved, summary: "Reviewed" });
   const reopened = await client.project(target);

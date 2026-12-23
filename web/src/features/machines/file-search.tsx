@@ -1,7 +1,9 @@
 import { For, Show, createMemo, createSignal } from "solid-js";
 import { Button, Icon, LoadingPlaceholder } from "../../components/index.ts";
+import { SearchInput } from "../../components/search-input.tsx";
 import type { FileWorkspace } from "./file-workspace.ts";
 import { FileIcon } from "./file-icon.tsx";
+import { FilePaneNote } from "./file-pane-note.tsx";
 
 export function FileSearch(props: { model: FileWorkspace; openFile(path: string, line: number, column: number): void }) {
   const [query, setQuery] = createSignal("");
@@ -18,7 +20,7 @@ export function FileSearch(props: { model: FileWorkspace; openFile(path: string,
   });
   return <section class="file-search-pane" aria-label="Search files">
     <form class="file-search-form" onSubmit={event => { event.preventDefault(); void props.model.runSearch(query(), { regex: regex(), caseSensitive: caseSensitive(), glob: glob() }); }}>
-      <div class="file-search-query"><input type="search" aria-label="Search file contents" placeholder="Search · Enter" value={query()} maxlength="512"
+      <div class="file-search-query"><SearchInput aria-label="Search file contents" placeholder="Search · Enter" value={query()} maxlength="512"
         onInput={event => setQuery(event.currentTarget.value)} />
         <Button class="button icon-button" type="submit" aria-label="Run file search" disabled={!query().trim() || !props.model.capabilities().search}><Icon name="search" /></Button>
       </div>
@@ -29,12 +31,12 @@ export function FileSearch(props: { model: FileWorkspace; openFile(path: string,
       </div>
       <input aria-label="Files to include" placeholder="Files to include, e.g. *.ts" value={glob()} maxlength="256" onInput={event => setGlob(event.currentTarget.value)} />
     </form>
-    <Show when={!props.model.capabilities().search}><p class="file-pane-note">Update the daemon and install rg to enable file search.</p></Show>
+    <Show when={!props.model.capabilities().search}><FilePaneNote>Update the daemon and install rg to enable file search.</FilePaneNote></Show>
     <div class="file-search-results" aria-busy={props.model.searching()}>
       <Show when={props.model.searching()}><LoadingPlaceholder variant="overlay" label="Searching files" /></Show>
       <Show when={props.model.search()}>{result => <>
-        <p class="file-pane-note" role="status">{result().matches.length} matching lines{result().truncated ? " · limited" : ""}</p>
-        <Show when={result().notice}><p class="file-pane-note">{result().notice}</p></Show>
+        <FilePaneNote role="status">{result().matches.length} matching lines{result().truncated ? " · limited" : ""}</FilePaneNote>
+        <Show when={result().notice}><FilePaneNote>{result().notice}</FilePaneNote></Show>
         <For each={[...groups().keys()]}>{path => <details class="file-search-group" open>
           <summary title={path}><FileIcon path={path} /><span>{path.slice(props.model.root().replace(/[\\/]$/, "").length + 1)}</span><span>{groups().get(path)!.length}</span></summary>
           <For each={groups().get(path)}>{match => <Button class="file-search-hit" title={`${path}:${match.line}:${match.column}`}
@@ -46,6 +48,6 @@ export function FileSearch(props: { model: FileWorkspace; openFile(path: string,
         </details>}</For>
       </>}</Show>
     </div>
-    <p class="file-pane-note file-search-foot">rg · respects .gitignore · files ≤ 2 MiB</p>
+    <FilePaneNote class="file-search-foot">rg · respects .gitignore · files ≤ 2 MiB</FilePaneNote>
   </section>;
 }

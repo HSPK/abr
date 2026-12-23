@@ -2,6 +2,8 @@ import type { Command, CommandResult, Session } from "../../../../src/protocol.t
 import type { TimelineEntry, TimelineItem } from "../../domain/model.ts";
 import { messageSpeaker } from "../../domain/model.ts";
 import { rememberOutgoingImages } from "./message-image-cache.ts";
+import { BoundedCache } from "./state.ts";
+import { MAX_PENDING_INPUT_BYTES } from "../../../../extensions/copilot/image-input.mjs";
 
 type Prompt = Extract<Command, { kind: "prompt" }>;
 type Outgoing = Pick<Prompt, "id" | "sessionId" | "generation" | "text" | "attachments" | "mode">;
@@ -42,6 +44,9 @@ function localPrompt({ attachments = [], ...command }: Outgoing, user?: Session[
 }
 export class Outbox {
   readonly entries = new Map<string, LocalPrompt>();
+  private rejected = new BoundedCache<string, { command: Prompt; inputBytes: number }>(100, {
+    maxWeight: MAX_PENDING_INPUT_BYTES, weigh: item => item.inputBytes,
+  });
   private draft?: LocalPrompt;
   // Launch previews have no registered target or receipt and never enter the delivery queue.
   setDraftPreview(command?: Outgoing) {
@@ -60,10 +65,16 @@ export class Outbox {
   add(command: Prompt, session: Session, nativeCursor = 0, nativeEpoch: string | null = null, nativeTail = nativeCursor) {
     this.entries.set(command.id, localPrompt(command, session.user, nativeCursor, nativeEpoch, nativeTail));
   }
-  update(id: string, status: LocalPrompt["status"], result: Partial<CommandResult> = {}, keepRejected = false) {
+  rejectedPrompt(id: string) {
+    return this.entries.get(id)?.status === "rejected" ? this.rejected.peek(id)?.command : undefined;
+  }
+  update(id: string, status: LocalPrompt["status"], result: Partial<CommandResult> = {}, retry?: { command: Prompt; inputBytes: number }) {
     const item = this.entries.get(id);
     if (!item) return;
-    if (status === "rejected" && !keepRejected) { this.entries.delete(id); return; }
+    if (status === "rejected") {
+      if (!retry) { this.entries.delete(id); return; }
+      this.rejected.set(id, retry);
+    }
     item.status = status;
     item.confirmationDelayed = false;
     if (status === "delivery_unknown" || status === "rejected") {
@@ -92,6 +103,7 @@ export class Outbox {
   dismiss(id: string) {
     const item = this.entries.get(id);
     if (!item || (item.status !== "delivery_unknown" && item.status !== "rejected" && !item.confirmationDelayed)) return false;
+    this.rejected.delete(id);
     return this.entries.delete(id);
   }
   changeMessage(sessionId: string, generation: string, messageId: string, text?: string) {
@@ -173,5 +185,5 @@ export class Outbox {
       return { ...entry, speaker: session ? messageSpeaker(entry, session) : { name: "You", kind: "user" }, preservesTurn: preservesTurn(item) };
     });
   }
-  clear() { this.draft = undefined; this.entries.clear(); }
+  clear() { this.draft = undefined; this.entries.clear(); this.rejected.clear(); }
 }

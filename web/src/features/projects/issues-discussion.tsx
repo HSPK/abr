@@ -1,3 +1,4 @@
+import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 import { Portal } from "solid-js/web";
 import type { ProjectIssue } from "../../../../src/protocol/projects.ts";
@@ -7,8 +8,10 @@ import { createInventoryFold } from "../../components/inventory.tsx";
 import { Picker } from "../../components/select-control.tsx";
 import { sortByHistory } from "../../domain/session-recency.ts";
 import { sessionChoice, SessionDot } from "../sessions/session-choice.tsx";
+import { stabilizeMenuPointer } from "../../shared/menu-pointer.ts";
 import { textHint } from "../../shared/text-hint.ts";
 import { FormattedBody, renderProjectMarkdown } from "./document-editor.tsx";
+import { issueTask } from "./issue-launch.ts";
 import { recordActivity, updateIssue } from "./issues-model.ts";
 import type { PlanningProps } from "./plan.ts";
 
@@ -72,6 +75,10 @@ export function IssueSessions(props: { planning: PlanningProps; issue: ProjectIs
   const options = () => sortByHistory(view.projectSessions.filter(canAssign)).map(sessionChoice);
   const agent = () => issueAgentOpen() ? view.issueAgent : null;
   const pending = () => ["starting", "linking"].includes(agent()?.status ?? "");
+  const launchDisabled = () => p.disabled || p.saving || pending() || props.dirty || full();
+  function launch(action: "send" | "edit") {
+    if (!launchDisabled()) p.startSession(issueTask(p.project, props.issue), action);
+  }
   let disposed = false;
   let cancelPreview: (() => boolean) | undefined;
   onCleanup(() => { disposed = true; cancelPreview?.(); });
@@ -125,9 +132,22 @@ export function IssueSessions(props: { planning: PlanningProps; issue: ProjectIs
         </Show>
         <Button class="button chip issue-add" aria-label="Start session"
           title={props.dirty ? "Save the issue first" : undefined}
-          disabled={p.disabled || p.saving || pending() || props.dirty || full()} onClick={() => p.startSession(props.issue)}>
+          disabled={launchDisabled()} onClick={() => launch("send")}>
           <Icon name="plus" />{hasOptions() ? "New" : "New session"}
         </Button>
+        <DropdownMenu placement="bottom-end" gutter={6} modal={false}>
+          <DropdownMenu.Trigger class="button chip icon-button" aria-label="New session options" disabled={launchDisabled()}>
+            <Icon name="chevron" />
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content class="context-menu" ref={stabilizeMenuPointer} aria-label="New session options"
+              onCloseAutoFocus={event => { if (agent()?.status === "draft") event.preventDefault(); }}>
+              <DropdownMenu.Item class="context-item" onSelect={() => launch("edit")}>
+                <Icon name="edit" />Edit before sending
+              </DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu>
       </div>
     </div>
   </section>;

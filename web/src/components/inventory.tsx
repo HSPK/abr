@@ -1,6 +1,8 @@
 import { createMemo, createSignal, onCleanup, onMount, splitProps, Show, type JSX } from "solid-js";
 import { Button } from "@kobalte/core/button";
 import { LoadingPlaceholder } from "./loading.tsx";
+import { SearchInput } from "./search-input.tsx";
+import { SessionIndicator } from "./session-indicator.tsx";
 import { textHint } from "../shared/text-hint.ts";
 
 const folds = new WeakMap<HTMLElement, Animation>();
@@ -122,7 +124,7 @@ export function InventoryRow(props: InventoryRowProps) {
   const row = <Button {...attributes} class={`inventory-row ${local.class ?? ""}`} aria-pressed={local.selected}>
     <span class="session-leading">
       <Show when={indicator()} fallback={local.leading}>{item =>
-        <span class="session-indicator" role="img" aria-label={item().label} data-state={item().state} />
+        <SessionIndicator state={item().state} label={item().label} />
       }</Show>
     </span>
     <span class={`card-title inventory-title ${local.titleClass ?? ""}`} ref={el => {
@@ -147,8 +149,8 @@ export function InventorySidebar(props: JSX.HTMLAttributes<HTMLElement> & { load
 export function InventoryToolbar(props: { searchId: string; label: string; placeholder?: string; heading?: string; icon: JSX.Element; children?: JSX.Element; value?: string; hidden?: boolean; onInput?: JSX.EventHandler<HTMLInputElement, InputEvent> }) {
   return <div class="panel-header sidebar-toolbar" hidden={props.hidden}>
     <label class="visually-hidden" for={props.searchId}>{props.label}</label>
-    <div class="search-field" data-heading={props.heading}>{props.icon}<input id={props.searchId} type="search" placeholder={props.placeholder ?? "Search"}
-      autocomplete="off" spellcheck={false} value={props.value ?? ""} onInput={props.onInput} /></div>
+    <div class="search-field" data-heading={props.heading}>{props.icon}<SearchInput id={props.searchId} placeholder={props.placeholder ?? "Search"}
+      value={props.value ?? ""} onInput={props.onInput} /></div>
     {props.children}
   </div>;
 }

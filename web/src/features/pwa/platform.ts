@@ -24,7 +24,7 @@ export { pwaView };
 
 export class BrowserPwa {
   private installEvent: InstallEvent | undefined;
-  constructor(private readonly notify: (message: string) => void) {
+  constructor() {
     const standalone = window.matchMedia("(display-mode: standalone)");
     const refresh = () => setPwaView("installed", standalone.matches || "standalone" in navigator && navigator.standalone === true);
     refresh();
@@ -47,22 +47,12 @@ export class BrowserPwa {
   }
   async install() {
     const event = this.installEvent;
-    if (!event) {
-      if (pwaView.ios) {
-        this.notify(pwaView.iosSafari
-          ? "In Safari, tap Share and choose Add to Home Screen."
-          : "Open abr in Safari, then tap Share and choose Add to Home Screen.");
-        return;
-      }
-      this.notify("Use your browser menu to install abr or add it to the home screen.");
-      return;
-    }
+    if (!event) return;
     this.installEvent = undefined;
     setPwaView("canPrompt", false);
     try { await event.prompt(); await event.userChoice; }
     catch (error) {
       console.warn("[abr PWA] install prompt failed", error);
-      this.notify("Could not open the install prompt. Use your browser menu to install abr.");
     }
   }
 }

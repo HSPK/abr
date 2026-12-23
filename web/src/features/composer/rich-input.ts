@@ -1,6 +1,6 @@
 import { createEffect, onCleanup, untrack } from "solid-js";
 import { imageToken, splitImageText } from "../../../../extensions/copilot/message-images.mjs";
-import { imageView, isImageFile, type ImageDrafts } from "./images.ts";
+import { imageView, type ImageDrafts } from "./images.ts";
 import { ImagePreview } from "./image-preview.ts";
 import type { WorkspaceLayout } from "../../app/workspace.ts";
 import type { Draft } from "../../app/runtime-state.ts";
@@ -107,8 +107,7 @@ export class RichInput {
     editor.addEventListener("paste", event => {
       if (input.readOnly) { event.preventDefault(); return; }
       const range = this.capture();
-      if ([...(event.clipboardData?.files ?? [])].some(isImageFile) ||
-          [...(event.clipboardData?.items ?? [])].some(item => item.kind === "file" && item.type.startsWith("image/"))) { images.paste(event); return; }
+      if (images.paste(event)) return;
       event.preventDefault();
       const text = event.clipboardData?.getData("text/plain");
       if (text) this.insertText(text, range);

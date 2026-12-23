@@ -1,7 +1,8 @@
-import { For, Show, batch, createEffect, createMemo, createSignal, getOwner, on, onCleanup, onMount, runWithOwner } from "solid-js";
+import { Show, batch, createEffect, createMemo, createSignal, getOwner, on, onCleanup, onMount, runWithOwner } from "solid-js";
 import { render } from "solid-js/web";
 import { projectKey } from "../../../src/protocol/favorites.ts";
 import { BrandMark, Button, EmptyState, Icon, LoadingPlaceholder, Notice } from "../components/index.ts";
+import { SessionIndicator } from "../components/session-indicator.tsx";
 import { projectFolderName } from "../domain/project-groups.ts";
 import { SessionList } from "../features/sessions/list.tsx";
 import { SessionTitle } from "../features/sessions/session-title.tsx";
@@ -224,17 +225,6 @@ export function App() {
             </InventoryToolbar>
             <div id="session-browser" class="session-browser">
               <SessionFilters onChange={callbacks.setSessionFilter} labels={issues.labels()} />
-              <div id="active-filters" class="active-filters" role="group" aria-label="Active session filters" hidden={issueMode() || !view.registry.activeFilters}>
-                <For each={["status", "starred", "age", "machine", "tag"]}>{name =>
-                  <div id={`${name}-scope`} class={`filter-scope ${name}-scope`} hidden={!view.registry.scopes[name]}>
-                    <Button id={`clear-${name}-filter`} class="button chip chip-hit-area active-filter-chip" aria-label={`Clear ${name} filter`}>
-                      <Show when={name === "status"}><Icon name={view.registry.status === "attention" ? "notifications" : view.registry.status} /></Show>
-                      <Show when={name === "starred"}><Icon name="star" /></Show>
-                      <span id={`${name}-scope-label`}>{view.registry.scopes[name]}</span><Icon name="close" />
-                    </Button>
-                  </div>
-                }</For>
-              </div>
               <div class="registry-scroll" hidden={issueMode()} ref={el => {
                 sessionViewport = el;
                 inventoryScrollEdges(el, offset => setView("sessionScroll", offset));
@@ -323,7 +313,7 @@ export function App() {
                       showPicker={!view.activeCreation && (sessionToolsView.singlePanel || !view.sessionPanel)}
                       trailing={<span class="conversation-status" hidden={!!activeDraft() && !activeDraft()?.busy} title={statusText()}>
                         <Show when={expandedIssue() || sessionToolsView.singlePanel || showStatus()}>
-                          <span class="session-indicator" data-state={statusState()} aria-hidden="true" />
+                          <SessionIndicator decorative state={statusState()} />
                         </Show>
                         <span role="status" aria-label="Session status" classList={{ "visually-hidden": !showStatus() }}>{statusText()}</span>
                       </span>}>
@@ -348,6 +338,7 @@ export function App() {
                     <Show when={issueAgentOpen() && !controlsOnTools()}><WindowControls /></Show>
                   </div>
                   <h2 id="history-heading" class="visually-hidden">Session timeline</h2>
+                  <Notice id="session-title-error" class="notice danger" alert />
                   <section id="history-state" class="history-state" aria-label="Conversation status">
                     <div class="history-first-message" role="status"><Icon name="messages" /><p>{activeDraft() ? "What can I help with?" : "Send a message to start"}</p></div>
                     <Notice id="session-notice" class="history-session-status" />
@@ -372,6 +363,7 @@ export function App() {
                   <MessageRecovery actions={() => actions} />
                   <Show keyed when={issueAgentOpen() && activeDraft()}>{draft => <DraftFeedback draft={draft} actions={actions} />}</Show>
                   <Show when={view.selected}><Notice id="action-error" class="notice danger" alert /></Show>
+                  <Notice id="image-error" class="field-help" alert />
                   <p id="input-help" class="field-help" role="status" hidden />
                   <Notice id="draft-notice" /><Notice id="composer-target" />
                   <Notice id="command-feedback" class="field-help command-feedback" />

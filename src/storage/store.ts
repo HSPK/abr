@@ -19,6 +19,7 @@ import { inventoryAliasKey, inventoryAliasSchema, inventoryAliasesSchema, type I
 import { projectColorMutationSchema, projectColorSchema, projectColorsSchema, type ProjectColorMutation } from "../protocol/project-colors.js";
 import { readMarkerSchema, type ReadMarkerMutation } from "../protocol/read-markers.js";
 import { issueSessionLinkSchema, projectSchema, projectTargetSchema, recordActivity, type IssueSessionLink, type Project, type ProjectTarget } from "../protocol/projects.js";
+import { readProject, type ProjectRead } from "../protocol/project-context.js";
 
 const LIFECYCLE_REPROJECT_TYPES = new Set(["session.shutdown", "bridge.detached", "session.title_changed"]);
 const LIFECYCLE_REPROJECT_SQL = [...LIFECYCLE_REPROJECT_TYPES].map((type) => `'${type}'`).join(",");
@@ -445,6 +446,10 @@ export class BridgeStore {
     const row = this.statement("SELECT body FROM projects WHERE key=?").get(projectKey(machineId, cwd));
     return row ? projectSchema.parse(JSON.parse(String(row.body)))
       : { machineId, cwd, revision: 0, status: "Planned", progress: 0, documents: [] };
+  }
+
+  readProject({ machineId, cwd, query }: ProjectRead) {
+    return readProject(this.getProject({ machineId, cwd }), query);
   }
 
   linkIssueSession(input: IssueSessionLink) {

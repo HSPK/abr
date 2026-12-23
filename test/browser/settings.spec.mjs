@@ -41,7 +41,7 @@ for (const width of [1440, 320]) test(`Settings updates connected machines and r
   const button = row.getByRole("button", { name: `Update to v${target}` });
   await button.click();
   await expect(row).toContainText("two: Close active");
-  await expect(page.locator("#toast")).toContainText("two: Close active");
+  await expect(page.locator("#toast")).toBeHidden();
   await button.click();
   await expect(row.getByRole("button")).toBeDisabled();
   await expect(row.getByRole("button", { name: "Reload Web" })).toBeVisible();
@@ -206,6 +206,28 @@ for (const width of [1440, 390, 320]) test(`settings is an independent panel and
   await expect(page.locator("#message")).toHaveValue("Preserve my draft");
   await expect(page.locator(".conversation-heading h1")).toHaveText("Payments API");
   await page.screenshot({ path: info.outputPath("workspace-after-settings.png"), animations: "disabled" });
+});
+
+test("preference storage failures stay in their own rows and clear after saving", async ({ page }) => {
+  await login(page);
+  await page.locator("#workspace-menu-toggle").click();
+  await page.evaluate(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "abr.confirm-session-close.v1" || key === "abr.search-time-zone.v1") throw new DOMException("Storage unavailable");
+      return write.call(this, key, value);
+    };
+  });
+  const toggle = page.getByRole("switch", { name: "Confirm before closing a session" });
+  await toggle.click();
+  const error = page.locator(".preference-row").filter({ has: toggle }).getByRole("alert");
+  await expect(error).toContainText("this tab only");
+  await page.locator("#search-time-zone").click();
+  await page.getByRole("option", { name: "Device time zone" }).click();
+  await expect(page.locator(".preference-row").filter({ has: page.locator("#search-time-zone") }).getByRole("alert")).toContainText("this tab only");
+  await expect(page.locator("#toast")).toBeHidden();
+  await toggle.click();
+  await expect(error).toBeHidden();
 });
 
 test("install action uses the browser prompt", async ({ page }) => {

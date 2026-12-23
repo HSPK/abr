@@ -42,6 +42,12 @@ export default defineConfig({
     },
   ],
   publicDir: false,
+  worker: {
+    format: "es",
+    rolldownOptions: {
+      output: { entryFileNames: "assets/[name].js", assetFileNames: "assets/[name][extname]", codeSplitting: false },
+    },
+  },
   server: {
     proxy: {
       "/api": backend,

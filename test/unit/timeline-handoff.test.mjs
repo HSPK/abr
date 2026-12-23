@@ -235,7 +235,19 @@ test("a failed anchor read retains the committed view and retries reads without 
   assert.equal(paints.length, 1);
 });
 
-test("an absent anchor falls back explicitly, while an invalid bootstrap cannot masquerade as an empty source", async context => {
+test("a missing direct message link still explains the fallback to the latest messages", async context => {
+  const { t, notices, run } = fixture(context);
+  t.booted = false;
+  t.historyEpoch = null;
+  t.reading.navigate(4000);
+  const original = t.request;
+  t.request = async (path, options) => path.includes("after=3999") ? page([event(4001, "after")]) : original(path, options);
+  await run();
+  assert.deepEqual(notices, ["The linked message is no longer available. Showing the latest messages."]);
+  assert.equal(t.mainTail, true);
+});
+
+test("an absent saved anchor falls back silently, while an invalid bootstrap cannot masquerade as an empty source", async context => {
   const { t, notices, run } = fixture(context);
   const original = t.request;
   t.request = async (path, options) => {
@@ -246,7 +258,7 @@ test("an absent anchor falls back explicitly, while an invalid bootstrap cannot 
   assert.deepEqual(t.window.entries, tail.events);
   assert.equal(t.mainTail, true);
   assert.equal(t.activeSequence, null);
-  assert.deepEqual(notices, ["Your reading position is no longer available. Showing the latest messages."]);
+  assert.deepEqual(notices, []);
   t.request = async () => null;
   await assert.rejects(run, /Invalid initial timeline response/);
   assert.deepEqual(t.window.entries, tail.events);

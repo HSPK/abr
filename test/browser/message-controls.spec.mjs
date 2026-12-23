@@ -24,6 +24,51 @@ async function login(page, request, deferred = false) {
 const dialog = page => page.getByRole("dialog", { name: "Message controls" });
 const recovery = page => page.getByRole("region", { name: "Message update" });
 
+for (const touch of [false, true]) test.describe(touch ? "touch" : "desktop", () => {
+  test.use({ hasTouch: touch, isMobile: touch, viewport: { width: touch ? 390 : 1440, height: 844 } });
+  test("rewind and edit stay beside the timestamp without shifting or fading the message", async ({ page, request }, info) => {
+    await login(page, request);
+    const message = page.locator(".event.user").first();
+    const body = message.locator(":scope > .event-content");
+    await expect(body).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const layout = () => message.evaluate(row => {
+      const time = row.querySelector("time").getBoundingClientRect();
+      const content = row.querySelector(":scope > .event-content").getBoundingClientRect();
+      return { time: time.x, top: time.y, left: content.x, body: content.y, height: row.getBoundingClientRect().height,
+        band: getComputedStyle(row, "::before").backgroundColor };
+    });
+    const before = await layout();
+    for (const action of ["Rewind from here", "Edit message"]) {
+      if (touch) { await body.tap(); await body.tap(); }
+      else await body.click({ button: "right" });
+      const item = page.getByRole("menuitem", { name: action });
+      if (touch) await item.tap();
+      else await item.click();
+      const edit = action === "Edit message";
+      const cancel = message.getByRole("button", { name: edit ? "Cancel edit" : "Cancel rewind" });
+      await expect(edit ? message.getByRole("textbox") : cancel).toBeFocused();
+      await expect(message.getByRole("form")).toHaveText(edit ? "Save and send" : "Rewind");
+      expect(await layout()).toEqual(before);
+      const time = await message.locator("time").boundingBox();
+      const content = await body.boundingBox();
+      for (const button of [cancel, message.getByRole("button", { name: edit ? "Save and send" : "Rewind conversation" })]) {
+        const box = await button.boundingBox();
+        expect(box.x).toBeGreaterThan(time.x + time.width);
+        expect(box.y + box.height / 2).toBeCloseTo(time.y + time.height / 2, 1);
+        expect(box.x + box.width).toBeLessThanOrEqual(content.x + content.width);
+      }
+      await expect(body).toHaveCSS("animation-name", "none");
+      await expect(message.getByRole("form")).toHaveCSS("animation-name", "none");
+      await page.screenshot({ path: info.outputPath(edit ? "edit.png" : "rewind.png"), fullPage: true });
+      if (touch) await cancel.tap();
+      else await page.keyboard.press("Escape");
+      await expect(message.getByRole("form")).toHaveCount(0);
+      expect(await layout()).toEqual(before);
+    }
+  });
+});
+
 for (const width of [1440, 390]) test(`message controls are removed while Queue remains usable at ${width}px`, async ({ page, request }) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page, request);

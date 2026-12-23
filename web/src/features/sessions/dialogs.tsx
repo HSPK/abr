@@ -1,4 +1,4 @@
-import { Button, Modal, Notice } from "../../components/index.ts";
+import { Button, DialogActions, Modal, Notice } from "../../components/index.ts";
 import { view, setView } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { SessionUserSwitchDialog } from "./user-switch.tsx";
@@ -83,7 +83,9 @@ function AnnotationDialog(props: SessionDialogsProps) {
       <input id="session-tags" maxLength={270} autocomplete="off" hidden={view.editor.mode !== "tags"} placeholder="work, review" disabled={view.editor.busy} />
       {view.editor.mode === "tags" && <p class="field-help">Up to 8 tags, separated by commas.</p>}
       <Notice id="annotation-error" class="notice danger" alert />
-      <div class="dialog-actions"><Button class="button secondary" hidden={!view.editor.conflict} onClick={() => props.actions().reloadAnnotations()}>Reload latest</Button><Button class="button primary" type="submit" disabled={view.editor.busy || view.editor.conflict}>Save</Button></div>
+      <DialogActions secondaryLabel="Reload latest" secondaryHidden={!view.editor.conflict}
+        onSecondary={() => props.actions().reloadAnnotations()}
+        primaryLabel="Save" primaryType="submit" primaryDisabled={view.editor.busy || view.editor.conflict} />
     </form>
   </Modal>;
 }
@@ -93,6 +95,6 @@ export function SessionDialogs(props: SessionDialogsProps) {
     <MessageIssueDialog actions={props.actions} />
     <AnnotationDialog actions={props.actions} />
     <SessionUserSwitchDialog controller={props.actions().sessionUserSwitch} />
-    <SessionCloseDialog notify={message => props.actions().notify(message)} />
+    <SessionCloseDialog />
     <TeamsDialog controller={props.actions().teamsConnection} /></>;
 }

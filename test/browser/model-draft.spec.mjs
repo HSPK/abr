@@ -203,6 +203,13 @@ test("choosing a model only affects future sends and each queued message keeps i
   await expect(page.locator(`[data-command-id="${commands[0].id}"][data-state="rejected"]`)).toHaveText("Not sent");
   await expect(page.locator("#events")).toContainText("First queued message");
   await expect(page.locator("#message")).toHaveValue("A newer draft");
+  await page.getByRole("button", { name: "Retry unsent message" }).click();
+  await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(3);
+  const retried = (await control(request, "commands")).commands[2];
+  expect(retried).toMatchObject({ ...commands[0], id: retried.id });
+  expect(retried.id).not.toBe(commands[0].id);
+  await expect(page.locator("#message")).toHaveValue("A newer draft");
+  await control(request, "command-result", { commandId: retried.id, status: "rejected", error: "Still unavailable" });
   await page.getByRole("button", { name: "Dismiss unsent message" }).click();
   await expect(page.locator("#events")).not.toContainText("First queued message");
 });

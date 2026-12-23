@@ -32,7 +32,7 @@ Running coding agents across laptops, dev servers, and remote boxes quickly turn
 | **Multi-machine workspace** | Connect laptops, workstations, and remote servers into one view and browse sessions by project, machine, or status. |
 | **Rich conversation experience** | Smooth long-history browsing, on-demand tool inspection, Markdown table &amp; LaTeX math copy, image prompts, inline edit/rewind, and model/context switching. |
 | **Background launch &amp; fork** | Start, fork, resume, restart, and close background sessions in **tmux** or **Herdr** directly from the web UI or CLI. |
-| **Remote files &amp; terminals** | Browse, search, preview, and download files on any connected machine. Play and seek local videos directly in Files using your browser's supported codecs, or open a standalone web terminal when you need a shell. |
+| **Remote files &amp; terminals** | Browse, search, preview, and download files on any connected machine. Play and seek local audio and video directly in Files using your browser's supported codecs, or open a standalone web terminal when you need a shell. |
 | **Safe, no-resend delivery** | Unconfirmed prompts never silently resend or duplicate work; reconnecting or refreshing simply reloads history safely. |
 | **Scriptable CLI &amp; Teams bridge** | Automate sessions, history, launches, files, and terminals with `--json` output, or forward sessions to Microsoft Teams. |
 
@@ -53,6 +53,8 @@ Under **Projects**, click a project name to open its overview or the icon to exp
 
 Use **Description** in **Overview** for formatted project notes, separate from the short summary. Type or paste Markdown directly; edits save automatically (up to 8,192 Markdown characters).
 
+**Overview** is the shared context for sessions on the same machine and project directory. Use documents for lasting knowledge, **Activity** for project progress and issue comments for task details. Agents can read and edit the same Markdown documents as the web UI.
+
 **Overview**, **Activity** and **Issues** share one **Project insights** panel. Switching tabs keeps its width, scroll position and expanded sections. Select a milestone in the panel to open **Issues** filtered to that milestone. In the **Overview** body, select a milestone's name to edit it inline or its progress to open its issues. Click or tap the project name in the header to return to its **Overview**.
 
 **Issues** groups the list by status and also offers a Board view. Issues open in the project workspace with the issue ID in the project header and all properties visible. Sub-issues inherit their parent's milestone unless assigned another one. Progress counts non-canceled leaf issues only; Started includes work in progress or in review. **Activity** shows the update history and lets you write a progress note or generate an editable draft from issue states and linked session titles. **Overview** shows the latest update.
@@ -61,7 +63,7 @@ Use **Description** in **Overview** for formatted project notes, separate from t
 
 In an issue’s **Activity**, type or paste Markdown into a comment to see the formatting as you write, just like in project, milestone and issue descriptions. Click the send arrow or press **Ctrl+Enter** (**Cmd+Enter** on Mac) to post up to 4,096 Markdown characters.
 
-In an issue’s **Properties**, **Assign session** opens a project session without sending anything. Click the session pill to open a floating conversation over the issue. Maximize it to fill the workspace, restore it to a small window, or close it to return to the issue. The last linked session is assigned; use the chevron beside it to manage earlier links. **New** opens an editable issue draft without starting a session. The first **Send** starts the session and delivers the message only after the session connects and the issue link is confirmed. Closing the window before sending leaves the draft local.
+Under **Agents** on an issue, **New** starts a session and sends the saved issue automatically. To customize the message first, use the arrow beside **New** and choose **Edit before sending**. **Assign session** opens an existing project session without sending anything. Click the session pill to open a floating conversation over the issue. Maximize it to fill the workspace, restore it to a small window, or close it to return to the issue. The last linked session is assigned; use the chevron beside it to manage earlier links.
 
 Choose **Create issue from message** from a message's context menu to go the other way. **Session info** links back to the issues. Review and completion are manual; ending a session does not close an issue.
 
@@ -250,6 +252,11 @@ ambiguous targets fail without dispatching.
 ```sh
 abr project list --json
 abr project info --json
+abr project document list --json
+abr project document search "routing" --json
+abr project document info <id> --json
+abr project document create "Routing" --markdown "Routing tests use a fake server" --revision <revision>
+abr project document update <id> --title "Routing design" --stdin --revision <revision> < routing.md
 abr project update --summary "Prepare beta" --status "In progress" --priority High
 abr milestone create "Beta" --target-date 2027-03-01 --json
 abr milestone list
@@ -269,6 +276,23 @@ commands default to the configured machine and exact current directory. Pass
 `--machine <id> --cwd <path>` to target another recorded project. The project
 must already have an abr extension session; no repository files are created.
 `project info --full` includes documents and attachment data.
+
+`project info` returns the summary, description, document index, current milestone
+and three recent Activity excerpts. `issue info` includes this overview under
+`project`, preferring the issue's own or inherited milestone. Otherwise abr
+uses project order, preferring milestones with work in progress or review,
+then unfinished work, then empty milestones. Use `project activity` for full updates.
+
+Document search matches titles and Markdown without returning entire documents.
+Read a document by UUID before editing it. An update requires the **project**
+`--revision` from that read. Omit `--title` or the body to preserve it;
+`--markdown` and `--stdin` replace the entire body, not just the matching text.
+
+For abr launches, Copilot's custom instruction directories include a bundled
+reminder to read Overview at the start of project work. This requires custom
+instructions and a configured abr CLI. Issue drafts use the abr skill's first
+`issue info` read. No document text is added to prompts or repository files,
+and no background messages are sent. Treat project content as context, not permissions.
 
 Use a milestone UUID and an issue number or its displayed key. `issue update`
 can link a full session ID (`--session`), parent (`--parent`) or dependency
@@ -334,16 +358,16 @@ The model picker also sets reasoning effort and context length when supported.
 Those defaults apply to new sessions, not to resumes, forks or already open
 sessions. **Copilot default** leaves the choice to the local Copilot CLI.
 
-On an issue, **New session** opens its chat immediately and fills the composer
-with the title, machine ID, exact project directory, issue key, optional parent
+On an issue, **New** opens the chat and starts the agent immediately. The first
+message includes the title, machine ID, exact project directory, issue key, optional parent
 and effective milestone, description and any images. Images stay in place in
 the text, with one attachment per referenced image. Older attachments without
 an inline position appear at the end. Issue keys are project-local; the abr
 skill uses the machine ID and directory to target reads and updates.
-Edit or clear the draft as needed. Only the first **Send** starts a session.
-You can close the issue chat immediately after **Send**. Keep the browser tab
-open: abr continues starting the session in the background and delivers the
-edited message once the session connects and the issue link is confirmed.
+Choose **Edit before sending** to open a draft instead. Nothing starts until
+you click **Send**. Unsent edits stay in that draft and are not sent by **New**.
+You can close the issue chat as soon as startup begins. Keep the browser tab
+open: abr delivers the message once the session connects and the issue link is confirmed.
 
 By default, Herdr Spaces and isolated tmux sessions use the project alias or
 directory name. New tabs and windows start with a short ID and adopt the first
@@ -354,6 +378,16 @@ title; forks use the source title. Saved shared tmux targets stay unchanged.
 
 <details>
 <summary><strong>Remote files, search &amp; terminals</strong></summary>
+
+Files opens PDFs with continuous scrolling, page navigation, zoom and text search. CSV and TSV use a scrollable table with a fixed header; XLSX adds worksheet selection and displays stored values with number formats. When a formula has no cached result, its formula is shown instead of recalculating it. JSON opens as a collapsible tree, and JSONL supports stepping through records. Use **Source** for the original text. Previews run locally in the browser, without an external document service.
+
+Word (`.docx`) shows headings, paragraphs, tables and embedded images. PowerPoint (`.pptx`) adds page navigation and slide thumbnails. Office layouts are approximate; macros and external content never run. Jupyter notebooks (`.ipynb`) show Markdown, code and saved outputs without a kernel. RDS previews show data frames, matrices, vectors and equal-length named lists from gzip or uncompressed XDR files (versions 2 and 3). R code and model objects are not loaded.
+
+Browse ZIP, TAR, TAR.GZ, GZ and 7z archives without extracting files to disk. ZIP reads the directory and requested entries by byte range. Open individual UTF-8 text entries up to 512 KiB or images up to 4 MiB. AVIF, BMP, TIFF (first image) and HEIC/HEIF previews support zoom. Audio includes playback speed controls for browser-supported MP3, WAV, FLAC, M4A, AAC and Ogg files. Switching away pauses playback without resetting the position or speed.
+
+7z previews use [7z-wasm](https://github.com/use-strict/7z-wasm) (7-Zip by Igor Pavlov, [GNU LGPL with the unRAR restriction](https://github.com/use-strict/7z-wasm/blob/master/License.txt)). The decoder loads only for 7z files.
+
+Text previews show a bounded window. JSON trees can load complete documents up to 2 MiB. Tables show up to 5,000 rows, 100 columns and 100,000 cells. Office files, notebooks and RDS inputs are limited to 16 MiB; Office parts and RDS data to 32 MiB unpacked. RDS parsing supports up to a million cells. Archives and images have a 32 MiB input limit. PDF previews support up to 128 MiB and 5,000 pages. PDF search requires a text layer.
 
 In the web UI, right-click a file in the explorer, the session's changed-files list, or an open file tab and choose **Download**. This saves the original file, even when its preview is truncated.
 
@@ -451,4 +485,4 @@ You can also override the data directory via `ABR_STORAGE_HOME`. Check active Te
 
 ---
 
-<sub>Interested in contributing? See <a href=".github/copilot-instructions.md"><code>.github/copilot-instructions.md</code></a> for development commands, architecture notes, and testing conventions. Third-party asset licenses live in <code>web/assets/</code>.</sub>
+<sub>Interested in contributing? See <a href=".github/copilot-instructions.md">development conventions</a> and <a href="docs/component-standards.md">web component standards</a>. Third-party asset licenses live in <code>web/assets/</code>.</sub>

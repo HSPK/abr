@@ -1,4 +1,8 @@
 .session-panel-identity:not(:has(.session-panel-choice)) .session-panel-title:has(.session-title) { flex: 1; }
+:root[data-compact="false"] .conversation-identity {
+  &:not(:has(.session-panel-choice)) .conversation-trail { flex: 1; }
+  & .conversation-trail .session-panel-title { flex-shrink: 0; flex-basis: auto; }
+}
 .session-title {
   position: relative;
   display: block;

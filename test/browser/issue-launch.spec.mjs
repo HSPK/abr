@@ -18,7 +18,12 @@ Project: ${cwd}
 Issue: PAYMENTS-1`;
 const initialDraft = `${draftHeader}\n\n${description}`;
 
-async function start(page, request, { receipt, firstError, assign, images, plan, expectedDraft = initialDraft } = {}) {
+async function editBeforeSending(page) {
+  await page.getByRole("button", { name: "New session options" }).click();
+  await page.getByRole("menuitem", { name: "Edit before sending" }).click();
+}
+
+async function start(page, request, { receipt, firstError, assign, images, plan, expectedDraft = initialDraft, openOnly } = {}) {
   expect((await request.post(`${CONTROL_URL}/reset`, { headers, data: {} })).ok()).toBe(true);
   const data = { ...await project(request), plan: plan ?? { nextIssue: 2, issues: [{ ...issue, images }], milestones: [], updates: [], resources: [] } };
   expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
@@ -50,12 +55,13 @@ async function start(page, request, { receipt, firstError, assign, images, plan,
   await group.locator(".project-open").click();
   await page.getByRole("tab", { name: "Issues" }).click();
   await page.getByRole("button", { name: `Open issue ${title}`, exact: true }).click();
+  if (openOnly) return starts;
   if (assign) {
     await openAssignmentRow(page);
     await page.getByRole("option", { name: /Payments API/ }).click();
     return starts;
   }
-  await page.getByRole("button", { name: "Start session", exact: true }).click();
+  await editBeforeSending(page);
   await expect(page.locator("#new-session-dialog")).toBeHidden();
   await expect(page.locator("#sessions-page")).toBeVisible();
   await expect(page.locator("#message")).toHaveValue(expectedDraft);
@@ -609,6 +615,44 @@ test("issue chat loads a saved default before launch and corrects a different re
   ]);
 });
 
+test("New starts once with the saved issue and leaves unsent edits in Edit before sending", async ({ page, request }, info) => {
+  const starts = await start(page, request);
+  await page.locator("#message").fill("Do not send this draft");
+  await page.getByRole("button", { name: "Close agent" }).click();
+  await expect(page.locator("#sessions-page")).toBeHidden();
+  const startButton = page.getByRole("button", { name: "Start session", exact: true });
+  await startButton.click();
+  await expect(page.getByRole("status", { name: "Starting session" })).toContainText(title);
+  await expect(startButton).toBeDisabled();
+  await expect.poll(() => starts.length).toBe(1);
+  expect(await commands(request)).toEqual([]);
+  await page.screenshot({ path: info.outputPath("new-starting.png"), animations: "disabled", fullPage: true });
+  await page.getByRole("button", { name: "Close agent" }).click();
+  await startButton.click();
+  await expect(page.locator(".conversation-status")).toHaveText("Creating");
+  await register(request, starts[0]);
+  await expect.poll(() => commands(request)).toMatchObject([{ sessionId: sessionId(starts[0]), kind: "prompt", text: initialDraft }]);
+  await page.getByRole("button", { name: "Close agent" }).click();
+  await page.getByRole("button", { name: "Manage sessions" }).click();
+  await editBeforeSending(page);
+  await expect(page.locator("#message")).toHaveValue("Do not send this draft");
+  expect(starts).toHaveLength(1);
+});
+
+test("New leaves invalid input editable and never submits a correction on reopen", async ({ page, request }) => {
+  const plan = { nextIssue: 2, issues: [{ ...issue, description: "Review @file" }], milestones: [], updates: [], resources: [] };
+  const starts = await start(page, request, { plan, openOnly: true });
+  const startButton = page.getByRole("button", { name: "Start session", exact: true });
+  await startButton.click();
+  await expect(page.locator("#input-help")).toContainText("Native @");
+  await page.locator("#message").fill("Review file");
+  await page.getByRole("button", { name: "Close agent" }).click();
+  await startButton.click();
+  await expect(page.locator("#message")).toHaveValue("Review file");
+  expect(starts).toEqual([]);
+  expect(await commands(request)).toEqual([]);
+});
+
 test("closing and reopening an issue chat keeps the edited local draft without creating a session", async ({ page, request }) => {
   const starts = await start(page, request);
   await page.locator("#message").fill("   ");
@@ -617,7 +661,7 @@ test("closing and reopening an issue chat keeps the edited local draft without c
   await page.locator("#message").fill("Not ready");
   await page.getByRole("button", { name: "Close agent" }).click();
   await expect(page.locator("#sessions-page")).toBeHidden();
-  await page.getByRole("button", { name: "Start session", exact: true }).click();
+  await editBeforeSending(page);
   await expect(page.locator("#message")).toHaveValue("Not ready");
   expect(starts).toHaveLength(0);
   expect((await project(request)).plan.issues[0].sessionIds).toEqual([]);
@@ -654,7 +698,7 @@ test("closing the starting agent sends the edited message once after linking wit
 
 test.describe("touch issue launch", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
-  test("closing immediately while capabilities load keeps the model and images", async ({ page, request }, info) => {
+  test("tapping New then closing immediately while capabilities load keeps the model and images", async ({ page, request }, info) => {
     const held = Promise.withResolvers();
     await page.route("**/api/machines/*/workspace", async route => {
       if (route.request().postDataJSON().operation !== "session-capabilities") return route.fallback();
@@ -664,9 +708,14 @@ test.describe("touch issue launch", () => {
       await route.fulfill({ response, json: reply });
     });
     const expectedDraft = `${initialDraft}\n\n[Image](abr-image:issue.png)`;
-    const starts = await start(page, request, { images: [attachment], expectedDraft });
+    const starts = await start(page, request, { images: [attachment], openOnly: true });
     try {
-      await page.getByRole("button", { name: "Send message" }).tap();
+      await page.getByRole("button", { name: "New session options" }).tap();
+      await expect(page.getByRole("menuitem", { name: "Edit before sending" })).toBeVisible();
+      await page.screenshot({ path: info.outputPath("new-options-mobile.png"), animations: "disabled", fullPage: true });
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Start session", exact: true }).tap();
+      await expect(page.locator(".conversation-status")).toHaveText("Creating");
       await page.getByRole("button", { name: "Close agent" }).tap();
       await expect(page.locator("#sessions-page")).toBeHidden();
       expect(starts).toHaveLength(0);

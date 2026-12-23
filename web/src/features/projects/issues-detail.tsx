@@ -7,12 +7,12 @@ import { createInventoryFold } from "../../components/inventory.tsx";
 import { closeDialog, dialogOpen, guardHistory, issueAgentOpen, openDialog, pendingIssueWindow, setView, view, type SessionRow } from "../../app/state.ts";
 import { projectFolderName } from "../../domain/project-groups.ts";
 import { projectAppearance } from "../sessions/project-colors.ts";
-import { copyText } from "../../shared/clipboard.ts";
+import { createCopyFeedback } from "../../shared/copy-feedback.ts";
 import { sameOrder } from "../../shared/inventory-reorder.ts";
 import { stabilizeMenuPointer } from "../../shared/menu-pointer.ts";
 import { Picker, SearchSelectControl, SelectControl } from "../../components/select-control.tsx";
 import { SessionDot } from "../sessions/session-choice.tsx";
-import { issueChoice, IssueDescription, IssueLabelInput, IssueMenus, IssueMilestone, IssueStatusIcon, parentChoices, QuickIssueStatus } from "./issues-fields.tsx";
+import { issueChoice, IssueDescription, IssueLabelChips, IssueLabelInput, IssueMenus, IssueMilestone, IssueStatusIcon, parentChoices, QuickIssueStatus } from "./issues-fields.tsx";
 import { IssueAgentStatus, IssueDiscussion, IssueSessions } from "./issues-discussion.tsx";
 import { CreateIssue, IssueConfirmation } from "./issue-create.tsx";
 import { countSubIssue, dependents, issueIndex, recordActivity, removeIssue, updateIssue } from "./issues-model.ts";
@@ -103,19 +103,7 @@ function IssueProject(props: { cwd: string }) {
 function IssueCrumb(props: {
   title: string; copyId?: string; status?: JSX.Element; parent?: boolean; sessionIssue?: number; disabled?: boolean; open?(): void;
 }) {
-  const [result, setResult] = createSignal("");
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  onCleanup(() => clearTimeout(timer));
-  async function copy() {
-    const id = props.copyId;
-    if (!id) return;
-    try {
-      await copyText(id);
-      setResult("Issue ID copied");
-    } catch { setResult("Could not copy issue ID"); }
-    clearTimeout(timer);
-    timer = setTimeout(() => setResult(""), 1500);
-  }
+  const { copy, state } = createCopyFeedback();
   const title = <Show when={props.open} fallback={
     <span class="project-crumb" aria-current="page"><span>{props.title}</span></span>
   }>{open =>
@@ -127,12 +115,13 @@ function IssueCrumb(props: {
     {props.status}
     <div class="issue-crumb-title">
       {props.parent ? title : <h2 id="project-issue-dialog-title">{title}</h2>}
-      <Show when={props.copyId}>
-        <Button class="button icon-button issue-copy-id" aria-description={props.copyId} onClick={copy}
-          aria-label={result() || (props.parent ? "Copy parent issue ID" : "Copy issue ID")}>
-          <Icon name={!result() ? "copy" : result() === "Issue ID copied" ? "check" : "close"} />
+      <Show when={props.copyId}>{id =>
+        <Button class="button icon-button issue-copy-id" aria-description={id()} onClick={() => void copy(id())}
+          aria-label={state() === "copied" ? "Issue ID copied" : state() === "failed" ? "Could not copy issue ID" :
+            props.parent ? "Copy parent issue ID" : "Copy issue ID"}>
+          <Icon name={state() === "copied" ? "check" : state() === "failed" ? "close" : "copy"} />
         </Button>
-      </Show>
+      }</Show>
     </div>
   </div>;
 }
@@ -579,10 +568,7 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
             <section classList={{ "issue-labels-row": showParent() !== (p.plan.milestones.length > 0) }}>
               <h3>Labels</h3>
               <div class="issue-labels">
-                <For each={committedLabels()}>{label =>
-                  <Button class="project-inline chip" disabled={disabled()} aria-label={`Remove label ${label}`}
-                    onClick={() => edit({ labels: committedLabels().filter(item => item !== label) })}>{label}<Icon name="close" /></Button>
-                }</For>
+                <IssueLabelChips labels={committedLabels()} disabled={disabled()} change={labels => edit({ labels })} />
                 <IssueLabelInput id="issue-labels" issues={p.plan.issues} labels={committedLabels()} value={labelText()}
                   disabled={disabled()} invalid={!!labelError()} input={setLabelText} commit={commitLabels} />
               </div>

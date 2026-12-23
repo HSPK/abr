@@ -85,3 +85,21 @@
   }
   &:focus-visible { --chip-fill: var(--control-focus); color: var(--text); }
 }
+
+.active-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 6px;
+  flex: none;
+  max-height: min(50cqh, 210px, calc(var(--viewport-height, 100dvh) * .3));
+  overflow-y: auto;
+  overscroll-behavior: none;
+  padding: var(--row-gap) var(--nav-inset);
+}
+.filter-scope { display: flex; max-width: 100%; }
+.active-filter-chip { max-width: 100%; }
+@media (max-width: 820px), (pointer: coarse) {
+  .active-filters { --chip-target-height: 44px; padding-block: 0; row-gap: 0; }
+}
+.active-filter-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -3,6 +3,7 @@ import { Show, createEffect, createMemo, createSignal, on, onMount } from "solid
 import type { ProjectIcon } from "../../../../src/protocol/project-colors.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { Button, Icon } from "../../components/index.ts";
+import { CopyMenuItem } from "../../components/copy-button.tsx";
 import { textHint } from "../../shared/text-hint.ts";
 import type { DocumentDraft } from "./document-draft.ts";
 import { FormattedBody, parseFormatted, renderProjectMarkdown } from "./document-editor.tsx";
@@ -89,7 +90,7 @@ export function DocumentPage(props: {
 
   function copyMarkdown() {
     const value = draft.value();
-    void props.copy(`# ${value.title}\n\n${value.markdown}`);
+    return props.copy(`# ${value.title}\n\n${value.markdown}`);
   }
 
   async function back() {
@@ -149,7 +150,7 @@ export function DocumentPage(props: {
                 requestAnimationFrame(() => focusBody());
               }}><Icon name="edit" />{formatted() ? "Edit Markdown source" : "Edit formatted text"}</DropdownMenu.Item>
             </Show>
-            <DropdownMenu.Item class="context-item" onSelect={copyMarkdown}><Icon name="copy" />Copy as Markdown</DropdownMenu.Item>
+            <CopyMenuItem label="Copy as Markdown" copy={copyMarkdown} />
             <Show when={draft.saved()}>
               <DropdownMenu.Item as="button" type="button" class="context-item document-delete" closeOnSelect={false}
                 disabled={draft.busy() || draft.conflict()} onClick={() => { setMenuOpen(false); setConfirm("delete"); }}>

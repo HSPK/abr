@@ -13,6 +13,7 @@ const badges = new Map<string, [string, Tone]>([
   ["YAML", ["Y", "purple"]], ["TOML", ["T", "orange"]], ["INI", ["ini", "muted"]],
   ["Shell", [">_", "green"]], ["PowerShell", [">_", "blue"]], ["SQL", ["DB", "purple"]],
   ["Dockerfile", ["D", "blue"]], ["Makefile", ["Mk", "orange"]], ["Diff", ["+−", "green"]],
+  ["Word", ["W", "blue"]], ["PowerPoint", ["P", "orange"]], ["Notebook", ["Nb", "orange"]], ["RDS", ["R", "blue"]],
 ]);
 const shapes = {
   file: "M3 1.5h6l4 4v9H3z M9 1.5v4h4",
@@ -28,13 +29,13 @@ function glyph(path: string): { tone: Tone; shape?: keyof typeof shapes; text?: 
   const name = fileName(path).toLowerCase();
   if (/^(?:package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$|\.lock$/.test(name)) return { shape: "lock", tone: "gold" };
   if (/^(?:\.env(?:\.|$)|\.git(?:ignore|attributes|modules)$|\.editorconfig$)/.test(name)) return { shape: "config", tone: "muted" };
-  if (/\.(?:zip|tar|gz|bz2|xz|7z|rar)$/.test(name)) return { shape: "archive", tone: "orange" };
-  if (/\.(?:mp3|wav|flac|ogg|m4a|aac)$/.test(name)) return { shape: "audio", tone: "purple" };
+  if (/\.(?:zip|tar|gz|tgz|bz2|xz|7z|rar)$/.test(name)) return { shape: "archive", tone: "orange" };
   const language = fileLanguage(path), badge = badges.get(language);
   if (badge) return { text: badge[0], tone: badge[1] };
   if (language === "Markdown" || language === "MDX") return { shape: "markdown", tone: "blue" };
   if (language === "Video") return { shape: "video", tone: "purple" };
-  if (["PNG", "JPEG", "GIF", "WebP", "ICO", "SVG"].includes(language)) return { shape: "image", tone: "green" };
+  if (language === "Audio") return { shape: "audio", tone: "purple" };
+  if (["PNG", "JPEG", "GIF", "WebP", "ICO", "SVG", "AVIF", "BMP", "HEIC", "HEIF", "TIFF"].includes(language)) return { shape: "image", tone: "green" };
   return { shape: "file", tone: "muted" };
 }
 

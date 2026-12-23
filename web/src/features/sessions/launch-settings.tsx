@@ -174,9 +174,7 @@ export function SessionLaunchSettingsPanel(props: {
       if (token !== version) { props.actions.notify(`Launch settings for ${id} were not saved.`); return; }
       cancelTimer();
       setConflict(failure instanceof RequestFailure && failure.kind === "http" && failure.status === 409);
-      const message = conflict() ? "Launch settings changed elsewhere. Reload before editing." : `Not saved. ${machineError(failure)}`;
-      setError(message);
-      props.actions.notify(message);
+      setError(conflict() ? "Launch settings changed elsewhere. Reload before editing." : `Not saved. ${machineError(failure)}`);
     }
   }
   function changeTarget(value: TmuxTarget) {

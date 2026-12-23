@@ -1,5 +1,6 @@
 import { createMemo, Show } from "solid-js";
 import { Button, Icon, LoadingPlaceholder } from "../../components/index.ts";
+import { UsageMeter } from "../../components/usage-meter.tsx";
 import { sessionToolsView } from "./controller.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 
@@ -13,11 +14,11 @@ export function QuotaUsage(props: { actions: () => ApplicationActions }) {
     const rows = data()?.rows.filter(item => item.label === "GitHub Copilot · premium_interactions") ?? [];
     return rows.find(item => item.observation === "account_snapshot") ?? rows[0];
   });
-  const usedPercent = () => {
+  const usedPercent = createMemo(() => {
     const value = row();
     return value?.quantityKind === "authoritative_budget" && !value.unlimited && value.remainingPercentage !== undefined
       ? Math.max(0, Math.min(100, 100 - value.remainingPercentage)) : undefined;
-  };
+  });
   return <section class="quota-usage" aria-label="Quota usage">
     <header class="usage-heading"><h3>Quota usage</h3><Button class="button icon-button quota-refresh" aria-label="Refresh quota"
       disabled={!available() || !sessionToolsView.online || slot().loading} aria-busy={slot().loading} onClick={() => props.actions().sessionTools.refresh("quota")}><Icon name="refresh" /></Button></header>
@@ -28,9 +29,7 @@ export function QuotaUsage(props: { actions: () => ApplicationActions }) {
       <Show when={row()}>{value =>
         <Show when={value().acquisition !== "failed" && value().acquisition !== "unavailable"} fallback={<p class="field-help">Unavailable</p>}>
           <Show when={usedPercent() !== undefined}>
-            <div class="context-bar" role="meter" aria-label="Quota used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={usedPercent()}>
-              <span style={{ width: `${usedPercent()}%` }} />
-            </div>
+            <UsageMeter label="Quota used" value={usedPercent()!} limit={100} />
           </Show>
           <Show when={value().used !== undefined || value().unlimited} fallback={
             <p class="usage-context-values">{value().available !== undefined

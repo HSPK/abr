@@ -1,6 +1,7 @@
 import { For, Show } from "solid-js";
 import { textHint } from "../../shared/text-hint.ts";
 import { Button, Icon } from "../../components/index.ts";
+import { CopyButton } from "../../components/copy-button.tsx";
 import type { MachineRow } from "../../app/state.ts";
 import type { WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
 import type { MachineActions } from "./types.ts";
@@ -48,8 +49,8 @@ export function MachineOverview(props: {
       <div><dt>Shell</dt><dd><code class="machine-path-value" ref={textHint}>{props.info?.shell || "—"}</code></dd></div>
       <div><dt>Browse root</dt><dd><code class="machine-path-value" ref={textHint}>{props.info?.root || "—"}</code></dd></div>
       <div><dt>Machine ID</dt><dd><code>{props.machine.id}</code>
-        <Button class="button icon-button overview-copy" aria-label={`Copy machine ID ${props.machine.id}`}
-          onClick={() => props.actions.copy(props.machine.id)}><Icon name="copy" /></Button></dd></div>
+        <CopyButton class="button icon-button overview-copy" label={`Copy machine ID ${props.machine.id}`}
+          value={() => props.machine.id} /></dd></div>
     </dl>
     <Show when={props.error}><p class="machine-error" role="alert">{props.error}</p></Show>
     <p id="machines-help" class="visually-hidden">Online means the daemon is connected, independently of its sessions.</p>

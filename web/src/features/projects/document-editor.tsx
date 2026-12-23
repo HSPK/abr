@@ -11,8 +11,8 @@ import { EditorState, Selection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import "prosemirror-view/style/prosemirror.css";
 import type { ImageAttachment } from "../../../../extensions/copilot/image-input.mjs";
+import { transferImages } from "../../shared/image-transfer.ts";
 import { markdownFragment, sanitizeMarkdownFragment, secureMarkdownLinks } from "../../shared/markdown-fragment.ts";
-import { isImageFile } from "../composer/images.ts";
 import { issueImageView, loadIssueImages, syncIssueImages } from "./issue-images.tsx";
 
 function projectMarkdown(source: string, renderer = new Renderer()) {
@@ -229,8 +229,9 @@ export function FormattedBody(props: {
     const initialLocked = props.locked;
     const documentMode = props.document;
     function transfer(event: ClipboardEvent | DragEvent, data: DataTransfer | null) {
-      const files = [...(data?.files ?? [])].filter(isImageFile);
-      if (!props.addImages || !files.length) return false;
+      if (!props.addImages) return false;
+      const files = transferImages(data);
+      if (!files.length) return false;
       event.preventDefault();
       const pos = event instanceof DragEvent ? editor.posAtCoords({ left: event.clientX, top: event.clientY })?.pos : undefined;
       props.addImages(files, pos);
