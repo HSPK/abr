@@ -451,6 +451,7 @@ test.describe("touch session resize", () => {
     await start(page, request, { assign: true });
     const panel = page.locator("#sessions-page");
     const input = panel.locator("#message");
+    await expect(input).toBeVisible();
     await expect(input).not.toBeFocused();
     for (const field of [input, panel.locator("#message-rich")]) {
       await expect(field).toHaveCSS("font-size", "16px");
