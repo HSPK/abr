@@ -486,6 +486,8 @@ svg.copilot-avatar-icon.model-brand-icon { width: 18px; height: 18px; display: b
 .compose-row { display: flex; position: relative; min-width: 0; background: transparent; }
 /* Keep spaces editable at soft wraps without rescanning hanging whitespace on long lines. */
 .compose-row textarea { white-space: break-spaces; }
+/* A stable input height can skip remeasurement after the pane narrows. */
+.compose-row :is(.composer-measure, .rich-message-measure) { max-width: 100%; }
 .compose-row .composer-measure { position: absolute; top: 0; left: 0; visibility: hidden; pointer-events: none; min-height: 0; height: 0; max-height: none; overflow: hidden; }
 .compose-row :is(textarea, .rich-message) { flex: 1; border: 0; background: transparent; }
 .composer-actions .icon-button { flex: 0 0 34px; width: 34px; height: 34px; min-height: 34px; border-radius: var(--radius); }

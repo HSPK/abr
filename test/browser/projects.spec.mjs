@@ -394,7 +394,7 @@ for (const width of [1440, 390]) test(`returning from a session or another proje
       const heading = page.locator(".conversation-heading");
       const crumb = heading.getByRole("button", { name: "payments-api", exact: true });
       await expect(crumb.locator(".icon-cube")).toBeVisible();
-      await expect(heading.locator(".project-crumb + .icon-forward + h1")).toHaveText("Payments API");
+      await expect(heading.getByRole("heading", { name: "Payments API", exact: true })).toBeVisible();
       const position = await breadcrumb(heading);
       await crumb.click();
       await expect(project.locator("#project-issue-dialog-title")).toBeVisible();

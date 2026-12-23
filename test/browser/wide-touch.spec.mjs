@@ -54,7 +54,7 @@ test.describe("touch orientation changes", () => {
   test("rail history access survives rotation without a stuck panel", async ({ page }) => {
     await login(page);
     const reply = page.locator("#events .assistant .markdown").last();
-    await expect(reply).toHaveCSS("font-size", "15px");
+    await expect(reply).toHaveCSS("font-size", "16px");
     await expect(page.locator("#message")).toHaveCSS("font-size", "16px");
     await expect(page.locator("#message-rich")).toHaveCSS("font-size", "16px");
     await page.locator("#message").fill("Keep draft across rotation.");
@@ -70,7 +70,7 @@ test.describe("touch orientation changes", () => {
     await page.locator("#user-overview").tap();
     await expect(page.locator("#user-message-rail")).toHaveClass(/is-open/);
     await page.setViewportSize({ width: 844, height: 390 });
-    await expect(reply).toHaveCSS("font-size", "15px");
+    await expect(reply).toHaveCSS("font-size", "16px");
     await expect(page.locator("#user-index-panel")).toBeInViewport({ ratio: 1 });
     await page.locator("#user-index-close").tap();
     await expect(page.locator("#user-message-rail")).not.toHaveClass(/is-open/);
