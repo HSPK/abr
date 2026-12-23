@@ -12,6 +12,7 @@ import { createTouchDoubleTap } from "../shared/touch-double-tap.ts";
 import { favoriteKey, projectKey } from "../../../src/protocol/favorites.ts";
 import { folderColors } from "../../../src/protocol/project-colors.ts";
 import { projectAppearance } from "../features/sessions/project-colors.ts";
+import { isMessagePinned } from "../features/timeline/message-pins.ts";
 
 const nativeControls = ".xterm,.cm-editor,input,textarea,select,a[href],[contenteditable]:not([contenteditable=false]),[role=combobox],[role=listbox],[aria-haspopup=listbox]";
 const tabBars = '#navigation-rail,.sidebar-destination,.group-toggle[aria-expanded="false"],[role=tablist]';
@@ -135,6 +136,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
   const messageTarget = () => { const current = context(); return current?.kind === "message" ? current.target : undefined; };
   const issueSource = () => { const current = context(); return current?.kind === "message" && current.source; };
   const messageLink = () => { const current = context(); return current?.kind === "message" && current.link; };
+  const messagePin = () => { const current = context(); return current?.kind === "message" ? current.pin : undefined; };
   const formula = () => { const current = context(); return current?.kind === "message" ? current.formula : undefined; };
   return <ContextMenu modal={false} fitViewport overflowPadding={8}
     placement={headerMenu() ? "bottom-end" : "right-start"} gutter={headerMenu() ? 4 : 2}
@@ -207,6 +209,11 @@ export function ContextSurface(props: ContextSurfaceProps) {
         </Show>
         <Show when={context()?.kind === "message"}><CopyMenuItem label="Copy message" copy={() => run("copy-message")} /></Show>
         <Show when={messageLink()}><CopyMenuItem label="Copy link" icon="link" copy={() => run("copy-link")} /></Show>
+        <Show when={messagePin()}>{pin =>
+          <ContextMenu.Item class="context-item" onSelect={() => run(isMessagePinned(pin()) ? "unpin-message" : "pin-message")}>
+            <Icon name="pin" />{isMessagePinned(pin()) ? "Unpin message" : "Pin message"}
+          </ContextMenu.Item>
+        }</Show>
         <Show when={issueSource()}><ContextMenu.Item class="context-item" onSelect={() => run("create-issue")}><Icon name="plan" />Create issue from message</ContextMenu.Item></Show>
         <Show when={messageTarget()}>
           <ContextMenu.Item class="context-item" disabled={!messageTarget()?.editable} onSelect={() => run("edit-message")}><Icon name="edit" />Edit message</ContextMenu.Item>

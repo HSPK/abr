@@ -41,7 +41,7 @@ export function bindSidebarGesture(ui: UIElements, setSidebar: (open: boolean) =
       // Touch hit testing can snap to the resize grip while the drawer is sliding.
       if (!panel.getAnimations().some(animation => animation instanceof CSSTransition && animation.transitionProperty === "transform")) return;
       event.stopPropagation();
-    } else if (target.closest("input, textarea, [contenteditable], [role=separator], [role=slider], pre, table, [role=tablist]")) return;
+    } else if (target.closest("input, textarea, [contenteditable], [role=separator], [role=slider], pre, table, [role=tablist], .message-pins")) return;
     open = view.sidebar;
     if (open) {
       if (!panel.contains(target) && target !== backdrop) return;

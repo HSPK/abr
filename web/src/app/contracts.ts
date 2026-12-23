@@ -14,6 +14,7 @@ export interface GlobalSessionResult {
 export interface ApplicationActions {
   openProject(id: string, issueId?: number): void;
   setProjectColor(input: import("../../../src/protocol/project-colors.ts").ProjectColorMutation): Promise<void>;
+  setMessagePinned(pin: import("../features/timeline/message-pins.ts").MessagePin, pinned: boolean): void;
   projectRequest: ReturnType<typeof import("../features/projects/client.ts").createProjectRequest>;
   updateRequest: import("../features/settings/updates.ts").UpdateRequest;
   sessionCreations: import("../features/sessions/creating.ts").SessionCreations;

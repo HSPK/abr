@@ -1,6 +1,6 @@
 import { lowerBound, mountedRowRange, packRows, updateRowOffsets } from "./state.ts";
 import type { Direction, PackedRow, RowInsets } from "./state.ts";
-import { applyRowGeometry, measureRows, pruneHeights, resizedBlocks, type RowMeasurement } from "./virtual-list-measurements.ts";
+import { applyRowGeometry, measureRows, measureViewport, pruneHeights, resizedBlocks, type RowMeasurement } from "./virtual-list-measurements.ts";
 import { gesturePrepend, retainMountedRows, visiblePrependAnchor } from "./virtual-list-prepend.ts";
 import type { CachedItem, ReadingAnchor, VirtualItem, VirtualListOptions } from "./virtual-list-types.ts";
 export type * from "./virtual-list-types.ts";
@@ -27,6 +27,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
   inlineInsets?: VirtualListOptions<T>["inlineInsets"];
   rowGap?: VirtualListOptions<T>["rowGap"];
   rowAfter?: VirtualListOptions<T>["rowAfter"];
+  startPadding = 0;
   endPadding: number;
   readonly origin: "start" | "end";
   canAnchor: NonNullable<VirtualListOptions<T>["canAnchor"]>;
@@ -320,7 +321,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     else if (!force && this.canLayout()) this.onLayout();
   }
   private get contentHeight() { return (this.prefix.at(-1) ?? 0) + (this.items.length ? this.endPadding : 0); }
-  private get leadingSpace() { return this.origin === "end" && this.items.length ? Math.max(0, this.layoutHeight - this.contentHeight) + this.startSlack : 0; }
+  private get leadingSpace() { return this.origin === "end" && this.items.length ? Math.max(this.startPadding ?? 0, this.layoutHeight - this.contentHeight) + this.startSlack : 0; }
   get totalHeight() { return this.contentHeight + this.leadingSpace; }
   private get changedExtent() {
     return this.origin === "end" && Math.abs(this.scrollMaximum() - this.lastScrollMaximum) > 1;
@@ -410,10 +411,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     if (!this.canLayout()) return false;
     this.positions.clear();
     const availableWidth = this.rowsWidth;
-    this.layoutWidth = this.viewport.clientWidth;
-    this.layoutHeight = this.viewport.clientHeight;
-    this.availableWidth = availableWidth;
-    this.rowInsets = this.inlineInsets?.(getComputedStyle(this.viewport)) ?? { start: 0, end: 0 };
+    measureViewport(this, availableWidth);
     this.items.forEach((item, index) => this.positions.set(item.key, index));
     for (const key of this.openItems) if (!this.positions.has(key)) this.openItems.delete(key);
     const layout = packRows(this.items, availableWidth,
@@ -455,6 +453,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     if (!this.rebuild()) return;
     this.pendingAnchor = undefined;
     if (prepend) anchor = visiblePrependAnchor(this) ?? anchor;
+    if (anchor?.alignStart) anchor = { ...anchor, alignStart: false, offset: anchor.offset - this.startPadding };
     if (anchor && oldSequence !== undefined && !this.positions.has(anchor.key)) {
       // Earlier calls can rename a collapsed group; anchor to the row that still represents this call.
       const group = items.find(item => item.sequences?.includes(oldSequence));
@@ -519,7 +518,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     this.following = false;
     this.suppressedUntil = performance.now() + 150;
     const row = this.itemRows[index];
-    const anchor = { key: this.items[index].key, offset: -this.layoutRows[row].gap, clampToEnd };
+    const anchor = { key: this.items[index].key, offset: -this.layoutRows[row].gap - this.startPadding, clampToEnd };
     this.draw(this.offset(anchor, false), 0, false, anchor, "explicit");
     return true;
   }

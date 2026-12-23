@@ -224,7 +224,7 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
   }
   return <Modal id="new-session-dialog" title={forkTarget() ? "Fork session" : "New session"} class="new-session-dialog form-dialog" closeId="new-session-close"
     initialFocus={forkTarget() ? "new-session-dialog" : "new-session-machine"}>
-    <Show when={creating() || launch()} fallback={<form class="new-session-form modal-form" onSubmit={create}>
+    <Show when={creating() || launch()} fallback={<form class="new-session-form modal-form" autocomplete="off" onSubmit={create}>
       <div class="new-session-grid">
         <div class="new-session-field"><label for="new-session-machine">Machine</label>
           <SelectControl id="new-session-machine" label="Machine" value={machine()} disabled={attempted() || Boolean(forkTarget())}

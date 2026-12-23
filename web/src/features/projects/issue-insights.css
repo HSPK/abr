@@ -78,7 +78,6 @@
   padding: 0 8px;
   gap: 8px;
   border: 0;
-  background: transparent;
   font: inherit;
 }
 .issue-project-properties .select-icon-label { gap: 8px; }
@@ -86,10 +85,6 @@
 .issue-project-properties .project-health > .icon-pulse { width: 16px; height: 16px; }
 .issue-project-properties .project-health:has(> .icon-pulse) .select-control-trigger { padding-left: 32px; }
 .issue-project-properties .select-control-trigger:is([data-placeholder-shown], [data-value="None"]) { color: var(--nav-label); }
-.issue-project-properties .select-control-trigger:is(:focus-visible, [data-expanded]) { background: var(--hover); }
-@media (hover: hover) and (pointer: fine) {
-  .issue-project-properties .select-control-trigger:hover:not(:disabled) { background: var(--hover); }
-}
 @media (any-pointer: coarse), (max-width: 820px) {
   .issue-project-properties :is(.select-control-trigger, .project-due) { min-height: 36px; }
 }

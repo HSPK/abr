@@ -26,6 +26,7 @@ import { createIssueAgent } from "./issue-agent.ts";
 import type { InputComposer } from "../features/composer/controller.ts";
 import type { TimelineController } from "../features/timeline/controller.ts";
 import { formulaFormats } from "../features/timeline/math-syntax.ts";
+import type { MessagePin } from "../features/timeline/message-pins.ts";
 import { groupSessionProjects, moveProjectId, moveSessionId } from "../domain/model.ts";
 import { sidebarProjects } from "../features/sessions/sidebar-projects.ts";
 import { activeDraft, modelCommand, setDraftSettings } from "../features/sessions/conversation-drafts.ts";
@@ -43,6 +44,7 @@ interface SessionActionsContext {
   setRead(target: SessionTarget, manualUnread: boolean, automatic?: boolean): void;
   aliases: InventoryAliases;
   setProjectColor(input: ProjectColorMutation): Promise<void>;
+  setMessagePinned(pin: MessagePin, pinned: boolean): void;
   setStarred(target: FavoriteTarget, starred: boolean): Promise<void>;
   ui: UIElements;
   layout: WorkspaceLayout;
@@ -71,7 +73,7 @@ interface SessionActionsContext {
 }
 
 export function createSessionActions(context: SessionActionsContext) {
-  const { state, aliases, ui, layout, render, request, confirmedTarget, notice, notify, disconnect, rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, manualRefresh, openInspector, openSessionFiles, setStarred, setProjectColor, persist } = context;
+  const { state, aliases, ui, layout, render, request, confirmedTarget, notice, notify, disconnect, rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, manualRefresh, openInspector, openSessionFiles, setStarred, setProjectColor, setMessagePinned, persist } = context;
   let modelTarget: SessionTarget | null = null;
   function closeSelection(target: SessionTarget) {
     if (state.selection?.id !== target.id || state.selection.generation !== target.generation) return;
@@ -332,7 +334,8 @@ export function createSessionActions(context: SessionActionsContext) {
       const code = target?.closest(".code-block pre");
       if (content) return { ...base, kind: "message", text: content.text, code: code ? () => code.textContent : undefined, formula: render.formulaFor(target),
         ...(content.sequence && content.sessionId === state.selection?.id && message.closest("#events")
-          ? { link: `${location.origin}/s/${shortId(content.sessionId)}/${content.sequence}` } : {}),
+          ? { link: `${location.origin}/s/${shortId(content.sessionId)}/${content.sequence}`,
+              pin: { sessionId: content.sessionId, eventId: content.eventId, sequence: content.sequence } } : {}),
         ...(source && content.text.trim() ? { source: { id: source.id, generation: source.generation, cwd: source.cwd, machineId: source.machineId } } : {}),
         ...(entry && state.selection?.id === entry.sessionId ? { target: { ...state.selection, ...entry } } : {}) };
     }
@@ -358,6 +361,10 @@ export function createSessionActions(context: SessionActionsContext) {
       return;
     }
     const format = formulaFormats.find(format => action === `copy-formula-${format}`);
+    if ((action === "pin-message" || action === "unpin-message") && context.kind === "message" && context.pin) {
+      if (context.pin.sessionId === state.selection?.id) setMessagePinned(context.pin, action === "pin-message");
+      return;
+    }
     if (action === "create-issue" && context.kind === "message" && context.source) {
       issueFromMessage(context.source, context.selection?.().trim() || context.text);
       return;

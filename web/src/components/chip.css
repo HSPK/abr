@@ -61,7 +61,7 @@
     }
   }
   @media (hover: hover) and (pointer: fine) {
-    &:where(button:not(.destructive)):hover:not(:disabled) {
+    &:where(button:not(.destructive)):is(:hover, :where(.chip-with-action:hover) > *):not(:disabled) {
       --chip-fill: light-dark(#f1f1f3, var(--chip-dark-hover));
       --chip-edge: light-dark(#d2d2d5, var(--chip-dark-hover-edge));
       --chip-shadow: 0 1px 2px #0000000a;

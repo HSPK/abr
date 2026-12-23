@@ -80,6 +80,30 @@ test("favorites persist independently of annotations and idempotent project iden
   assert.deepEqual(service.store.favorites(), saved);
 });
 
+test("message pins persist positions only and merge individual changes across server restarts", async t => {
+  const home = await mkdtemp(join(tmpdir(), "abr-pins-")), token = "p".repeat(64);
+  let service = await startServer({ home, token, host: "127.0.0.1", port: 0 });
+  t.after(async () => { await service.close(); await rm(home, { recursive: true, force: true }); });
+  const session = target();
+  service.store.putSession(session);
+  const address = service.server.address(); assert.ok(address && typeof address !== "string");
+  const base = `http://127.0.0.1:${address.port}`;
+  const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+  const first = { eventId: "first", sequence: 1 }, second = { eventId: "second", sequence: 2 };
+  const change = (input: object) => fetch(`${base}/api/message-pins`, { method: "PUT", headers,
+    body: JSON.stringify({ sessionId: session.id, pinned: true, ...input }) });
+  assert.equal((await change({ ...first, text: "not metadata" })).status, 400);
+  assert.equal((await change({ ...first, sessionId: "missing" })).status, 404);
+  assert.equal((await change(first)).status, 200);
+  assert.equal((await change(first)).status, 200);
+  assert.equal((await change(second)).status, 200);
+  assert.deepEqual(service.store.messagePins(), [{ sessionId: session.id, revision: 2, items: [second, first] }]);
+  assert.equal((await change({ ...second, pinned: false })).status, 200);
+  await service.close();
+  service = await startServer({ home, token, host: "127.0.0.1", port: 0 });
+  assert.deepEqual(service.store.messagePins(), [{ sessionId: session.id, revision: 3, items: [first] }]);
+});
+
 test("favorite mutations require authentication, same-origin cookies and a recorded extension target", async t => {
   const home = await mkdtemp(join(tmpdir(), "abr-favorite-auth-")), token = "f".repeat(64);
   const service = await startServer({ home, token, host: "127.0.0.1", port: 0 });

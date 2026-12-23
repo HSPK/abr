@@ -135,7 +135,7 @@ function StatusSelect(props: StatusProps & { id: string; showLabel?: boolean; ti
 
 export function QuickIssueStatus(props: StatusProps) {
   const id = `quick-issue-status-${createUniqueId()}`;
-  return <div class="issue-menus quick-issue-status" data-compact="true"><StatusSelect {...props} id={id} /></div>;
+  return <div class="issue-menus quick-issue-status" data-compact="true" data-select-surface="compact"><StatusSelect {...props} id={id} /></div>;
 }
 
 export function IssueMenus(props: {

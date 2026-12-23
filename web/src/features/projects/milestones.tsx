@@ -8,7 +8,7 @@ import { sameOrder, startMilestoneDrag } from "../../shared/inventory-reorder.ts
 import { FormattedBody } from "./document-editor.tsx";
 import { issueProgress } from "./issues-model.ts";
 import { TargetDate } from "./plan-facts.tsx";
-import { PlanEditorActions, PlanSection } from "./plan-section.tsx";
+import { PlanConfirmation, PlanSection } from "./plan-section.tsx";
 import type { PlanningProps } from "./plan.ts";
 
 function same(a?: ProjectMilestone, b?: ProjectMilestone) {
@@ -296,16 +296,15 @@ function MilestoneRow(props: PlanningProps & {
         <MilestoneMark percent={progress().percent} />
         <div id="milestone-editor">
           <Show when={confirm()}>
-            <div class="milestone-confirm" role="alert">
-              <span>{confirm() === "delete" ? "Delete milestone? Issues will stay." : "Discard unsaved edits?"}</span>
-              <PlanEditorActions cancel={() => setConfirm(undefined)} cancelDisabled={removing()}
-                confirmDisabled={removing() || !!writing()} action={confirm() === "delete" ? "Delete" : "Discard"}
-                ariaLabel={confirm() === "delete" ? "Confirm delete milestone" : "Discard milestone"}
-                confirm={() => {
-                  if (confirm() === "delete") void remove();
-                  else { discard(); setEditing(false); }
-                }} />
-            </div>
+            <PlanConfirmation class="milestone-confirm" cancel={() => setConfirm(undefined)} cancelDisabled={removing()}
+              confirmDisabled={removing() || !!writing()} action={confirm() === "delete" ? "Delete" : "Discard"}
+              ariaLabel={confirm() === "delete" ? "Confirm delete milestone" : "Discard milestone"}
+              confirm={() => {
+                if (confirm() === "delete") void remove();
+                else { discard(); setEditing(false); }
+              }}>
+              {confirm() === "delete" ? "Delete milestone? Issues will stay." : "Discard unsaved edits?"}
+            </PlanConfirmation>
           </Show>
           <div inert={!!confirm()}>
             <textarea class="editor-title" rows={1} id="milestone-title" aria-label="Milestone title" placeholder="Untitled milestone"

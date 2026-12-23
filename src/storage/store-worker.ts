@@ -50,6 +50,7 @@ function execute(call: StoreCall, id: number): unknown {
     case "setAlias": return db.setAlias(...call.args);
     case "setProjectColor": return db.setProjectColor(...call.args);
     case "setReadMarker": return db.setReadMarker(...call.args);
+    case "setMessagePin": return db.setMessagePin(...call.args);
     case "setFavorite": return db.setFavorite(...call.args);
     case "command": return db.command(...call.args);
     case "commandReceipt": return db.commandReceipt(...call.args);

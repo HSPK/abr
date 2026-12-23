@@ -136,16 +136,12 @@
 }
 .milestone-editor textarea.editor-title { min-height: 28px; line-height: 28px; font-weight: var(--weight-medium); margin-bottom: 4px; }
 .milestone-confirm {
-  display: flex;
-  align-items: center;
   flex-wrap: wrap;
-  gap: 4px;
+  column-gap: 4px;
   padding-right: 8px;
   color: var(--muted);
   font-size: var(--text-list);
 }
-.milestone-confirm span { margin-right: auto; }
-.milestone-confirm .button:last-child { color: light-dark(#b33f38, #f97066); }
 .project-problem { flex-wrap: wrap; }
 .milestone-stats, .plan-update header {
   font-size: var(--text-caption);

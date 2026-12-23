@@ -241,7 +241,7 @@ export function MachinesPage(props: { actions: MachineActions }) {
               <h3>Files and terminals</h3>
               <div class="machine-preference machine-directory">
                 <label for="machine-default-directory">Default directory</label>
-                <input id="machine-default-directory" value={machineSettings(selected()!).directory}
+                <input id="machine-default-directory" autocomplete="off" value={machineSettings(selected()!).directory}
                   placeholder="Workspace root" spellcheck={false} onInput={event => updateSettings({ directory: event.currentTarget.value })}
                   onKeyDown={event => { if (event.key === "Enter" && !event.isComposing) event.currentTarget.blur(); }} />
               </div>

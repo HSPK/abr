@@ -4,7 +4,7 @@ import { view } from "../../app/state.ts";
 import { createFileWorkspace } from "./file-workspace.ts";
 import { FileTree } from "./file-tree.tsx";
 import { FileNavigation, FileToolbar } from "./file-toolbar.tsx";
-import { FilePaneNote } from "./file-pane-note.tsx";
+import { createFileError, FilePaneNote } from "./file-pane-note.tsx";
 import { FileSearch } from "./file-search.tsx";
 import { FilePreview } from "./file-preview.tsx";
 import { createFileUploader } from "./file-upload.ts";
@@ -26,7 +26,7 @@ export function MachineFiles(props: { tab: MachineTab; active: boolean; online: 
   });
   const [section, setSection] = createSignal<"explorer" | "search">("explorer");
   const [showDocument, setShowDocument] = createSignal(false);
-  const sidebarError = () => model.missingFolder() && (!view.compact || !showDocument());
+  const error = createFileError(model, () => !view.compact || !showDocument());
   const [preferredWidth, setPreferredWidth] = createSignal<number | null>(null);
   const [gitRoot, setGitRoot] = createSignal<string>();
   const [decorations, setDecorations] = createSignal(new Map<string, string>());
@@ -90,7 +90,7 @@ export function MachineFiles(props: { tab: MachineTab; active: boolean; online: 
         onClick={() => { setSection(section() === "search" ? "explorer" : "search"); setShowDocument(false); }}><Icon name="search" /></Button>
     </FileToolbar>
     <Show when={!props.online}><FilePaneNote role="status">Machine is offline.</FilePaneNote></Show>
-    <Show when={model.error() && !sidebarError()}><FilePaneNote role="alert">{model.error()}</FilePaneNote></Show>
+    {error.inline}
     <Show when={gitError()}><FilePaneNote role="alert">{gitError()}</FilePaneNote></Show>
     <FileUploadBar uploader={uploader} />
     <div ref={container} class="file-workspace-body" style={{ "--explorer-width": `${size.width()}px` }}
@@ -106,7 +106,7 @@ export function MachineFiles(props: { tab: MachineTab; active: boolean; online: 
           <Show when={model.activePath() !== model.root() && model.branches().get(model.activePath())?.error}>{message => <FilePaneNote role="alert">{message()}</FilePaneNote>}</Show>
         </div>
         <div class="file-search-container" hidden={section() !== "search"}><FileSearch model={model} openFile={openFile} /></div>
-        <Show when={sidebarError()}><div class="file-tree-error file-sidebar-centered" role="alert">{model.error()}</div></Show>
+        {error.sidebar}
         <PaneResize label="Resize file tree" controls={`${treeId} ${documentId}`} width={size.width()} min={size.min} max={size.max()}
           preferred={preferredWidth()} change={setPreferredWidth} disabled={view.compact || !props.active} />
       </aside>

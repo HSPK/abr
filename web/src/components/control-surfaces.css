@@ -100,6 +100,13 @@ button.context-item { width: 100%; border-inline: 0; color: inherit; background-
   &:where(button):focus-visible { background: var(--control-focus); }
 }
 .select-control-trigger:focus-visible { background: var(--control-focus); }
+[data-select-surface] .select-control-trigger { background: transparent; }
+[data-select-surface] .select-control-trigger:is(:focus-visible, [data-expanded]) { background: var(--selected); }
+[data-select-surface="inline"] .select-control-trigger:is(:focus-visible, [data-expanded]) { background: var(--hover); }
+@media (hover: hover) and (pointer: fine) {
+  [data-select-surface] .select-control-trigger:hover:not(:disabled) { background: var(--hover); }
+  [data-select-surface="row"] .select-control-trigger:hover:not(:disabled) { background: var(--selected); }
+}
 .form-field :is(.select-control-trigger, input[type="text"]) {
   min-height: var(--field-height);
   padding: 7px var(--field-padding);

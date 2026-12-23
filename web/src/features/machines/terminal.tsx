@@ -1,5 +1,6 @@
 import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
 import { Button, Icon } from "../../components/index.ts";
+import { SearchInput } from "../../components/search-input.tsx";
 import { view } from "../../app/state.ts";
 import { createCopyFeedback } from "../../shared/copy-feedback.ts";
 import { cleanText } from "../../domain/model.ts";
@@ -25,6 +26,11 @@ export function MachineTerminal(props: { tab: MachineTab; active: boolean; onlin
   function find(previous = false, incremental = false) {
     surface?.send({ type: "find", query: findText(), previous, incremental });
     if (!findText()) setMatches("0 / 0");
+  }
+  function updateFind(text: string) {
+    if (text === findText()) return;
+    setFindText(text);
+    find(false, true);
   }
   function openFind() {
     setFindOpen(true);
@@ -95,8 +101,9 @@ export function MachineTerminal(props: { tab: MachineTab; active: boolean; onlin
   });
   return <section class="machine-terminal" aria-label="Independent terminal" data-terminal-ready={status() === "connected"} data-compact={view.compact}>
     <Show when={findOpen()}><div class="terminal-find" role="search" aria-label="Terminal search">
-      <input ref={searchInput} aria-label="Find terminal text" value={findText()} placeholder="Find" maxlength="256"
-        onInput={event => { setFindText(event.currentTarget.value); find(false, true); }}
+      <SearchInput ref={searchInput} aria-label="Find terminal text" value={findText()} placeholder="Find" maxlength="256"
+        onInput={event => { if (!event.isComposing) updateFind(event.currentTarget.value); }}
+        onCompositionEnd={event => updateFind(event.currentTarget.value)}
         onKeyDown={event => {
           if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeFind(); }
           else if (event.key === "Enter") { event.preventDefault(); find(event.shiftKey); }

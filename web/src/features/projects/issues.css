@@ -26,13 +26,11 @@
   min-height: var(--issue-action);
   justify-content: center;
   border: none;
-  background: transparent;
   padding: 0;
 }
 .issue-menus[data-compact="true"] .select-icon-label { font-size: 0; gap: 0; }
 .quick-issue-status { --action-highlight-size: 22px; }
 .quick-issue-status .select-control-trigger { border-radius: var(--highlight-radius); }
-.issue-menus[data-compact="true"] .select-control-trigger:is(:focus-visible, [data-expanded]) { background: var(--selected); }
 .issue-row {
   display: flex;
   align-items: center;
@@ -132,12 +130,12 @@
 }
 .issue-column, .issue-cards { gap: 7px; }
 .issue-column { contain: inline-size layout style; }
-.issue-column-heading, .issue-confirm, .issue-link-row, .issue-labels {
+.issue-column-heading, .issue-link-row, .issue-labels {
   display: flex;
   align-items: center;
   gap: 6px;
 }
-.issue-column-heading h3, .issue-confirm span { flex: 1; min-width: 0; }
+.issue-column-heading h3 { flex: 1; min-width: 0; }
 .issue-column .issue-row { display: block; contain: layout style; background: var(--project-card); border: 1px solid var(--line); }
 .issue-column .issue-menus { position: absolute; top: 3px; right: 4px; width: calc(2 * var(--issue-action)); }
 .issue-column .issue-key {
@@ -161,8 +159,6 @@
 @media (hover: hover) and (pointer: fine) {
   .issue-column .issue-row:hover { background: var(--surface); }
   .issue-list .issue-row:hover { background: var(--hover); }
-  .issue-list .issue-menus[data-compact="true"] .select-control-trigger:hover { background: var(--selected); }
-  .issue-menus[data-compact="true"] .select-control-trigger:hover { background: var(--hover); }
 }
 
 .project-views { position: relative; }
@@ -446,6 +442,7 @@
 .issue-sessions .issue-select-pair { display: flex; }
 .issue-properties .issue-add { flex: none; }
 .issue-sessions .issue-link-row { min-width: 0; gap: 4px; }
+.issue-sessions .issue-link-row > :not(.issue-session-pill) { flex: none; }
 .issue-session-pill .session-indicator { margin: 0 1px; }
 .issue-agent-status { font-size: var(--text-caption); color: var(--muted); }
 .issue-agent-status::first-letter { text-transform: uppercase; }

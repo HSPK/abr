@@ -1,5 +1,5 @@
 import { For, Show, createEffect, createMemo, createSelector, createSignal, mapArray, on, onCleanup, untrack, type JSX } from "solid-js";
-import { issueKey, issuePriorities, type Project, type ProjectIssue, type ProjectTarget } from "../../../../src/protocol/projects.ts";
+import { issueKey, issueLead, issuePriorities, type Project, type ProjectIssue, type ProjectTarget } from "../../../../src/protocol/projects.ts";
 import { view, setView } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { ActiveFilterChips, RemovableChip } from "../../components/chips.tsx";
@@ -32,13 +32,14 @@ export function issueScopes() {
 function projectRows(project: Project, previous?: IssueRow[]): IssueRow[] {
   const issues = project.plan?.issues ?? [];
   let byId: Map<number, IssueRow> | undefined;
-  const next = issues.map(({ id, parentId, title, priority, labels, status, sessionIds }, index) => {
+  const next = issues.map((item, index) => {
+    const { id, parentId, title, priority, labels, status } = item;
     let old = previous?.[index];
     if (previous && old?.id !== id) {
       byId ??= new Map(previous.map(row => [row.id, row]));
       old = byId.get(id);
     }
-    const assigned = sessionIds.at(-1);
+    const assigned = issueLead(item);
     if (old && old.parentId === parentId && old.title === title && old.priority === priority && old.status === status &&
         old.assigned === assigned && sameOrder(old.labels, labels)) return old;
     return { id, parentId, title, priority, labels, status, assigned };

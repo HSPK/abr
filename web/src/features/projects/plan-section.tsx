@@ -14,18 +14,31 @@ export function PlanDialog(props: {
     onRequestClose={props.close}>{props.children}</Modal>;
 }
 
-export function PlanEditorActions(props: {
-  action: string; ariaLabel: string; cancelDisabled: boolean; confirmDisabled: boolean;
-  cancel(): void; confirm: "submit" | (() => void);
-}) {
+interface EditorActions {
+  action: string; ariaLabel?: string; cancelDisabled?: boolean; confirmDisabled: boolean;
+  cancel(): void;
+}
+
+export function PlanEditorActions(props: EditorActions & { confirm: "submit" | (() => void) }) {
+  let cancel!: HTMLButtonElement;
+  onMount(() => {
+    if (props.confirm !== "submit") cancel.focus({ preventScroll: true });
+  });
   return <>
-    <Button class="button text-button" type="button" disabled={props.cancelDisabled} onClick={props.cancel}>Cancel</Button>
-    <Button class={props.confirm === "submit" ? "button primary" : "button text-button"}
+    <Button ref={cancel} class="button text-button" type="button" disabled={props.cancelDisabled} onClick={props.cancel}>Cancel</Button>
+    <Button class={props.confirm === "submit" ? "button primary" : "button plan-confirm-action"}
       type={props.confirm === "submit" ? "submit" : "button"} disabled={props.confirmDisabled}
       aria-label={props.ariaLabel} onClick={props.confirm === "submit" ? undefined : props.confirm}>
       {props.action}
     </Button>
   </>;
+}
+
+export function PlanConfirmation(props: EditorActions & { class: string; children: JSX.Element; confirm(): void }) {
+  return <div class={`plan-inline-message ${props.class}`} role="alert">
+    <span>{props.children}</span>
+    <PlanEditorActions {...props} />
+  </div>;
 }
 
 export function PlanSection(props: {

@@ -6,7 +6,7 @@ import type { ApplicationActions } from "../../app/contracts.ts";
 import { createFileWorkspace } from "../machines/file-workspace.ts";
 import { FileTree } from "../machines/file-tree.tsx";
 import { FileNavigation, FileToolbar, FileViewSwitch } from "../machines/file-toolbar.tsx";
-import { FilePaneNote } from "../machines/file-pane-note.tsx";
+import { createFileError } from "../machines/file-pane-note.tsx";
 import { FileActionsMenu } from "../machines/file-actions-menu.tsx";
 import { createFileUploader } from "../machines/file-upload.ts";
 import { createUploadPicker, FileUploadBar, FileUploadOverlay } from "../machines/file-upload-bar.tsx";
@@ -47,6 +47,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
   const initialRoot = saved?.root || cwd();
   let container!: HTMLDivElement;
   let footerHost!: HTMLDivElement;
+  let previewFooterHost!: HTMLDivElement;
   let findHost!: HTMLSpanElement;
   let refreshGitStatus: (() => void) | undefined;
   let restored = false, disposed = false, openVersion = 0;
@@ -66,7 +67,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
   const decorations = createMemo(() => fileTreeStatus(model.root(), git.status?.entries ?? []));
   const compact = () => view.compact;
   const sidebarVisible = () => !sidebarHidden() && (!compact() || !showDocument());
-  const sidebarError = () => model.missingFolder() && sidebarVisible();
+  const error = createFileError(model, sidebarVisible);
   const size = paneWidth(() => container, preferredWidth, 260);
   async function changeFolder(path: string) {
     if (!await model.changeRoot(path)) return;
@@ -256,7 +257,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
         aria-expanded={sidebarVisible()} aria-controls="session-file-list" onClick={toggleSidebar}><Icon name="sidebar" /></Button>
       <FileNavigation model={model} navigate={navigate} home={() => void changeFolder(cwd())} homeLabel="Session working folder" />
     </FileToolbar>
-    <Show when={model.error() && !sidebarError()}><FilePaneNote role="alert">{model.error()}</FilePaneNote></Show>
+    {error.inline}
     <FileUploadBar uploader={uploader} />
     <div ref={footerHost} class="session-files-status-host" />
     <div ref={container} class="session-files-body" style={{ "--session-file-list-width": `${size.width()}px` }}
@@ -283,16 +284,19 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
           </FileActionsMenu>
           <Show when={changesLoading()}><LoadingPlaceholder variant="overlay" label="Loading changed files" /></Show>
         </Show>
-        <Show when={sidebarError()}><div class="file-tree-error file-sidebar-centered" role="alert">{model.error()}</div></Show>
+        {error.sidebar}
         <PaneResize label="Resize session file list" controls="session-file-list session-file-preview" width={size.width()}
           min={size.min} max={size.max()} preferred={preferredWidth()} change={value => { setPreferredWidth(value); persist(); }} disabled={compact() || sidebarHidden()} />
       </aside>
       <div class="session-files-editor">
         <SessionFileTabs model={model} files={files()} active={activeFile()} pin={pinFile}
           select={file => void open(file.path, file.line, file.column)} close={closeFiles} move={moveFile} />
+        {/* A preview-only switch must not resize the tree as files open or disappear. */}
+        <div ref={previewFooterHost} class="session-files-status-host" />
         <div id="session-file-preview" class="session-files-preview"><FilePreview model={model} machineId={machineId} actions={props.actions()}
           active={active() && (!compact() || showDocument())} gitRoot={git.status?.root} refreshed={() => void refreshLines()}
-          back={() => { setShowDocument(false); setSidebarHidden(false); persist(); }} sessionFooterHost={footerHost} findHost={findHost} fileScope={
+          back={() => { setShowDocument(false); setSidebarHidden(false); persist(); }}
+          sessionFooterHost={compact() || git.status ? footerHost : previewFooterHost} findHost={findHost} fileScope={
             <Show when={git.status}><FileViewSwitch current={mode()} next={nextScope()}
               onClick={() => { setMode(nextScope()); setShowDocument(false); setSidebarHidden(false); persist(); }} /></Show>
           } /></div>

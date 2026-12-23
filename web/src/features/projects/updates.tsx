@@ -52,7 +52,7 @@ function UpdateEditor(props: PlanningProps & { id: string; item?: ProjectUpdate;
     dirty={text() !== (saved?.text ?? "") || chosenHealth() !== null}
     changed={saved && (props.item?.text !== saved.text || props.item?.health !== saved.health)}
     save={save} remove={saved && remove}>
-    <textarea ref={body} id="project-update-text" aria-label="Update text" placeholder="Write an update in Markdown…" rows={4} maxLength={8192}
+    <textarea ref={body} id="project-update-text" autocomplete="off" aria-label="Update text" placeholder="Write an update in Markdown…" rows={4} maxLength={8192}
       required value={text()} onInput={event => setText(event.currentTarget.value)} />
     <div class="plan-update-options chip-group">
       <HealthPicker id="update-health" label="Update health" value={health()} disabled={props.disabled} change={setHealth} />

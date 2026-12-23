@@ -10,6 +10,7 @@ import { isWorkspacePath } from "../shared/workspace-path.js";
 import { authorized } from "../shared/transport.js";
 import type { StoreAccess } from "../storage/store-protocol.js";
 import { favoriteMutationSchema } from "../protocol/favorites.js";
+import { messagePinMutationSchema } from "../protocol/message-pins.js";
 import { inventoryAliasSchema } from "../protocol/inventory-aliases.js";
 import { projectColorMutationSchema } from "../protocol/project-colors.js";
 import { readMarkerMutationSchema } from "../protocol/read-markers.js";
@@ -349,12 +350,22 @@ export function createHttpService(options: HttpOptions): Server {
       const known = new Set(sessions.map(session => session.id));
       const annotations = Object.fromEntries(Object.entries(options.store.annotations()).filter(([id]) => known.has(id)));
       const colors = options.store.projectColors();
+      const messagePins = options.store.messagePins().filter(row => known.has(row.sessionId));
       const metadata = { machines: options.store.machines(), annotations, readMarkers: options.store.readMarkers(), favorites: options.store.favorites(), aliases: options.store.aliases(),
+        ...(messagePins.length ? { messagePins } : {}),
         // Older tabs strictly validate every inventory record, including folder colors.
         projectColors: request.headers["x-abr-project-icons"] === "1" ? colors : colors.map(({ icon, ...color }) => color),
         ...(options.teams ? { teams: options.teams.status(), teamsConnections: options.teams.statuses?.() ?? [options.teams.status()] } : {}) };
       return sendJson(response, 200, inventories.serialize(sessions, metadata, redact, clientVersion,
         request.headers["x-abr-session-refs"] === "1"), request);
+    }
+    if (options.web && url.pathname === "/api/message-pins" && request.method === "PUT") {
+      const parsed = messagePinMutationSchema.safeParse(await body(request, 4096));
+      if (!parsed.success) throw new HttpError(400, "Invalid message pin");
+      if (options.store.getSession(parsed.data.sessionId)?.adapter !== "extension") throw new HttpError(404, "Session is no longer available");
+      const pins = await options.store.setMessagePin(parsed.data);
+      if (!pins) throw new HttpError(409, "Unpin a message before adding another.");
+      return json(response, 200, pins, redact);
     }
     if (url.pathname === "/api/session-read-marker" && request.method === "PUT") {
       const parsed = readMarkerMutationSchema.safeParse(await body(request, 4096));

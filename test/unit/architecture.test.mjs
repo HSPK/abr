@@ -32,21 +32,58 @@ async function fixture(t, files) {
 
 test("architecture permits grouped implementations and features consuming shared controls", async t => {
   const result = await fixture(t, {
-    "web/src/components/search-input.tsx": 'export const SearchInput = () => <input type="search" />;',
+    "web/src/components/search-input.tsx": 'export const SearchInput = () => <input type="search" autocomplete="off" />;',
     "web/src/components/usage-meter.tsx": 'export const UsageMeter = () => <div role="meter" class="context-bar" />;',
     "web/src/features/files/browser.tsx": `
       // <input type="search" />
       const hint = 'class="session-indicator"';
       const view = <><SearchInput /><input type="file" /><span class="session-indicator-label" /></>;
       const named = <Button class="button icon-button" aria-labelledby="search-label" />;
+      const spread = <button class="icon-button" {...{"aria-label": "Remove"}} />;
+      const fields = <form autocomplete="off"><div><input /><textarea /></div></form>;
+      const output = <textarea readOnly />;
     `,
     "web/src/features/files/browser.css": `
       /* .button { --row-gap: 2px; } */
       .files .button { margin: var(--row-gap); }
       .files { & .session-indicator { margin: 0; } }
+      .select-control-content:is(.project-options, .issue-options) { min-width: 0; }
+      .files .select-control-trigger:hover .icon { color: var(--hover); }
+      .files .button.primary:not(:disabled):hover { margin: 0; }
     `,
   });
   assert.equal(result.status, 0, result.stderr);
+});
+
+test("unnamed icon buttons and editable fields cannot rely on unrelated spreads or empty expressions", async t => {
+  const result = await fixture(t, {
+    "web/src/app/controls.tsx": `
+      const a = <button class="icon-button" {...{disabled: true}} />;
+      const b = <Button class="icon-button" aria-label={""} />;
+      const c = <Button {...props} class="icon-button" aria-labelledby={active ? "title" : "  "} />;
+      const d = <input placeholder="Directory" />;
+      const e = <form autocomplete="off"><textarea autocomplete="on" /></form>;
+      const f = <input role="searchbox" autocomplete="off" />;
+    `,
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(result.stderr.match(/icon-button needs/g)?.length, 3, result.stderr);
+  assert.equal(result.stderr.match(/set autocomplete="off"/g)?.length, 2, result.stderr);
+  assert.match(result.stderr, /line 7: use SearchInput/);
+});
+
+test("feature styles cannot restyle shared interaction states through functional or nested selectors", async t => {
+  const result = await fixture(t, {
+    "web/src/features/files/controls.css": `
+      .button.primary:not(:disabled):hover { color: red; }
+      :is(.button.primary, .files):focus-visible { background: blue; }
+      .files .select-control-trigger:is(:focus-visible, [data-expanded]) { background: red; }
+      .files .select-control-trigger { @media (hover: hover) { &:hover { box-shadow: none; } } }
+    `,
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(result.stderr.match(/scope .* to a feature/g)?.length, 2, result.stderr);
+  assert.equal(result.stderr.match(/use data-select-surface/g)?.length, 2, result.stderr);
 });
 
 test("component ownership identifies duplicate controls, including aliased surfaces, with a replacement", async t => {

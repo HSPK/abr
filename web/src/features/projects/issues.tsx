@@ -284,7 +284,7 @@ export function Issues(props: PlanningProps & {
             disabled={props.disabled || full()} onClick={() => { folds.groups.setExpanded(groupId(), true); create(section().initial); }}><Icon name="plus" /></Button>
         </div>
         <div ref={body} class={board() ? "issue-cards fold-body" : "inventory-list issue-list fold-body"}
-          inert={!expanded()} data-has-children={section().hasChildren}>
+          inert={!expanded()} data-has-children={section().hasChildren} data-select-surface={board() ? "compact" : "row"}>
           <Show when={mounted()}><For each={subgroups()}>{Subgroup}</For></Show>
         </div>
       </Show>

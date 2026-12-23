@@ -1,7 +1,7 @@
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 import { Portal } from "solid-js/web";
-import type { ProjectIssue } from "../../../../src/protocol/projects.ts";
+import { changeIssueSession, issueLead, type ProjectIssue } from "../../../../src/protocol/projects.ts";
 import { issueAgentOpen, view, type SessionRow } from "../../app/state.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { createInventoryFold } from "../../components/inventory.tsx";
@@ -43,7 +43,7 @@ export function IssueAgentStatus(props: { planning: PlanningProps; id: number; i
   return <Show when={agent()}>{current =>
     <Portal mount={document.getElementById("issue-agent-actions")!}>
       <Show when={current().status === "linking"}><span role="status" class="issue-agent-status">linking</span></Show>
-      <Show when={current().status === "ready" && current().id !== props.issue?.sessionIds.at(-1)}><span>Linked session</span></Show>
+      <Show when={current().status === "ready" && current().id !== issueLead(props.issue)}><span>Collaborator</span></Show>
     </Portal>
   }</Show>;
 }
@@ -52,13 +52,12 @@ export function IssueSessions(props: { planning: PlanningProps; issue: ProjectIs
   const p = props.planning;
   const [manage, setManage] = createSignal(false);
   const linked = createMemo(() => new Set(props.issue.sessionIds));
-  // The most recently assigned session is last; retain prior links for context.
-  const assigned = createMemo(() => props.issue.sessionIds.at(-1));
+  const assigned = createMemo(() => issueLead(props.issue));
   const management = createInventoryFold(() => !assigned() || manage(), setManage);
   const visibleIds = createMemo(() => {
-    if (management.mounted()) return [...props.issue.sessionIds].reverse();
     const id = assigned();
-    return id ? [id] : [];
+    if (!id) return [];
+    return management.mounted() ? [id, ...props.issue.sessionIds.filter(item => item !== id)] : [id];
   });
   const sessions = createMemo(() => {
     const wanted = new Set(visibleIds());
@@ -70,7 +69,7 @@ export function IssueSessions(props: { planning: PlanningProps; issue: ProjectIs
     return rows;
   });
   const full = createMemo(() => props.issue.sessionIds.length >= 64);
-  const canAssign = (row: SessionRow) => row.id !== assigned() && (!full() || linked().has(row.id));
+  const canAssign = (row: SessionRow) => !full() && !linked().has(row.id);
   const hasOptions = createMemo(() => assigned() ? management.mounted() && view.projectSessions.some(canAssign) : view.projectSessions.length > 0);
   const options = () => sortByHistory(view.projectSessions.filter(canAssign)).map(sessionChoice);
   const agent = () => issueAgentOpen() ? view.issueAgent : null;
@@ -82,15 +81,15 @@ export function IssueSessions(props: { planning: PlanningProps; issue: ProjectIs
   let disposed = false;
   let cancelPreview: (() => boolean) | undefined;
   onCleanup(() => { disposed = true; cancelPreview?.(); });
-  createEffect(on(assigned, () => setManage(false)));
-  async function link(id: string, add: boolean) {
-    const { sessionIds } = props.issue;
+  createEffect(on(assigned, (id, previous) => { if (!id || !previous) setManage(false); }));
+  async function link(id: string, action: "link" | "lead" | "unlink") {
+    const add = action === "link";
     const session = view.projectSessions.find(row => row.id === id), generation = session?.generation;
-    if (p.disabled || p.saving || pending() || add && (assigned() === id || full() && !linked().has(id) || !session)) return;
-    const ids = sessionIds.filter(item => item !== id);
-    if (add) ids.push(id);
+    if (p.disabled || p.saving || pending() || (add ? !session || !canAssign(session) : !linked().has(id))) return;
+    if (action === "unlink" && assigned() === id && linked().size > 1) return;
     const title = session?.title ?? "Unavailable session";
-    const next = recordActivity({ ...props.issue, sessionIds: ids }, `${add ? "Assigned" : "Unlinked"} session: ${title.slice(0, 256)}`);
+    const note = add ? (assigned() ? "Added collaborator" : "Assigned lead") : action === "lead" ? "Transferred lead to" : "Unlinked session";
+    const next = recordActivity(changeIssueSession(props.issue, action, id), `${note}: ${title.slice(0, 256)}`);
     const current = agent();
     if (add && generation && !current) {
       cancelPreview = p.agent.preview({ projectId: view.projectId, issueId: props.issue.id, id, generation, maximized: false });
@@ -98,7 +97,7 @@ export function IssueSessions(props: { planning: PlanningProps; issue: ProjectIs
     const saved = await p.save(updateIssue(p.plan, next));
     const dismissed = cancelPreview && !cancelPreview();
     cancelPreview = undefined;
-    if (saved && !dismissed && !disposed && current === agent() && add && generation && assigned() === id) {
+    if (saved && !dismissed && !disposed && current === agent() && add && generation && linked().has(id)) {
       p.agent.open(props.issue.id, id, generation);
     }
   }
@@ -106,29 +105,35 @@ export function IssueSessions(props: { planning: PlanningProps; issue: ProjectIs
     const session = () => sessions().get(id);
     const title = () => session()?.title ?? "Unavailable session";
     const open = () => agent()?.id === id;
-    return <div class="issue-link-row" data-session-id={id}>
+    const lead = () => id === assigned();
+    const locked = () => p.disabled || p.saving || pending();
+    return <div class="issue-link-row" data-session-id={id} data-role={lead() ? "lead" : "collaborator"}>
       <Button class="project-inline chip issue-session-pill" aria-label={`${open() ? "Collapse" : "Open"} session ${title()}`}
         aria-expanded={open()} aria-controls="sessions-page" aria-description={session()?.status ?? "Unavailable"}
         disabled={!session() || pending()} onClick={() => open() ? p.agent.close() : p.agent.open(props.issue.id, id, session()!.generation)}>
         <SessionDot session={session()} /><span ref={textHint}>{title()}</span>
       </Button>
-      <Show when={id === assigned()}>
+      <Show when={lead()} fallback={
+        <Button class="button chip" aria-label={`Make ${title()} lead`} disabled={locked() || !session()}
+          onClick={() => void link(id, "lead")}>Make lead</Button>
+      }>
         <Button class="button chip icon-button issue-manage" aria-label="Manage sessions" aria-expanded={manage()}
           onClick={management.toggle}><Icon name="caret" /></Button>
       </Show>
       <Button class="button chip icon-button" aria-label={`Unlink session ${title()}`}
-        hidden={!manage()} disabled={p.disabled || p.saving || pending()} onClick={() => void link(id, false)}><Icon name="close" /></Button>
+        hidden={!manage() || lead() && linked().size > 1} disabled={locked()} onClick={() => void link(id, "unlink")}><Icon name="close" /></Button>
     </div>;
   }
   return <section class="issue-sessions" aria-label="Issue agent">
-    <h3>Agents</h3>
+    <h3>Agent</h3>
     <Show keyed when={assigned()}>{SessionLink}</Show>
     <div ref={management.ref} class="issue-session-options fold-body" inert={!!assigned() && !manage()}>
+      <Show when={assigned()}><h3>Collaborators</h3></Show>
       <For each={visibleIds().slice(1)}>{SessionLink}</For>
       <div class="issue-select-pair">
         <Show when={hasOptions()}>
           <Picker id="issue-session" label="Assign session" placeholder="Assign" icon="unassigned" search="Search sessions"
-            options={options()} disabled={p.disabled || p.saving || pending()} onChange={id => { if (id) void link(id, true); }} />
+            options={options()} disabled={p.disabled || p.saving || pending()} onChange={id => { if (id) void link(id, "link"); }} />
         </Show>
         <Button class="button chip issue-add" aria-label="Start session"
           title={props.dirty ? "Save the issue first" : undefined}

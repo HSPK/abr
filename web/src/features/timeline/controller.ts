@@ -8,6 +8,7 @@ import type { Session, TimelineEntry, TimelineItem, BridgeEvent, UserMessageItem
 import { sync, historyPath, loadHistory, cachedHistory, needsHistory, fillViewport, cancelHistory, updateLoading, awaitingFirstJournal, firstMessageReady, resolveSourceErrorCode } from "./history.ts";
 import { openTool, closeTool, observeSubagentToolEvents, refreshToolDialog, loadTool, queueDetail, drainDetails } from "./tool-details.ts";
 import { historyEpoch, timelinePage, userPage, validObject } from "./history-validation.ts";
+import { updatePinSource } from "./message-pins.ts";
 import { historyEdgeDistance } from "./history-viewport.ts";
 import { ReadingView } from "./reading-view.ts";
 import { retainReadingWindow } from "./reading-window.ts";
@@ -382,6 +383,7 @@ export class TimelineController {
   active(version: number) { return version === this.version && this.session && !this.contextController.signal.aborted; }
   private hasHistory?: boolean;
   stateChanged() {
+    updatePinSource(this);
     this.scrollState.update();
     const hasHistory = this.list.items.length > 0;
     if (this.hasHistory !== hasHistory) {
@@ -683,7 +685,7 @@ export class TimelineController {
       this.stateChanged();
       return;
     }
-    await this.loadHistory("newer", sequence, { restoreSequence });
+    await this.loadHistory("newer", sequence, { restoreSequence, eventId });
   }
 
   decorate(item: TimelineItem, details = false): TimelineItem {

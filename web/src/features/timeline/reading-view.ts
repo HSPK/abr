@@ -9,7 +9,8 @@ export const HISTORY_PAGE = 500;
 export const JUMP_PAGE = 80;
 
 export function messageJumpAnchor({ event }: TimelineEntry, page: TimelinePage): ReadingAnchor {
-  return { key: `event:${event.id}`, offset: event.type === "user.message" ? -USER_MESSAGE_GAP : 0, clampToEnd: !page.hasMore };
+  return { key: `event:${event.id}`, offset: event.type === "user.message" ? -USER_MESSAGE_GAP : 0,
+    alignStart: true, clampToEnd: !page.hasMore };
 }
 
 export interface SavedReading {

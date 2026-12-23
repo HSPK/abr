@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { Option, type Command } from "commander";
+import { sessionKey } from "../protocol.js";
 import { projectKey, projectPath } from "../protocol/favorites.js";
 import { issueInfo, projectOverview, type ProjectRead } from "../protocol/project-context.js";
 import {
-  effectiveMilestone, emptyProjectPlan, issueKey, issuePriorities, issueStatuses, milestoneProgress,
+  changeIssueSession, effectiveMilestone, emptyProjectPlan, issueKey, issueLead, issuePriorities, issueStatuses, milestoneProgress,
   projectHealth, projectStatuses, recordActivity, recordIssueUpdate, removeIssue, removeMilestone,
   type Project, type ProjectIssue, type ProjectMilestone, type ProjectPlan, type ProjectTarget,
 } from "../protocol/projects.js";
@@ -16,8 +17,27 @@ interface Options extends ClientOptions {
   title?: string; description?: string; summary?: string; targetDate?: string; position?: number; progress?: number;
   priority?: ProjectIssue["priority"]; health?: ProjectPlan["health"] | "none";
   milestone?: string; parent?: string; labels?: string; dueDate?: string;
-  session?: string; unlinkSession?: string; blockedBy?: string; related?: string; duplicate?: string; unlink?: string;
+  session?: string; leadSession?: string; unlinkSession?: string; blockedBy?: string; related?: string; duplicate?: string; unlink?: string;
+  callerSessionId?: string;
   markdown?: string; stdin?: boolean;
+}
+
+async function projectTarget(options: Options) {
+  const config = await loadConfig();
+  const nativeId = process.env.COPILOT_AGENT_SESSION_ID;
+  if (nativeId) options.callerSessionId = sessionKey(config.machineId, "extension", nativeId);
+  return { machineId: options.machine ?? config.machineId, cwd: options.cwd ?? process.cwd() };
+}
+
+function sessionRole(issue: ProjectIssue, caller?: string) {
+  if (!caller || !issue.sessionIds.includes(caller)) return;
+  return caller === issueLead(issue) ? "lead" : "collaborator";
+}
+
+function checkIssueOwner(issue: ProjectIssue, options: Options) {
+  if (sessionRole(issue, options.callerSessionId) === "collaborator") {
+    throw new Error("This session is a collaborator. Report results with `abr issue comment`; the lead manages the issue.");
+  }
 }
 
 async function readMarkdown() {
@@ -47,7 +67,7 @@ function findIssue(project: Project, id: string) {
 }
 
 function editIssue(project: Project, item: ProjectIssue, options: Options & { status?: ProjectIssue["status"] }) {
-  const next = { ...item };
+  let next = { ...item };
   if (options.title !== undefined) next.title = options.title.trim();
   if (options.description !== undefined) next.description = options.description;
   if (options.status) next.status = options.status;
@@ -56,11 +76,9 @@ function editIssue(project: Project, item: ProjectIssue, options: Options & { st
   if (options.dueDate !== undefined) next.dueDate = options.dueDate || undefined;
   if (options.parent !== undefined) next.parentId = options.parent ? findIssue(project, options.parent).id : undefined;
   if (options.milestone !== undefined) next.milestoneId = options.milestone ? milestone(project.plan!, options.milestone).id : undefined;
-  if (options.session !== undefined) next.sessionIds = [...new Set([...next.sessionIds, options.session])];
-  if (options.unlinkSession !== undefined) {
-    if (!next.sessionIds.includes(options.unlinkSession)) throw new Error("Session is not linked");
-    next.sessionIds = next.sessionIds.filter(id => id !== options.unlinkSession);
-  }
+  if (options.session !== undefined) next = changeIssueSession(next, "link", options.session);
+  if (options.leadSession !== undefined) next = changeIssueSession(next, "lead", options.leadSession);
+  if (options.unlinkSession !== undefined) next = changeIssueSession(next, "unlink", options.unlinkSession);
   for (const [id, type] of [[options.blockedBy, "Blocked by"], [options.related, "Related"],
     [options.duplicate, "Duplicate"], [options.unlink, undefined]] as const) {
     if (id === undefined) continue;
@@ -101,12 +119,13 @@ export function registerProjectCommands(program: Command, clientFor: ClientFacto
   function inspect(command: Command, query: (...args: string[]) => ProjectRead["query"]) {
     command.option("--json", "Output JSON").action(async () => {
       const options = command.optsWithGlobals<Options>();
-      const target = { machineId: options.machine ?? (await loadConfig()).machineId, cwd: options.cwd ?? process.cwd() };
+      const target = await projectTarget(options);
       const client = await clientFor(options);
       if (options.full) return display(command.description(), await client.project(target), options.json);
       const { result, ...identity } = await client.readProject({ ...target, query: query(...command.processedArgs) });
       const { kind, ...fields } = result;
-      const data = result.kind === "overview" ? { ...result.project, latestUpdate: result.latestUpdate } : fields;
+      const data = result.kind === "overview" ? { ...result.project, latestUpdate: result.latestUpdate }
+        : result.kind === "issue" ? { ...fields, sessionRole: sessionRole(result.issue, options.callerSessionId) } : fields;
       display(command.description(), { ...identity, ...data }, options.json);
     });
   }
@@ -121,9 +140,9 @@ export function registerProjectCommands(program: Command, clientFor: ClientFacto
     command.option("--json", "Output JSON").action(async () => {
       const options = command.optsWithGlobals<Options>();
       if (options.stdin) options.markdown = await readMarkdown();
-      const machineId = options.machine ?? (await loadConfig()).machineId;
+      const target = await projectTarget(options);
       const client = await clientFor(options);
-      const project = await client.project({ machineId, cwd: options.cwd ?? process.cwd() });
+      const project = await client.project(target);
       if (options.revision !== undefined && options.revision !== project.revision) {
         throw new Error(`Project changed (revision ${project.revision}). Read it again before editing.`);
       }
@@ -239,7 +258,8 @@ export function registerProjectCommands(program: Command, clientFor: ClientFacto
       if (options.status && item.status !== options.status || options.milestone && milestoneId !== options.milestone ||
           options.session !== undefined && !item.sessionIds.includes(options.session)) return [];
       const { id, title, status, priority, labels, parentId, dueDate } = item;
-      return [{ id, key: issueKey(project, id), title, status, priority, labels, parentId, milestoneId, dueDate }];
+      return [{ id, key: issueKey(project, id), title, status, priority, labels, parentId, milestoneId, dueDate,
+        leadSessionId: issueLead(item) }];
     });
     return { issues: rows };
   });
@@ -249,21 +269,26 @@ export function registerProjectCommands(program: Command, clientFor: ClientFacto
   for (const create of [true, false]) {
     const command = create ? issues.command("create <title>").description("Create issue")
       : issues.command("update <issue>").description("Update issue").option("--title <title>", "New title")
+        .option("--lead-session <id>", "Transfer responsibility to a linked session")
         .option("--unlink-session <id>", "Unlink this session").option("--unlink <issue>", "Remove this issue relation");
     edit(command.addOption(status()).addOption(priority()).option("--description <markdown>", "Issue description")
       .option("--labels <list>", "Replace comma-separated labels (empty clears)")
       .option("--milestone <id>", "Milestone ID (empty inherits)").option("--parent <issue>", "Parent issue (empty clears)")
-      .option("--due-date <date>", "Due YYYY-MM-DD (empty clears)").option("--session <id>", "Link a full session ID")
+      .option("--due-date <date>", "Due YYYY-MM-DD (empty clears)").option("--session <id>", "Link a session (first is lead, others collaborate)")
       .option("--blocked-by <issue>", "Set a blocker").option("--related <issue>", "Link a related issue")
       .option("--duplicate <issue>", "Mark as duplicate of another issue"), (project, options, arg) => {
       const plan = project.plan ??= emptyProjectPlan();
       const original: ProjectIssue = create ? { id: plan.nextIssue++, title: arg, description: "", status: "Todo",
         priority: "None", labels: [], sessionIds: [], relations: [], activity: [] } : findIssue(project, arg);
+      if (!create) checkIssueOwner(original, options);
       const next = editIssue(project, original, options);
       const changed = (Object.keys(next) as (keyof ProjectIssue)[]).filter(key => !isDeepStrictEqual(next[key], original[key]));
       if (!create && !changed.length) throw new Error("No issue properties changed");
       if (create) plan.issues.push(recordActivity(next, "Created issue"));
-      else plan.issues[plan.issues.indexOf(original)] = recordIssueUpdate(next, changed);
+      else plan.issues[plan.issues.indexOf(original)] = recordIssueUpdate(next, changed, {
+        leadSessionId: next.leadSessionId ? `lead to ${next.leadSessionId}` : "lead removed",
+        sessionIds: options.unlinkSession ? "session links" : "linked sessions",
+      });
       return detail(String(next.id));
     });
   }
@@ -276,8 +301,10 @@ export function registerProjectCommands(program: Command, clientFor: ClientFacto
     return detail(id);
   });
   edit(issues.command("delete <issue>").description("Delete issue and clean up links")
-    .requiredOption("--yes", "Confirm deletion"), (project, _, arg) => {
-    const { id } = findIssue(project, arg);
+    .requiredOption("--yes", "Confirm deletion"), (project, options, arg) => {
+    const item = findIssue(project, arg);
+    checkIssueOwner(item, options);
+    const { id } = item;
     project.plan = removeIssue(project.plan!, id, issueKey(project, id));
     return () => ({ deleted: id });
   });

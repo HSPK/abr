@@ -19,7 +19,7 @@ export function FileSearch(props: { model: FileWorkspace; openFile(path: string,
     return groups;
   });
   return <section class="file-search-pane" aria-label="Search files">
-    <form class="file-search-form" onSubmit={event => { event.preventDefault(); void props.model.runSearch(query(), { regex: regex(), caseSensitive: caseSensitive(), glob: glob() }); }}>
+    <form class="file-search-form" autocomplete="off" onSubmit={event => { event.preventDefault(); void props.model.runSearch(query(), { regex: regex(), caseSensitive: caseSensitive(), glob: glob() }); }}>
       <div class="file-search-query"><SearchInput aria-label="Search file contents" placeholder="Search · Enter" value={query()} maxlength="512"
         onInput={event => setQuery(event.currentTarget.value)} />
         <Button class="button icon-button" type="submit" aria-label="Run file search" disabled={!query().trim() || !props.model.capabilities().search}><Icon name="search" /></Button>

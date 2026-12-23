@@ -65,6 +65,29 @@ abr project document update <id> --stdin --machine "$machineId" --cwd "$projectP
 For assigned work, read the issue first. Keep the same target and use the latest
 returned **project** revision for each edit. Skip transitions already made.
 
+Each issue or sub-issue has its own lead (`issue.leadSessionId`). Additional
+linked sessions are collaborators (`issue.collaboratorSessionIds`). Check the
+top-level `sessionRole` in `abr issue info --json` before changing the issue.
+An absent role does not prove ownership. Never infer the lead from link order.
+
+- **Lead**: coordinate the work, set **In progress** when starting, review
+  results and submit the overall issue for review. Use native subagents when
+  appropriate. For authorized independent sessions, confirm registration and
+  link them with `--session` before sending a scoped task and reply target.
+  Check their results; delivery receipts do not show task completion.
+- **Collaborator**: perform only the assigned part, report results or blockers
+  via `issue comment` and return them to the lead as requested. Do not update
+  the issue status, transfer ownership or mark the whole task complete. If
+  the draft says `Role: Collaborator` but your role is unclear, stay within
+  collaborator scope. Recheck the live role before reporting after a handoff.
+
+The first link becomes lead. Adding a link never transfers responsibility.
+Only on explicit request, transfer with `abr issue update <key> --lead-session
+<linked-session-id> --machine "$machineId" --cwd "$projectPath" --revision <n>
+--json`. This keeps the previous lead as a collaborator and sends no message.
+
+For the lead or explicitly authorized user-directed issue management:
+
 After completing and verifying the work, set the issue to **In review** and
 stop there. Report blockers instead of marking unfinished work ready for review.
 Only set **Done** when the user explicitly asks you to mark that issue Done.

@@ -24,8 +24,7 @@
   font-weight: var(--weight-medium);
 }
 #document-crumb .ui-icon { flex: none; width: 15px; height: 15px; color: var(--muted); }
-.document-confirm { display: flex; align-items: center; gap: 6px; font-size: var(--text-list); padding: 6px 16px; background: var(--surface); }
-.document-confirm span { margin-right: auto; overflow-wrap: anywhere; }
+.document-confirm { font-size: var(--text-list); padding: 6px 16px; background: var(--surface); }
 .document-scroll.registry-scroll { padding: 0; }
 .document-content {
   display: flex;

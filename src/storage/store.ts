@@ -15,16 +15,17 @@ import { messageControlIdentity } from "../../extensions/copilot/message-control
 import { imageIdentity, MAX_PENDING_INPUT_BYTES } from "../../extensions/copilot/image-input.mjs";
 import { CommandConflictError, PendingInputError, MAX_REALTIME_BYTES, type RealtimeSnapshot, type MetadataChange, type CommandClaim, type ResultPage, type ResultWrite, type ResultWriteOutcome } from "./store-protocol.js";
 import { favoriteKey, favoriteTargetSchema, favoritesSchema, projectKey, type FavoriteTarget, type FavoriteChange } from "../protocol/favorites.js";
+import { applyMessagePin, MAX_MESSAGE_PINS, messagePinMutationSchema, messagePinsSchema, type MessagePinMutation, type MessagePins } from "../protocol/message-pins.js";
 import { inventoryAliasKey, inventoryAliasSchema, inventoryAliasesSchema, type InventoryAlias } from "../protocol/inventory-aliases.js";
 import { projectColorMutationSchema, projectColorSchema, projectColorsSchema, type ProjectColorMutation } from "../protocol/project-colors.js";
 import { readMarkerSchema, type ReadMarkerMutation } from "../protocol/read-markers.js";
-import { issueSessionLinkSchema, projectSchema, projectTargetSchema, recordActivity, type IssueSessionLink, type Project, type ProjectTarget } from "../protocol/projects.js";
+import { changeIssueSession, issueLead, issueSessionLinkSchema, projectSchema, projectTargetSchema, recordActivity, type IssueSessionLink, type Project, type ProjectTarget } from "../protocol/projects.js";
 import { readProject, type ProjectRead } from "../protocol/project-context.js";
 
 const LIFECYCLE_REPROJECT_TYPES = new Set(["session.shutdown", "bridge.detached", "session.title_changed"]);
 const LIFECYCLE_REPROJECT_SQL = [...LIFECYCLE_REPROJECT_TYPES].map((type) => `'${type}'`).join(",");
 const MACHINE_CONTACT_PERSIST_MS = 60000;
-export const RETAINED_TABLES = ["sessions", "machines", "commands", "connection_deliveries", "browser_sessions", "store_meta", "session_annotations", "session_read_markers", "favorites", "inventory_aliases", "project_colors", "projects"] as const;
+export const RETAINED_TABLES = ["sessions", "machines", "commands", "connection_deliveries", "browser_sessions", "store_meta", "session_annotations", "session_read_markers", "message_pins", "favorites", "inventory_aliases", "project_colors", "projects"] as const;
 
 export function commandMetadata(command: Command | CommandMetadata): CommandMetadata {
   const { id, sessionId, generation, kind } = command;
@@ -183,6 +184,7 @@ export class BridgeStore {
       ["sessions", "length(body)"], ["session_annotations", "length(body)"],
       ["favorites", "length(body)"],
       ["session_read_markers", "length(session_id)+length(body)"],
+      ["message_pins", "length(body)"],
       ["inventory_aliases", "length(body)"],
       ["project_colors", "length(machine_id)+length(cwd)+length(color)+length(icon)"],
       ["machines", "length(id)+coalesce(length(hostname),0)+coalesce(length(last_seen_at),0)"],
@@ -199,6 +201,7 @@ export class BridgeStore {
       })),
       pendingBytes: this.pendingPayloadBytes(),
       favorites: this.favorites(),
+      messagePins: this.messagePins(),
       aliases: this.aliases(),
       projectColors: this.projectColors(),
     };
@@ -259,6 +262,7 @@ export class BridgeStore {
       CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS session_annotations (session_id TEXT PRIMARY KEY, body TEXT NOT NULL, revision INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS session_read_markers (session_id TEXT PRIMARY KEY, body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS message_pins (session_id TEXT PRIMARY KEY, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS machines (id TEXT PRIMARY KEY, hostname TEXT, last_seen_at TEXT);
       INSERT OR IGNORE INTO machines(id) SELECT DISTINCT json_extract(body, '$.machineId') FROM sessions;
       CREATE TABLE IF NOT EXISTS store_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -462,7 +466,8 @@ export class BridgeStore {
     if (!plan || !issue) return undefined;
     if (issue.sessionIds.includes(sessionId)) return { revision: project.revision, changed: false };
     if (issue.sessionIds.length >= 64) return undefined;
-    const linked = recordActivity({ ...issue, sessionIds: [...issue.sessionIds, sessionId] }, "Started linked session");
+    const linked = recordActivity(changeIssueSession(issue, "link", sessionId),
+      issueLead(issue) ? "Started collaborator session" : "Started lead session");
     const saved = this.saveProject({ ...project, plan: { ...plan, issues: plan.issues.map(item => item === issue ? linked : item) } }, project);
     return saved && { revision: saved.revision, changed: true };
   }
@@ -478,13 +483,21 @@ export class BridgeStore {
     // A delayed launch must never attach to a recycled issue number.
     const cursor = previous.plan?.nextIssue ?? 1;
     if (previous.plan && (!next.plan || next.plan.nextIssue < cursor)) return undefined;
-    const known = new Map(previous.plan?.issues.map(item => [item.id, new Set(item.sessionIds)]));
+    const known = new Map(previous.plan?.issues.map(item => [item.id, item]));
     const checked = new Set<string>();
     for (const issue of next.plan?.issues ?? []) {
-      const links = known.get(issue.id);
-      if (!links && issue.id < cursor) return undefined;
+      const prior = known.get(issue.id);
+      if (!prior && issue.id < cursor) return undefined;
+      const priorLead = issueLead(prior);
+      // A client omitting the lead must not transfer ownership by reordering or appending links.
+      if (!issue.leadSessionId && issue.sessionIds.length) {
+        const lead = priorLead ?? issueLead(issue)!;
+        if (!issue.sessionIds.includes(lead)) return undefined;
+        issue.leadSessionId = lead;
+      }
       for (const id of issue.sessionIds) {
-        if (links?.has(id) || checked.has(id)) continue;
+        const promoted = id === issue.leadSessionId && id !== priorLead;
+        if (checked.has(id) || !promoted && prior?.sessionIds.includes(id)) continue;
         const session = this.getSession(id);
         if (!session || session.adapter !== "extension" || projectKey(session.machineId, session.cwd) !== key) return undefined;
         checked.add(id);
@@ -509,6 +522,26 @@ export class BridgeStore {
       RETURNING machine_id AS machineId,cwd,color,icon,revision`)
       .get(value.machineId, value.cwd, value.color ?? "default", value.icon ?? "cube", value.color ?? null, value.icon ?? null);
     const next = projectColorSchema.parse(row);
+    this.changed({ type: "sessions" });
+    return next;
+  }
+
+  messagePins(): MessagePins[] {
+    return this.statement("SELECT body FROM message_pins ORDER BY session_id").all()
+      .map(row => messagePinsSchema.parse(JSON.parse(String(row.body))));
+  }
+
+  setMessagePin(input: MessagePinMutation): MessagePins | undefined {
+    const mutation = messagePinMutationSchema.parse(input);
+    const { sessionId } = mutation;
+    const row = this.statement("SELECT body FROM message_pins WHERE session_id=?").get(sessionId);
+    const previous = row ? messagePinsSchema.parse(JSON.parse(String(row.body))) : { sessionId, revision: 0, items: [] };
+    const items = applyMessagePin(previous.items, mutation);
+    if (items === previous.items) return previous;
+    if (items.length > MAX_MESSAGE_PINS) return undefined;
+    // Keep the revision even when the last pin is removed so older replies cannot restore it.
+    const next = { sessionId, items, revision: previous.revision + 1 };
+    this.run("INSERT INTO message_pins VALUES (?,?) ON CONFLICT(session_id) DO UPDATE SET body=excluded.body", sessionId, JSON.stringify(next));
     this.changed({ type: "sessions" });
     return next;
   }

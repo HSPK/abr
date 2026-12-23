@@ -288,7 +288,6 @@ export function ModelChoices(props: {
           <SearchInput aria-label="Search models" aria-controls={modelsId} placeholder="Search models" value={query()}
             maxLength={256} onInput={event => setQuery(event.currentTarget.value)}
             onKeyDown={event => {
-              if (event.isComposing || event.keyCode === 229) return;
               if (event.key === "Enter") {
                 event.preventDefault();
                 if (matches().length === 1 && props.enabled) chooseModel(matches()[0]!.id);

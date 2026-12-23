@@ -184,6 +184,49 @@ test("assigning opens a floating agent without sending the issue or replacing ei
   await page.screenshot({ path: info.outputPath("issue-agent.png"), animations: "disabled" });
 });
 
+for (const phone of [false, true]) test.describe(`issue ownership on ${phone ? "phone" : "desktop"}`, () => {
+  test.use(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : {});
+  test("adding and promoting a collaborator keeps both sessions and sends no extra prompts", async ({ page, request }, info) => {
+    const starts = await start(page, request, { assign: true });
+    const activate = locator => phone ? locator.tap() : locator.click();
+    const button = name => page.getByRole("button", { name, exact: true });
+    const read = async () => (await project(request)).plan.issues[0];
+    const lead = page.locator('.issue-link-row[data-role="lead"]');
+    await activate(button("Close agent"));
+    const agents = page.getByRole("region", { name: "Issue agent" });
+    const heading = agents.getByRole("heading", { name: "Agent", exact: true });
+    await expect(heading).toBeVisible();
+    const position = await heading.boundingBox();
+    await expect(lead).toHaveText("Payments API");
+    await page.screenshot({ path: info.outputPath("agent-collapsed.png"), fullPage: true, animations: "disabled" });
+    await activate(button("Manage sessions"));
+    await expect(agents.getByRole("heading", { name: "Collaborators" })).toBeVisible();
+    expect(await heading.boundingBox()).toEqual(position);
+    await activate(button("Start session"));
+    await expect.poll(() => starts.length).toBe(1);
+    const helper = sessionId(starts[0]);
+    await register(request, starts[0]);
+    await expect.poll(() => commands(request)).toMatchObject([{ sessionId: helper, text: expect.stringContaining("Role: Collaborator") }]);
+    await expect.poll(read).toMatchObject({ leadSessionId: PAYMENTS, sessionIds: [PAYMENTS, helper] });
+    await activate(button("Close agent"));
+    await expect(button("Unlink session Payments API")).toBeHidden();
+    await expect(lead).toContainText("Payments API");
+    await expect(button("Make Issue session lead")).toBeVisible();
+    await page.screenshot({ path: info.outputPath("collaboration.png"), fullPage: true, animations: "disabled" });
+    await activate(button("Make Issue session lead"));
+    await expect.poll(read).toMatchObject({ leadSessionId: helper, sessionIds: [PAYMENTS, helper] });
+    await page.reload();
+    await expect(lead).toContainText("Issue session");
+    await activate(button("Manage sessions"));
+    await expect(button("Make Payments API lead")).toBeVisible();
+    await activate(button("Make Payments API lead"));
+    await expect.poll(read).toMatchObject({ leadSessionId: PAYMENTS, sessionIds: [PAYMENTS, helper] });
+    await activate(button("Unlink session Issue session"));
+    await expect.poll(read).toMatchObject({ leadSessionId: PAYMENTS, sessionIds: [PAYMENTS] });
+    expect(await commands(request)).toHaveLength(1);
+  });
+});
+
 test("session chat and session management animate both ways and respect reduced motion", async ({ page, request }) => {
   await start(page, request, { assign: true });
   const panel = page.locator("#sessions-page");
@@ -391,6 +434,7 @@ test("switching workspaces restores the exact issue session unless it was unlink
   await expect(page.locator("#message")).toHaveValue("Other session");
   const data = await project(request);
   data.plan.issues[0].sessionIds = [];
+  delete data.plan.issues[0].leadSessionId;
   expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
   await group.locator(".project-open").click();
   await expect(page.getByRole("button", { name: "Assign session" })).toBeVisible();
@@ -852,7 +896,7 @@ test("issue launch waits for the receipt and appends only its link after concurr
   const message = page.locator("#message");
   await expect.poll(() => commands(request)).toMatchObject([{ sessionId: sessionId(launch), text: initialDraft }]);
   await expect.poll(() => project(request)).toMatchObject({ summary: "Changed elsewhere",
-    plan: { issues: [{ title: "Edited while launching", sessionIds: [PAYMENTS, sessionId(launch)] }] } });
+    plan: { issues: [{ title: "Edited while launching", leadSessionId: PAYMENTS, sessionIds: [PAYMENTS, sessionId(launch)] }] } });
   await message.fill("My revised draft");
   await page.screenshot({ path: info.outputPath("review-draft.png"), animations: "disabled", fullPage: true });
   await page.locator(`#session-list [data-session-id="${PAYMENTS}"]`).click();

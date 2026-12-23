@@ -8,6 +8,7 @@ import { textHint } from "../../shared/text-hint.ts";
 import type { DocumentDraft } from "./document-draft.ts";
 import { FormattedBody, parseFormatted, renderProjectMarkdown } from "./document-editor.tsx";
 import { ProjectMark } from "./identity.tsx";
+import { PlanConfirmation } from "./plan-section.tsx";
 import "./document.css";
 
 function MarkdownBody(props: {
@@ -50,7 +51,7 @@ function MarkdownBody(props: {
     focus();
   }
   return <>
-    <textarea ref={body} aria-label="Document Markdown" class="document-text" placeholder="Start writing…"
+    <textarea ref={body} aria-label="Document Markdown" autocomplete="off" class="document-text" placeholder="Start writing…"
       hidden={!writing()} readOnly={props.locked} maxLength={65536} value={markdown()}
       onInput={event => draft.edit({ markdown: event.currentTarget.value }, event.isComposing)}
       onCompositionEnd={event => draft.edit({ markdown: event.currentTarget.value }, false)}
@@ -162,17 +163,14 @@ export function DocumentPage(props: {
       </DropdownMenu>
     </header>
     <Show when={confirm()}>{action =>
-      <div class="document-confirm" role="alert">
-        <span>{action() === "delete" ? draft.deleteError() || "Delete this document?" : "Discard unsaved changes?"}</span>
-        <Button ref={button => queueMicrotask(() => button.focus({ preventScroll: true }))}
-          class="button text-button" disabled={leaving()} onClick={cancelConfirm}>Cancel</Button>
-        <Button class="button danger" disabled={leaving() || draft.busy()} onClick={() => void accept()}>
-          {action() === "delete" ? draft.deleteError() ? "Retry delete" : "Delete" : "Discard"}
-        </Button>
-      </div>
+      <PlanConfirmation class="document-confirm" cancel={cancelConfirm} cancelDisabled={leaving()}
+        confirm={accept} confirmDisabled={leaving() || draft.busy()}
+        action={action() === "delete" ? draft.deleteError() ? "Retry delete" : "Delete" : "Discard"}>
+        {action() === "delete" ? draft.deleteError() || "Delete this document?" : "Discard unsaved changes?"}
+      </PlanConfirmation>
     }</Show>
     <Show when={draft.error() && !confirm()}>
-      <div class="document-confirm project-problem" role="alert">
+      <div class="plan-inline-message document-confirm project-problem" role="alert">
         <span>{draft.error()}</span>
         <Show when={!draft.conflict()}>
           <Button class="button text-button" onClick={() => void draft.flush()}>Retry</Button>
@@ -181,7 +179,7 @@ export function DocumentPage(props: {
     </Show>
     <div class="document-scroll registry-scroll" inert={Boolean(confirm())}>
       <div class="document-content">
-        <textarea ref={title} rows={1} id="document-title" aria-label="Document title" placeholder="Untitled"
+        <textarea ref={title} rows={1} id="document-title" autocomplete="off" aria-label="Document title" placeholder="Untitled"
           value={titleText()} maxLength={128} readOnly={leaving()}
           onInput={event => draft.edit({ title: event.currentTarget.value.replace(/[\r\n]+/g, " ") }, event.isComposing)}
           onCompositionEnd={event => draft.edit({ title: event.currentTarget.value }, false)}

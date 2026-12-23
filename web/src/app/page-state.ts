@@ -61,6 +61,7 @@ export class PageState {
     });
   }
   get hasSaved() { return this.saved !== null || this.progress?.selection != null; }
+  get legacyMessagePins() { return this.progress?.messagePins ?? []; }
   openWorkspace = (page: WorkspacePage) => {
     if (view.page === "project" && page !== "project" && !allowHistoryChange()) return false;
     setView("sidebarPreview", false);

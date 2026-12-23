@@ -1954,7 +1954,7 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     const status = await dialog.locator("#issue-status").boundingBox();
     const title = await dialog.locator("#issue-title").boundingBox();
     const agent = dialog.getByRole("region", { name: "Issue agent" });
-    const agents = agent.getByRole("heading", { name: "Agents" });
+    const agents = agent.getByRole("heading", { name: "Agent", exact: true });
     await expect(agents).toBeVisible();
     await expect(agents.locator("svg")).toHaveCount(0);
     await expect(agent.getByLabel("Assign session")).toBeInViewport({ ratio: 1 });
@@ -2082,6 +2082,7 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
       await settings.click();
       await issueAction(page, "Back to issues");
       await expect(dialog.getByRole("alert")).toContainText("Discard unsaved edits?");
+      await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
       await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
       await expect(dialog.getByLabel("Issue comment")).toHaveText("Unposted comment");
       await dialog.getByLabel("Issue comment").fill("");
@@ -2552,6 +2553,7 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await page.screenshot({ path: info.outputPath("edit.png"), animations: "disabled", fullPage: true });
     expect(await project.locator(".project-scroll").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
     await activate("Delete milestone");
+    await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
     await activate("Cancel");
     await expect(title).toHaveValue("Release");
     await activate("Delete milestone");
@@ -3433,6 +3435,7 @@ test("return and Escape protect untitled edits and restore the document opener",
   await newDocument(page);
   await dialog.getByLabel("Document body").fill("Unsaved");
   await dialog.getByLabel("Close document").click();
+  await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
   await dialog.getByText("Cancel").click();
   await page.keyboard.press("Escape");
   await expect(dialog.getByRole("alert")).toContainText("Discard unsaved changes?");
@@ -3574,7 +3577,7 @@ test.describe("project phone", () => {
     expect(name).toEqual(key);
     const title = panel.locator("#issue-title");
     expect(await title.evaluate(el => el.scrollHeight <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight)))).toBe(true);
-    const agents = await panel.getByRole("heading", { name: "Agents" }).boundingBox();
+    const agents = await panel.getByRole("heading", { name: "Agent", exact: true }).boundingBox();
     const pill = await panel.locator(".issue-session-pill").boundingBox();
     expect(pill.y).toBeGreaterThanOrEqual(agents.y + agents.height);
     expect(pill.y + pill.height).toBeLessThan((await panel.locator("#issue-status").boundingBox()).y);

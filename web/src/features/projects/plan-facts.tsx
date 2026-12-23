@@ -116,9 +116,9 @@ function LinkEditor(props: PlanningProps & { index: number; close(): void }) {
     dirty={title() !== (saved?.title ?? "") || url() !== (saved?.url ?? "")}
     changed={saved && !sameLink(props.plan.resources[props.index], saved)}
     save={() => save()} remove={saved && (() => save(true))}>
-    <input id="project-link-title" aria-label="Link title" placeholder="Link title" value={title()} required maxLength={160}
+    <input id="project-link-title" autocomplete="off" aria-label="Link title" placeholder="Link title" value={title()} required maxLength={160}
       onInput={event => setTitle(event.currentTarget.value)} />
-    <input aria-label="Link URL" type="url" placeholder="https://" value={url()} required maxLength={2048}
+    <input aria-label="Link URL" type="url" autocomplete="off" placeholder="https://" value={url()} required maxLength={2048}
       onInput={event => {
         setUrl(event.currentTarget.value);
         event.currentTarget.setCustomValidity(webLink(url()) ? "" : "Enter an HTTP or HTTPS URL without credentials.");

@@ -321,7 +321,7 @@ function InteractionFieldInput(props: {
     <Show when={props.field.description}><p id={`${props.id}-help`} class="interaction-note">{props.field.description}</p></Show>
     <Show when={props.field.type === "multiselect"} fallback={
       <Show when={props.field.type === "boolean" || props.field.type === "select"} fallback={
-        <input id={props.id} type="text" inputMode={props.field.type === "integer" || props.field.type === "number" ? "decimal" : "text"}
+        <input id={props.id} type="text" autocomplete="off" inputMode={props.field.type === "integer" || props.field.type === "number" ? "decimal" : "text"}
           aria-label={label()} aria-required={props.field.required} aria-invalid={Boolean(props.error)}
           aria-describedby={description()} value={text()} maxLength={props.field.type === "string" ? Math.min(props.field.maxLength ?? 8192, 8192) : 128}
           onInput={event => props.onChange(event.currentTarget.value)} />
@@ -360,7 +360,7 @@ function InteractionFieldInput(props: {
       </div>
     </Show>
     <Show when={customSelected()}>
-      <input id={`${props.id}-custom`} type="text" aria-label={`Custom ${label()}`} placeholder="Enter your own value"
+      <input id={`${props.id}-custom`} type="text" autocomplete="off" aria-label={`Custom ${label()}`} placeholder="Enter your own value"
         value={customText()} maxLength={props.field.type === "multiselect" ? 512 : Math.min(props.field.maxLength ?? 8192, 8192)}
         aria-invalid={Boolean(props.error)} aria-describedby={description()} onInput={event => editCustom(event.currentTarget.value)} />
     </Show>

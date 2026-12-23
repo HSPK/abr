@@ -4,6 +4,7 @@ import { Icon, LoadingPlaceholder } from "../../components/index.ts";
 import type { FileWorkspace, TreeRow } from "./file-workspace.ts";
 import { FileActionsMenu } from "./file-actions-menu.tsx";
 import { FileIcon } from "./file-icon.tsx";
+import { FileTreeError } from "./file-pane-note.tsx";
 
 export function FileTree(props: { model: FileWorkspace; active: boolean; openFile(path: string): void; pinFile?(path: string): void; setRoot(path: string): void; uploadTo?(path: string): void; createFolder?(path: string): void; dropTarget?: string | undefined; status?(path: string): string | undefined }) {
   let scroll!: HTMLDivElement;
@@ -95,8 +96,8 @@ export function FileTree(props: { model: FileWorkspace; active: boolean; openFil
       ref: element => { scroll = element; }, class: "file-tree-scroll", role: "tree", "aria-label": "Files", tabIndex: 0,
       get "aria-activedescendant"() { return current()?.id; }, get "aria-busy"() { return rootBranch()?.busy || props.model.changingRoot(); }, onKeyDown: keyboard,
     }}>
-    <Show when={rootBranch()?.error}>{error =>
-      <div class="file-tree-error" classList={{ "file-sidebar-centered": !rows().length }} role="alert">{error()}</div>
+    <Show when={!props.model.missingFolder() && rootBranch()?.error}>{error =>
+      <FileTreeError centered={!rows().length}>{error()}</FileTreeError>
     }</Show>
     <div class="file-tree-extent" role="presentation" style={{ height: `${virtual.getTotalSize()}px` }}>
       <For each={[...visibleRows().keys()]}>{key => {

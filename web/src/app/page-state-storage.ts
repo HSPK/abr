@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { messagePositionSchema } from "../../../src/protocol/message-pins.ts";
 
 export const PAGE_STATE_KEY = "abr.page-state.v1";
 export const READING_STATE_KEY = "abr.reading-state.v1";
@@ -109,6 +110,8 @@ export const readingStateSchema = pageStateSchema.pick({
   version: true, scope: true, selection: true, reading: true, expandedProjects: true, projectOrder: true, sessionOrder: true,
   sessionFileStates: true, sessionPanelStates: true, sessionPanel: true, sessionPanelWidth: true, sessionPanelSide: true,
 }).extend({
+  // Read pins from the browser-only version once; new snapshots omit them.
+  messagePins: z.array(z.tuple([z.string().min(1).max(512), z.array(messagePositionSchema).max(64)])).max(100).optional(),
   issueSidebarActive: z.boolean().optional(),
   issueWindow: z.object({ width: z.number().int().positive().nullable(), height: z.number().int().positive().nullable() }).strict().optional(),
 });

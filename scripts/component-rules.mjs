@@ -1,5 +1,6 @@
 import { posix } from "node:path";
 import postcss from "postcss";
+import selectorParser from "postcss-selector-parser";
 import ts from "typescript";
 
 // Check the owner, not just the directory: a second wrapper in components/ is still a duplicate.
@@ -14,6 +15,8 @@ const classes = new Map([
   ["select-control-option", ["PickerList", "components/select-control.tsx"]],
   ["modal-heading", ["Modal", "components/modal.tsx"]],
   ["file-pane-note", ["FilePaneNote", "features/machines/file-pane-note.tsx"]],
+  ["file-tree-error", ["FileTreeError", "features/machines/file-pane-note.tsx"]],
+  ["plan-confirm-action", ["PlanConfirmation", "features/projects/plan-section.tsx"]],
   ["file-navigation-actions", ["FileToolbar", "features/machines/file-toolbar.tsx"]],
 ]);
 
@@ -41,13 +44,54 @@ function* literals(node) {
   }
 }
 
+function unwrap(node) {
+  while (node && (ts.isJsxExpression(node) || ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) || ts.isSatisfiesExpression(node))) node = node.expression;
+  return node;
+}
+
+// Unknown spreads do not prove that a button has a name. Accept explicit
+// attributes and literal objects, including nested spreads, in source order.
+function attributes(node) {
+  const values = new Map();
+  function collect(properties) {
+    for (const prop of properties) {
+      if (ts.isJsxSpreadAttribute(prop) || ts.isSpreadAssignment(prop)) {
+        const object = unwrap(prop.expression);
+        if (ts.isObjectLiteralExpression(object)) collect(object.properties);
+      } else if (prop.name && (ts.isIdentifier(prop.name) || ts.isStringLiteralLike(prop.name))) {
+        values.set(prop.name.text, prop.initializer ? unwrap(prop.initializer) : undefined);
+      }
+    }
+  }
+  collect(node.attributes.properties);
+  return values;
+}
+
+function hasName(node) {
+  if (!node || node.kind === ts.SyntaxKind.NullKeyword || node.kind === ts.SyntaxKind.FalseKeyword ||
+      node.kind === ts.SyntaxKind.TrueKeyword || ts.isIdentifier(node) && node.text === "undefined") return false;
+  if (ts.isConditionalExpression(node)) return hasName(unwrap(node.whenTrue)) && hasName(unwrap(node.whenFalse));
+  return !ts.isStringLiteralLike(node) || Boolean(node.text.trim());
+}
+
+function checkTextField(node, tag, attrs, report) {
+  const type = attrs.get("type")?.text?.toLowerCase();
+  if (tag === "input" && type && !["text", "url", "email", "tel", "password", "search"].includes(type)) return;
+  if (attrs.has("readOnly") && (!attrs.get("readOnly") || attrs.get("readOnly").kind === ts.SyntaxKind.TrueKeyword)) return;
+  const form = ts.findAncestor(node, parent => ts.isJsxElement(parent) && parent.openingElement.tagName.text === "form");
+  const owner = form && !attrs.has("form") ? attributes(form.openingElement) : undefined;
+  const value = attrs.has("autocomplete") ? attrs.get("autocomplete") : owner?.get("autocomplete");
+  if (value?.text !== "off") report(node, 'set autocomplete="off" on editable text or its enclosing form');
+}
+
 function checkElement(node, source, tags, report) {
   const tag = node.tagName.getText(source);
   const owners = new Map();
   function requireOwner(rule) {
     if (rule && rule[1] !== source.fileName) owners.set(rule[1], rule[0]);
   }
-  let iconButton = false, named = false;
+  let iconButton = false;
   function checkClass(token) {
     if (token === "icon-button") iconButton = true;
     requireOwner(classes.get(token));
@@ -55,20 +99,15 @@ function checkElement(node, source, tags, report) {
   requireOwner(tags.get(tag));
   if (tag === "meter") requireOwner(classes.get("context-bar"));
   if (tag === "select") requireOwner(classes.get("select-control-content"));
-  for (const attr of node.attributes.properties) {
-    if (ts.isJsxSpreadAttribute(attr)) { named = true; continue; }
-    if (!attr.initializer) continue;
-    const name = attr.name.getText(source);
-    if (name === "aria-label" || name === "aria-labelledby") {
-      if (!ts.isStringLiteral(attr.initializer) || attr.initializer.text.trim()) named = true;
-    }
-    if (name === "classList" && ts.isJsxExpression(attr.initializer) && attr.initializer.expression &&
-        ts.isObjectLiteralExpression(attr.initializer.expression)) {
-      for (const entry of attr.initializer.expression.properties) checkClass(entry.name?.text);
-    }
+  const attrs = attributes(node);
+  if (tag === "input" || tag === "textarea") checkTextField(node, tag, attrs, report);
+  for (const [name, initializer] of attrs) {
+    if (!initializer) continue;
+    if (name === "classList" && ts.isObjectLiteralExpression(initializer))
+      for (const entry of initializer.properties) checkClass(entry.name?.text);
     if (!["class", "className", "role", "type"].includes(name)) continue;
-    for (const value of literals(attr.initializer)) {
-      if (name === "type" && tag === "input" && value.toLowerCase() === "search")
+    for (const value of literals(initializer)) {
+      if (tag === "input" && (name === "type" && value.toLowerCase() === "search" || name === "role" && value === "searchbox"))
         requireOwner(["SearchInput", "components/search-input.tsx"]);
       if (name === "role" && value === "meter") requireOwner(classes.get("context-bar"));
       if (name === "class" || name === "className") {
@@ -76,7 +115,8 @@ function checkElement(node, source, tags, report) {
       }
     }
   }
-  if (iconButton && !named && (tag === "button" || tag === "Button"))
+  if (iconButton && (tag === "button" || tag === "Button") &&
+      !hasName(attrs.get("aria-label")) && !hasName(attrs.get("aria-labelledby")))
     report(node, "icon-button needs aria-label or aria-labelledby");
   for (const [owner, control] of owners) report(node, `use ${control} from ${owner}`);
 }
@@ -84,7 +124,7 @@ function checkElement(node, source, tags, report) {
 export function checkComponent(file, text, report) {
   const component = file.startsWith("components/"), shared = file.startsWith("shared/");
   if (!component && !shared && !file.endsWith(".tsx") && !text.includes("clipboard") && !text.includes("execCommand")) return;
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false);
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const tags = new Map();
   const line = node => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
   const diagnostic = (node, message) => report(`line ${line(node)}: ${message}`);
@@ -136,18 +176,58 @@ const sharedSelectors = new Set([".button", ".button.primary", ".icon-button", "
   ".context-menu", ".context-item", ".menu-row", ".select-control-trigger"]);
 for (const [name, [, owner]] of classes) if (owner.startsWith("components/")) sharedSelectors.add(`.${name}`);
 
+const selectors = selectorParser();
+const alternatives = node => node.type === "pseudo" && [":is", ":where"].includes(node.value);
+function unscopedControl(selector, inherited = []) {
+  // State modifiers, including :not(:disabled), don't give a shared button a feature scope.
+  if (selector.nodes.some(node => ["id", "combinator", "nesting"].includes(node.type))) return false;
+  const names = inherited.concat(selector.nodes.filter(node => node.type === "class").map(node => `.${node.value}`));
+  const choices = selector.nodes.filter(alternatives);
+  if (choices.length) return choices.every(group => group.nodes.some(option => unscopedControl(option, names)));
+  return sharedSelectors.has(names.sort().join(""));
+}
+
+function triggerState(selector, parent) {
+  const start = selector.nodes.findLastIndex(node => node.type === "combinator") + 1;
+  let trigger = false, interactive = false;
+  for (const node of selector.nodes.slice(start)) {
+    if (node.type === "class" && node.value === "select-control-trigger") trigger = true;
+    if (node.type === "pseudo" && [":hover", ":focus", ":focus-visible", ":focus-within", ":active"].includes(node.value) ||
+        node.type === "attribute" && ["data-expanded", "aria-expanded"].includes(node.attribute)) interactive = true;
+    if (node.type === "nesting" && parent) {
+      trigger ||= parent.trigger;
+      interactive ||= parent.interactive;
+    }
+    if (alternatives(node)) for (const choice of node.nodes) {
+      const nested = triggerState(choice, parent);
+      trigger ||= nested.trigger;
+      interactive ||= nested.interactive;
+    }
+  }
+  return { trigger, interactive };
+}
+
 export function checkComponentStyles(file, text, report) {
   if (!file.startsWith("features/") && !file.startsWith("app/")) return;
   const css = postcss.parse(text, { from: file });
-  css.walkDecls(decl => {
-    if (sharedTokens.has(decl.prop)) report(`line ${decl.source.start.line}: define shared token ${decl.prop} in styles/ or components/`);
-  });
-  css.walkRules(rule => {
-    for (let parent = rule.parent; parent; parent = parent.parent) if (parent.type === "rule") return;
-    for (const selector of rule.selectors) {
-      const base = selector.replace(/(?::(?:hover|focus|focus-visible|active|disabled|:before|:after))+$/, "");
-      if (sharedSelectors.has(base))
-        report(`line ${rule.source.start.line}: scope ${selector} to a feature or move its base style to components/`);
+  const states = new Map();
+  css.walk(node => {
+    let parent = node.parent;
+    while (parent && parent.type !== "rule") parent = parent.parent;
+    if (node.type === "decl") {
+      if (sharedTokens.has(node.prop)) report(`line ${node.source.start.line}: define shared token ${node.prop} in styles/ or components/`);
+      if (/^(background(?:-color)?|box-shadow|border-color)$/.test(node.prop) &&
+          states.get(parent)?.some(state => state.trigger && state.interactive))
+        report(`line ${node.source.start.line}: use data-select-surface instead of overriding select interaction styles`);
+      return;
     }
+    if (node.type !== "rule") return;
+    const current = [];
+    for (const selector of selectors.astSync(node.selector).nodes) {
+      if (!parent && unscopedControl(selector))
+        report(`line ${node.source.start.line}: scope ${selector.toString().trim()} to a feature or move its base style to components/`);
+      for (const outer of states.get(parent) ?? [undefined]) current.push(triggerState(selector, outer));
+    }
+    states.set(node, current);
   });
 }

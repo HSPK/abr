@@ -177,7 +177,7 @@ export function FilterMenu(props: {
       <SearchInput aria-label="Find a filter" placeholder="Add filter..."
         value={query()} onInput={event => { close(); setQuery(event.currentTarget.value); }}
         onKeyDown={event => {
-          if (!event.isComposing && (event.key === "Enter" || event.key === "ArrowDown")) {
+          if (event.key === "Enter" || event.key === "ArrowDown") {
             event.preventDefault();
             focusFirst();
           }

@@ -16,14 +16,14 @@ import type { UIElements } from "../shared/dom.ts";
 import { createRuntimeState, MAX_PENDING_COMMANDS, modelChangePending, draftKey, restoreDraft, type RuntimeState, type Page, type Selection } from "./runtime-state.ts";
 import { createRequest, RequestFailure, failureMessage } from "../shared/request.ts";
 import { isRecord as object } from "../shared/guards.ts";
-import { validSession, validMachine, validAnnotations, createMachineRequest } from "./api.ts";
+import { validSession, validMachine, inventoryAnnotations, createMachineRequest } from "./api.ts";
 import { createCommands } from "./commands.ts";
 import { createSessionActions } from "./session-actions.ts";
 import { activeDraft, ConversationDrafts, draftMetadata, updateDraftControls } from "../features/sessions/conversation-drafts.ts";
 import { machineModels, machineModelSource, watchDraftModels } from "../features/composer/model-catalog.ts";
 import { bindEvents } from "./events.ts";
 import type { ApplicationActions } from "./contracts.ts";
-import type { SessionAnnotations } from "../../../src/protocol.ts";
+import { createMessagePins } from "../features/timeline/message-pins.ts";
 import { COMPACT_LAYOUT_QUERY } from "../shared/viewport.ts";
 import { InteractionController } from "../features/interactions/controller.ts";
 import { PageState } from "./page-state.ts";
@@ -64,6 +64,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   let settingsReturnPage: Exclude<Page, "settings"> = "sessions";
   const favorites = createFavorites({ state, request, notify, disconnect, refresh: () => { rebuildInventory(); renderSessions(); } });
   const projectColors = createProjectColors({ state, request, notify, disconnect });
+  const messagePins = createMessagePins({ state, request, notify, disconnect, refresh: () => requestSync({ sessions: true }, 0) });
   const projectRequest = createProjectRequest(request, disconnect);
   const readMarkers = createReadMarkers({ state, request, disconnect, sync: () => requestSync({ sessions: true }, 0),
     render: session => registry.readStatus(session) });
@@ -203,6 +204,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   });
   const machineRequest = createMachineRequest(request, disconnect);
   const { closeSelection, messageControls, teamsConnection, issueAgent, sessionCreations, sessionRestart, sessionUserSwitch, openMode, openModel, toggleUsage, closeComposerPanel, applyMode, applyModel, beginTitleEdit, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu, markSessionRead } = createSessionActions({
+    setMessagePinned: messagePins.setPinned,
     state, aliases, setProjectColor: projectColors.save, setRead: readMarkers.set, setStarred: favorites.setStarred, ui, layout, render, request, input, timeline, storeDraft, confirmedTarget, notice, notify, disconnect,
     rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, manualRefresh, submitModel, updateCommand, openInspector: inspector.open,
     selectEmbedded: (id, restored) => {
@@ -611,17 +613,13 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
           readMarkers.receive(data.readMarkers);
           aliases.receive(data.aliases);
           projectColors.receive(data.projectColors);
-          const annotations = data.annotations ?? {};
-          if (!object(annotations)) throw new RequestFailure("protocol");
-          const parsedAnnotations: Record<string, SessionAnnotations> = {};
-          for (const [id, annotation] of Object.entries(annotations)) {
-            if (!validAnnotations(annotation)) throw new RequestFailure("protocol");
-            parsedAnnotations[id] = annotation;
-          }
+          messagePins.receive(data.messagePins);
+          const parsedAnnotations = inventoryAnnotations(data.annotations ?? {});
           state.nativeSessions = sessions.filter(session => session.adapter === "extension");
           state.machineRegistry = data.machines;
           state.annotations = parsedAnnotations;
           rebuildInventory();
+          if (firstConnection && pageState) messagePins.importLocal(pageState.legacyMessagePins);
           teamsConnection.receive(data.teams, data.teamsConnections);
           if (firstConnection && mobile.matches && !pageState?.hasSaved) setSidebar(true);
           adoptGeneration();
@@ -715,6 +713,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     readMarkers.reset();
     aliases.reset();
     projectColors.reset();
+    messagePins.reset();
     projectRequest.clear();
     state.inventory = new SessionInventory();
     state.selection = null;
@@ -786,6 +785,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   renderAuth();
   void restoreSession();
   return { images, sessionTools, notify, pwa, closeSettings, projectRequest, setProjectColor: projectColors.save,
+    setMessagePinned: messagePins.setPinned,
     updateRequest: createUpdateRequest(request, disconnect),
     openProject: pageState.openProject, openWorkspace: pageState.openWorkspace, showSidebar,
     aliases, setSessionFilter, toggleSessionPin: () => mobile.matches ? setSidebar(false) : setSidebarCollapsed(!state.sidebarCollapsed), toggleFavorite: favorites.toggle, userNavigation: timeline.navigation, selectSession, markSessionRead, browseMachine, setMachineStatus, showSessions, contextFor, contextAction, showSelectedMenu,

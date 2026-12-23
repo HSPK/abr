@@ -1,6 +1,6 @@
 import type { JSX } from "solid-js";
 
-export function HeaderTrail(props: { class: string; children: JSX.Element }) {
+export function HeaderTrail(props: { class: string; label?: string; ref?: (element: HTMLDivElement) => void; children: JSX.Element }) {
   function wheel(event: WheelEvent & { currentTarget: HTMLDivElement }) {
     const trail = event.currentTarget;
     if (event.defaultPrevented || event.ctrlKey || event.shiftKey || event.deltaX || !event.deltaY ||
@@ -11,5 +11,6 @@ export function HeaderTrail(props: { class: string; children: JSX.Element }) {
     event.preventDefault();
   }
 
-  return <div class={props.class} onWheel={wheel}>{props.children}</div>;
+  return <div ref={props.ref} class={props.class} role={props.label ? "group" : undefined} aria-label={props.label}
+    onWheel={wheel}>{props.children}</div>;
 }

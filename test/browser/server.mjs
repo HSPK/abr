@@ -459,7 +459,7 @@ async function reset(options = {}) {
   database.exec("BEGIN IMMEDIATE");
   try {
     database.exec(`DELETE FROM commands; DELETE FROM session_annotations; DELETE FROM session_read_markers; DELETE FROM favorites; DELETE FROM inventory_aliases;
-      DELETE FROM project_colors;
+      DELETE FROM project_colors; DELETE FROM message_pins;
       DELETE FROM projects;
       DELETE FROM sessions; DELETE FROM machines; COMMIT;`);
   } catch (error) {

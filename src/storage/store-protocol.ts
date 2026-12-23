@@ -5,6 +5,7 @@ import type { Favorites, FavoriteTarget, FavoriteChange } from "../protocol/favo
 import type { InventoryAlias } from "../protocol/inventory-aliases.js";
 import type { ProjectColor, ProjectColorMutation } from "../protocol/project-colors.js";
 import type { ReadMarker, ReadMarkerMutation } from "../protocol/read-markers.js";
+import type { MessagePins, MessagePinMutation } from "../protocol/message-pins.js";
 import type { IssueSessionLink, Project, ProjectTarget } from "../protocol/projects.js";
 import type { ProjectRead, ProjectReadReply } from "../protocol/project-context.js";
 
@@ -14,6 +15,7 @@ export interface RealtimeSnapshot {
   machines: Machine[];
   annotations: Record<string, SessionAnnotations>;
   readMarkers: Record<string, ReadMarker>;
+  messagePins: MessagePins[];
   browserSessions: BrowserSession[];
   pendingBytes: number;
   favorites: Favorites;
@@ -37,6 +39,7 @@ export interface StoreCalls {
   setProject: { args: [project: Project]; result: Project | undefined };
   setProjectFile: { args: [file: string]; result: Project | undefined };
   setReadMarker: { args: [mutation: ReadMarkerMutation]; result: ReadMarker | undefined };
+  setMessagePin: { args: [mutation: MessagePinMutation]; result: MessagePins | undefined };
   setAlias: { args: [value: InventoryAlias]; result: InventoryAlias | undefined };
   setProjectColor: { args: [input: ProjectColorMutation]; result: ProjectColor };
   setFavorite: { args: [target: FavoriteTarget, starred: boolean]; result: FavoriteChange };
@@ -65,8 +68,8 @@ export class CommandConflictError extends Error {}
 export class PendingInputError extends Error {}
 type MaybePromise<T> = T | Promise<T>;
 export type StoreAccess = Pick<BridgeStore, "getSession" | "sessions" | "sessionName" | "annotations" | "readMarkers" | "machines" | "hasMachine" | "hasProject" |
-  "onChange" | "notifyHistoryChanged" | "pendingPayloadBytes" | "validBrowserSession" | "persistenceStatus" | "favorites" | "aliases" | "projectColors"> & {
+  "onChange" | "notifyHistoryChanged" | "pendingPayloadBytes" | "validBrowserSession" | "persistenceStatus" | "favorites" | "aliases" | "projectColors" | "messagePins"> & {
   [K in "getProject" | "readProject" | "setProject" | "linkIssueSession" | "command" | "commandReceipt" | "addCommand" | "setResult" | "connectionDelivery" | "claimConnectionDelivery" |
-    "settleConnectionDelivery" | "setAnnotations" | "saveBrowserSession" | "revokeBrowserSession" | "setFavorite" | "setAlias" | "setReadMarker" | "setProjectColor"]:
+    "settleConnectionDelivery" | "setAnnotations" | "saveBrowserSession" | "revokeBrowserSession" | "setFavorite" | "setAlias" | "setReadMarker" | "setProjectColor" | "setMessagePin"]:
     (...args: StoreCalls[K]["args"]) => MaybePromise<StoreCalls[K]["result"]>;
 };

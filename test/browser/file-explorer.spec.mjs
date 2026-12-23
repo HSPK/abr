@@ -922,6 +922,32 @@ test("a missing browsing root clears stale rows but a temporary directory error 
   await expect(tree.getByRole("treeitem", { name, exact: true })).toBeVisible();
 });
 
+test("Session Files moves a missing folder alert with sidebar visibility without duplicating it", async ({ page }) => {
+  await login(page);
+  const files = await openSessionFiles(page);
+  const path = "/fixture/absent-folder";
+  await page.route("**/workspace", route => {
+    const query = route.request().postDataJSON();
+    return query.operation === "directory" && query.path === path
+      ? route.fulfill({ status: 404, json: { code: "machine_workspace", error: "File or directory no longer exists" } })
+      : route.continue();
+  });
+  const address = files.getByRole("textbox", { name: "Working folder" });
+  await address.fill(path);
+  const failed = page.waitForResponse(response => response.url().endsWith("/workspace") &&
+    response.request().postDataJSON()?.path === path && response.status() === 404);
+  await address.press("Enter");
+  await failed;
+  const sidebar = files.locator("#session-file-list");
+  await expect(sidebar.getByRole("alert")).toHaveText("File or directory no longer exists");
+  await files.getByRole("button", { name: "Hide file sidebar" }).click();
+  await expect(files.locator(":scope > .file-pane-note")).toHaveText("File or directory no longer exists");
+  await expect(files.locator("[role=alert]")).toHaveCount(1);
+  await files.getByRole("button", { name: "Show file sidebar" }).click();
+  await expect(sidebar.getByRole("alert")).toBeVisible();
+  await expect(files.locator("[role=alert]")).toHaveCount(1);
+});
+
 test("Session Files updates Git decorations without reloading unchanged directory structure", async ({ page }) => {
   await page.clock.install();
   await login(page);

@@ -63,7 +63,9 @@ Use **Description** in **Overview** for formatted project notes, separate from t
 
 In an issue’s **Activity**, type or paste Markdown into a comment to see the formatting as you write, just like in project, milestone and issue descriptions. Click the send arrow or press **Ctrl+Enter** (**Cmd+Enter** on Mac) to post up to 4,096 Markdown characters.
 
-Under **Agents** on an issue, **New** starts a session and sends the saved issue automatically. To customize the message first, use the arrow beside **New** and choose **Edit before sending**. **Assign session** opens an existing project session without sending anything. Click the session pill to open a floating conversation over the issue. Maximize it to fill the workspace, restore it to a small window, or close it to return to the issue. The last linked session is assigned; use the chevron beside it to manage earlier links.
+Under **Agent** on an issue or sub-issue, the first linked session is the lead. Open the chevron to add **Collaborators**. **Assign session** opens an existing project session without sending anything. **New** starts a session and sends the saved issue automatically. For a collaborator it requests an independent review by default; use **Edit before sending** for a specific task. Click a session pill to open its conversation.
+
+**Make lead** transfers responsibility without sending a prompt or interrupting either session. The former lead stays linked as a collaborator. Transfer first before unlinking a lead with collaborators. Older issues keep their previously assigned session. The lead manages issue status and submits the combined result for human review; collaborators report their part in comments.
 
 Choose **Create issue from message** from a message's context menu to go the other way. **Session info** links back to the issues. Review and completion are manual; ending a session does not close an issue.
 
@@ -201,6 +203,11 @@ Session paths can end in a message sequence (`/128`) or a subagent (`/a/<id>`).
 These nested IDs use four characters. Use **Copy link** on a conversation
 message or jump from the message index to get its address.
 
+Right-click a message (double-tap on touch screens) and choose **Pin message**.
+Scroll the row below the session header horizontally, select a pin to jump back,
+or use **×** to unpin. Changes appear immediately and sync across devices.
+The server saves message positions, not message text.
+
 Click the project icon to expand or collapse a project. Leading status dots are
 solid green for working sessions, solid gray for idle sessions, and hollow gray
 for offline sessions with muted titles.
@@ -264,6 +271,8 @@ abr milestone update <id> --position 1
 abr issue create "Check retries" --milestone <id> --labels api,tests --json
 abr issue list --milestone <id> --status Todo
 abr issue info <key> --json
+abr issue update <key> --session <full-session-id> --revision <revision>
+abr issue update <key> --lead-session <linked-session-id> --revision <revision>
 abr issue update <key> --status "In progress" --revision <revision>
 abr issue comment <key> "Verified retry behavior"
 abr issue update <key> --status "In review" --revision <revision>
@@ -293,6 +302,12 @@ reminder to read Overview at the start of project work. This requires custom
 instructions and a configured abr CLI. Issue drafts use the abr skill's first
 `issue info` read. No document text is added to prompts or repository files,
 and no background messages are sent. Treat project content as context, not permissions.
+
+`issue info` includes `issue.leadSessionId` and `issue.collaboratorSessionIds`.
+When Copilot supplies a matching local `COPILOT_AGENT_SESSION_ID`, the CLI
+also reports `sessionRole` (`lead` or `collaborator`). For a recognized
+collaborator the CLI allows comments but refuses issue updates and deletion.
+This prevents accidental edits, not a separate authorization boundary.
 
 Use a milestone UUID and an issue number or its displayed key. `issue update`
 can link a full session ID (`--session`), parent (`--parent`) or dependency

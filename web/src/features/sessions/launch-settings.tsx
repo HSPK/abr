@@ -52,12 +52,12 @@ export function TmuxTargetFields(props: {
     <Show when={shared()}>{target => <>
       <div class="new-session-field">
         <label for={`${id}-socket`}>Socket name</label>
-        <input id={`${id}-socket`} value={target().socket} maxlength={64} disabled={props.disabled} spellcheck={false}
+        <input id={`${id}-socket`} autocomplete="off" value={target().socket} maxlength={64} disabled={props.disabled} spellcheck={false}
           onInput={event => props.change({ ...target(), socket: event.currentTarget.value })} />
       </div>
       <div class="new-session-field">
         <label for={`${id}-session`}>Target session</label>
-        <input id={`${id}-session`} value={target().session} maxlength={64} disabled={props.disabled} spellcheck={false}
+        <input id={`${id}-session`} autocomplete="off" value={target().session} maxlength={64} disabled={props.disabled} spellcheck={false}
           onInput={event => { props.customSession?.(true); props.change({ ...target(), session: event.currentTarget.value }); }} />
       </div>
     </>}</Show>

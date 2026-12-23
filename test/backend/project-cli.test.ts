@@ -25,23 +25,52 @@ async function fixture(t: TestContext, persistence = {}) {
   const url = `http://127.0.0.1:${address.port}`;
   const target = { machineId, cwd: home };
   const other = randomUUID();
-  for (const id of [machineId, other]) {
+  for (const [id, nativeSessionId] of [[machineId, "demo"], [machineId, "helper"], [other, "demo"]] as const) {
     service.store.putSession({
-      machineId: id, id: `${id}:extension:demo`, nativeSessionId: "demo", adapter: "extension",
+      machineId: id, id: `${id}:extension:${nativeSessionId}`, nativeSessionId, adapter: "extension",
       generation: "test", title: "Example", cwd: home, connected: false, activity: "idle",
       capabilities: { read: true, prompt: true, interrupt: true, terminal: false }, updatedAt: new Date().toISOString(),
     });
   }
   await service.store.flush();
-  const input = async (body: string, ...args: string[]) => {
+  const invoke = async (nativeId: string, body: string, ...args: string[]) => {
     const job = execute(process.execPath, [cli, ...args, "--server", url, "--json"],
-      { cwd: home, env: { ...process.env, ABR_HOME: home, ABR_SERVER_TOKEN: token } });
+      { cwd: home, env: { ...process.env, ABR_HOME: home, ABR_SERVER_TOKEN: token, COPILOT_AGENT_SESSION_ID: nativeId } });
     job.child.stdin!.end(body);
     const { stdout } = await job;
     return JSON.parse(stdout);
   };
-  return { run: (...args: string[]) => input("", ...args), input, target, other, client: new AbrClient(url, token) };
+  const input = (body: string, ...args: string[]) => invoke("", body, ...args);
+  const as = (nativeId: string, ...args: string[]) => invoke(nativeId, "", ...args);
+  return { run: (...args: string[]) => input("", ...args), as, input, target, other, client: new AbrClient(url, token) };
 }
+
+test("issue leads survive collaboration and transfer independently of parent and link order", async t => {
+  const { run, as, target, other } = await fixture(t);
+  const lead = `${target.machineId}:extension:demo`, helper = `${target.machineId}:extension:helper`;
+  await run("issue", "create", "Parent", "--session", helper);
+  await run("issue", "create", "Child", "--parent", "1", "--session", lead);
+  const added = await as("demo", "issue", "update", "2", "--session", helper);
+  assert.equal(added.issue.leadSessionId, lead);
+  assert.deepEqual(added.issue.collaboratorSessionIds, [helper]);
+  assert.equal((await as("helper", "issue", "info", "2")).sessionRole, "collaborator");
+  await assert.rejects(as("helper", "issue", "update", "2", "--status", "In review"), /collaborator/);
+  await assert.rejects(as("helper", "issue", "update", "2", "--lead-session", helper), /collaborator/);
+  await assert.rejects(run("issue", "update", "2", "--unlink-session", lead), /before unlinking/);
+  await assert.rejects(run("issue", "update", "2", "--lead-session", `${other}:extension:demo`), /not linked/);
+  const comment = await as("helper", "issue", "comment", "2", "Ready for the lead");
+  await assert.rejects(run("issue", "update", "2", "--lead-session", helper, "--revision", String(added.revision)), /Project changed/);
+  const handoff = await as("demo", "issue", "update", "2", "--lead-session", helper, "--revision", String(comment.revision));
+  assert.deepEqual(handoff.issue.sessionIds, [lead, helper]);
+  assert.deepEqual(handoff.issue.collaboratorSessionIds, [lead]);
+  assert.equal((await as("helper", "issue", "info", "2")).sessionRole, "lead");
+  await assert.rejects(as("demo", "issue", "delete", "2", "--yes"), /collaborator/);
+  await as("helper", "issue", "update", "2", "--unlink-session", lead, "--status", "In review");
+  const unlinked = await run("issue", "update", "2", "--unlink-session", helper);
+  assert.equal(unlinked.issue.leadSessionId, undefined);
+  assert.deepEqual(unlinked.issue.sessionIds, []);
+  assert.equal((await run("issue", "info", "1")).issue.leadSessionId, helper);
+});
 
 test("project CLI pins the machine and cwd, preserves documents and refuses stale edits", async t => {
   const { run, target, other, client } = await fixture(t);

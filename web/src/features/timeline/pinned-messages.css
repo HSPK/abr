@@ -1,0 +1,45 @@
+.history-panel:has(> .message-pins) {
+  --pin-height: 34px;
+  & #events { scroll-padding-top: var(--pin-height); }
+}
+.message-pins {
+  grid-area: 2 / 1;
+  align-self: start;
+  z-index: 2;
+  pointer-events: none;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  padding-inline: var(--reading-gutter);
+  --chip-target-height: var(--pin-height);
+  &::-webkit-scrollbar { display: none; }
+}
+.message-pin {
+  position: relative;
+  pointer-events: auto;
+  flex: none;
+  max-width: min(240px, 85%);
+  & > .button.chip {
+    max-width: 100%;
+    padding-inline-end: 30px;
+    & > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  }
+  & > .icon-button {
+    position: absolute;
+    inset: 0 2px 0 auto;
+    margin-block: auto;
+    width: 24px;
+    height: 24px;
+    min-height: 0;
+    padding: 0;
+    & > svg { width: 13px; height: 13px; }
+  }
+}
+@media (any-pointer: coarse), (max-width: 820px) {
+  .history-panel:has(> .message-pins) { --pin-height: 44px; }
+  .message-pin > .icon-button { height: 100%; width: 30px; }
+}

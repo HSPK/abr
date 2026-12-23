@@ -2,6 +2,7 @@ import { sessionSchema, machineSchema, sessionAnnotationsSchema } from "../../..
 import type { Session, Machine, SessionAnnotations } from "../../../src/protocol.ts";
 import { workspaceReplySchema } from "../../../src/protocol/machine-workspace-protocol.ts";
 import { RequestFailure, failureMessage, type Request } from "../shared/request.ts";
+import { isRecord } from "../shared/guards.ts";
 import type { ApplicationActions } from "./contracts.ts";
 
 export function createMachineRequest(request: Request, disconnect: (message: string) => void): ApplicationActions["machineRequest"] {
@@ -22,3 +23,13 @@ export function createMachineRequest(request: Request, disconnect: (message: str
 export function validSession(value: unknown): value is Session { return sessionSchema.safeParse(value).success; }
 export function validMachine(value: unknown): value is Machine { return machineSchema.safeParse(value).success; }
 export function validAnnotations(value: unknown): value is SessionAnnotations { return sessionAnnotationsSchema.safeParse(value).success; }
+
+export function inventoryAnnotations(value: unknown) {
+  if (!isRecord(value)) throw new RequestFailure("protocol");
+  const annotations: Record<string, SessionAnnotations> = {};
+  for (const [id, annotation] of Object.entries(value)) {
+    if (!validAnnotations(annotation)) throw new RequestFailure("protocol");
+    annotations[id] = annotation;
+  }
+  return annotations;
+}

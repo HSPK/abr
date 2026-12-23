@@ -23,7 +23,7 @@ export function ProjectInsights(props: PlanningProps & {
   const width = (count: number) => `${count / (progress().total || 1) * 100}%`;
   return <>
     <PlanSection title="Properties">
-      <div class="issue-project-properties">
+      <div class="issue-project-properties" data-select-surface="inline">
         <ProjectProperties value={props.project} busy={props.disabled} save={props.saveProject} labeled />
         <PlanTiming {...props} labeled />
       </div>

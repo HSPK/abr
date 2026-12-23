@@ -178,7 +178,7 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
     onCleanup(() => window.removeEventListener("keydown", shortcut));
   });
   function keyDown(event: KeyboardEvent) {
-    if (composing() || event.isComposing || event.keyCode === 229) return;
+    if (composing()) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const count = resultCount();

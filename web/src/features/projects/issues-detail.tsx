@@ -1,7 +1,7 @@
 import { For, Show, batch, createMemo, createRenderEffect, createSignal, onCleanup, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
-import { issueKey, issueRelations, recordIssueUpdate, type ProjectIssue } from "../../../../src/protocol/projects.ts";
+import { issueKey, issueLead, issueRelations, recordIssueUpdate, type ProjectIssue } from "../../../../src/protocol/projects.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { createInventoryFold } from "../../components/inventory.tsx";
 import { closeDialog, dialogOpen, guardHistory, issueAgentOpen, openDialog, pendingIssueWindow, setView, view, type SessionRow } from "../../app/state.ts";
@@ -17,6 +17,7 @@ import { IssueAgentStatus, IssueDiscussion, IssueSessions } from "./issues-discu
 import { CreateIssue, IssueConfirmation } from "./issue-create.tsx";
 import { countSubIssue, dependents, issueIndex, recordActivity, removeIssue, updateIssue } from "./issues-model.ts";
 import { TargetDate } from "./plan-facts.tsx";
+import { PlanConfirmation } from "./plan-section.tsx";
 import { ProjectMark } from "./identity.tsx";
 import type { PlanningProps } from "./plan.ts";
 
@@ -273,7 +274,7 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
   const childSessionIds = createMemo(() => {
     const ids: string[] = [];
     if (childFold.mounted()) for (const item of children()) {
-      const id = item.sessionIds.at(-1);
+      const id = issueLead(item);
       if (id) ids.push(id);
     }
     return ids;
@@ -495,12 +496,9 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
         description={children().length ? "Sub-issues will be kept. This can't be undone." : "This can't be undone."}
         busy={removing()} disabled={saving() || p.disabled || !saved()} confirm={deleteIssue} cancel={cancelDelete} />
       <Show when={discard()}>{action =>
-        <div class="issue-confirm" role="alert">
-          <span>Discard unsaved edits?</span>
-          <Button class="button text-button" ref={el => queueMicrotask(() => el.focus())}
-            onClick={back}>Cancel</Button>
-          <Button class="button issue-danger" disabled={saving()} onClick={() => action()()}>Discard</Button>
-        </div>
+        <PlanConfirmation class="issue-confirm" action="Discard" cancel={back} confirmDisabled={saving()} confirm={() => action()()}>
+          Discard unsaved edits?
+        </PlanConfirmation>
       }</Show>
       <IssueLayout inert={confirming()} heading={
         <div class="issue-heading">
@@ -623,7 +621,7 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
                     <QuickIssueStatus issue={item()} disabled={disabled()} change={(status, note) => changeRelatedStatus(id, status, note)} />
                     <Button class="project-inline issue-link sub-issue-link" aria-label={`Open issue ${item().title}`} onClick={() => open(id)}>
                       <span>{item().title}</span>
-                      <Show when={item().sessionIds.at(-1)} fallback={<Icon name="unassigned" />}>{sessionId =>
+                      <Show when={issueLead(item())} fallback={<Icon name="unassigned" />}>{sessionId =>
                         <SessionDot session={childSessions()?.get(sessionId())} />
                       }</Show>
                     </Button>

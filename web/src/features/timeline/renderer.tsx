@@ -398,7 +398,7 @@ export function createRenderer({ onAgentOpen, onToolOpen, onToolRead, onToolClos
     const text = messageContents.get(element)?.text();
     const sequence = !entry.localCommandId && !entry.event.data.agentId && !entry.event.data.parentToolCallId
       ? entry.sequence : undefined;
-    return text == null ? null : { text, sessionId: entry.event.sessionId, sequence };
+    return text == null ? null : { text, sessionId: entry.event.sessionId, eventId: entry.event.id, sequence };
   }
   function messageTarget(element: HTMLElement) {
     const entry = roots.get(element)?.read();
@@ -614,7 +614,7 @@ export function createRenderer({ onAgentOpen, onToolOpen, onToolRead, onToolClos
         <SearchInput ref={findInput} id="tool-find-input" class="tool-find-input" maxLength="256"
           value={query()} placeholder={`Find in ${searchField()}`} aria-label={`Find in ${searchField()}`}
           onInput={event => { setQuery(event.currentTarget.value); setMatchIndex(0); revealMatch(); }}
-          onKeyDown={event => { if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); if (!event.repeat) moveMatch(event.shiftKey ? -1 : 1); } }} />
+          onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); if (!event.repeat) moveMatch(event.shiftKey ? -1 : 1); } }} />
         <span id="tool-find-count" class="tool-find-count" role="status" hidden={!query() || !searchField() || searchedValue() === undefined}>{matches().length ? `${currentMatchIndex() + 1} / ${matches().length}` : "No matches"}</span>
         <Button id="tool-find-previous" class="button icon-button tool-find-nav tool-find-previous" aria-label={`Previous match in ${searchField()}`} disabled={!matches().length} onClick={() => moveMatch(-1)}>↑</Button>
         <Button id="tool-find-next" class="button icon-button tool-find-nav tool-find-next" aria-label={`Next match in ${searchField()}`} disabled={!matches().length} onClick={() => moveMatch(1)}>↓</Button>

@@ -83,6 +83,21 @@ for (const direction of ["older", "newer"]) test(`a delayed ${direction} page ca
   assert.match(timeline.historyPath(direction), direction === "older" ? /before=120&/ : /after=220&/);
 });
 
+test("a pinned jump cannot select a replacement event at the same sequence", async () => {
+  let failure, published = false;
+  const timeline = {
+    session: { id: "session" }, visible: true, booted: true, windowReady: true, version: 1, historyRevision: 0,
+    window: { newest: 200 }, reading: { revision: 1, changed() {}, publish() { published = true; } },
+    historyPath: () => "events", cachedHistory: () => ({
+      events: [{ sequence: 42, event: { id: "replacement", type: "assistant.message" } }],
+    }),
+    active: () => true, stateChanged() {}, activate() {}, fillViewport() {}, onError(error) { failure = error; },
+  };
+  await loadHistory.call(timeline, "newer", 42, { eventId: "pinned" });
+  assert.match(failure.message, /no longer available/);
+  assert.equal(published, false);
+});
+
 test("slow scrolling leaves a useful reading buffer, while fast scrolling can prefetch farther ahead", () => {
   const timeline = Object.assign(Object.create(TimelineController.prototype), {
     hasEarlier: true, ui: { events: { clientHeight: 600, scrollTop: 1400 } },

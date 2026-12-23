@@ -1,6 +1,6 @@
 import { batch, createEffect, on } from "solid-js";
 import { projectKey } from "../../../src/protocol/favorites.ts";
-import type { Project } from "../../../src/protocol/projects.ts";
+import { issueLead, type Project } from "../../../src/protocol/projects.ts";
 import type { TimelineController } from "../features/timeline/controller.ts";
 import { isNetworkConstrained } from "../shared/network-profile.ts";
 import type { RuntimeState, SessionTarget } from "./runtime-state.ts";
@@ -91,7 +91,7 @@ export function createIssueAgent(context: {
     const project = loadedProject?.();
     if (view.issueAgent?.projectId === projectId && view.issueAgent.issueId !== issueId &&
         project && projectKey(project.machineId, project.cwd) === projectId &&
-        project.plan?.issues.find(issue => issue.id === issueId)?.sessionIds.at(-1) === sessionId &&
+        issueLead(project.plan?.issues.find(issue => issue.id === issueId)) === sessionId &&
         view.projectSessions.some(row => row.id === sessionId && row.generation === session.generation)) {
       open(issueId, sessionId, session.generation, true);
       return;

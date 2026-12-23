@@ -21,7 +21,8 @@ async function openFile(page, name, compact = false) {
 }
 async function terminalText(panel, text) {
   await panel.frameLocator("iframe").locator(".xterm-helper-textarea").press("Control+Shift+f");
-  await panel.getByRole("textbox", { name: "Find terminal text", exact: true }).fill(text);
+  const search = panel.getByRole("searchbox", { name: "Find terminal text", exact: true });
+  await search.fill(text);
   await expect(panel.locator(".terminal-find-count")).toHaveText(/^[1-9]\d* \/ [1-9]\d*$/);
   await panel.getByRole("button", { name: "Close terminal search", exact: true }).click();
 }
@@ -184,6 +185,17 @@ for (const width of [1440, 390]) test(`independent terminal runs shell input and
     return data.terminals?.length;
   }).toBe(1);
   await terminalText(panel, "abr-browser-terminal");
+  await input.press("Control+Shift+f");
+  const search = panel.getByRole("searchbox", { name: "Find terminal text" });
+  await expect(search).toBeFocused();
+  await expect(search).toHaveAttribute("autocomplete", "off");
+  const defaults = await search.evaluate(field => [
+    { key: "Enter", isComposing: true }, { key: "Escape", isComposing: true }, { key: "Escape", keyCode: 229 },
+  ].map(init => field.dispatchEvent(new KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true }))));
+  expect(defaults).toEqual([true, true, true]);
+  await expect(search).toBeFocused();
+  await search.press("Escape");
+  await expect(search).toBeHidden();
   const renderer = await display.locator("#terminal-root").getAttribute("data-renderer");
   expect(["dom", "webgl"]).toContain(renderer);
   if (renderer === "dom") {

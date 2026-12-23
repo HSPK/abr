@@ -1,7 +1,19 @@
 import type { PackedRow, RowInsets } from "./state.ts";
+import type { VirtualList } from "./virtual-list.ts";
 import type { CachedItem, VirtualItem, VirtualListOptions } from "./virtual-list-types.ts";
 
 export interface RowMeasurement<T> { cached: CachedItem; item: T; key: string; row: number }
+
+export function measureViewport<T extends VirtualItem>(list: VirtualList<T>, availableWidth: number) {
+  const viewport = list.viewport;
+  list.layoutWidth = viewport.clientWidth;
+  list.layoutHeight = viewport.clientHeight;
+  list.availableWidth = availableWidth;
+  const style = list.origin === "end" || list.inlineInsets ? getComputedStyle(viewport) : undefined;
+  // Floating controls need scrollable headroom, not a smaller viewport.
+  list.startPadding = style ? parseFloat(style.scrollPaddingTop) || 0 : 0;
+  list.rowInsets = style && list.inlineInsets ? list.inlineInsets(style) : { start: 0, end: 0 };
+}
 
 export function applyRowGeometry(cached: CachedItem, row: PackedRow, index: number, width: number, insets: RowInsets,
   applyGap: boolean, applyAfter: boolean) {

@@ -8,6 +8,7 @@ import { favoriteKey, favoriteTargetSchema, projectKey, type FavoriteTarget } fr
 import { inventoryAliasKey, inventoryAliasSchema, type InventoryAlias } from "../protocol/inventory-aliases.js";
 import { folderColors, projectIcons, projectColorMutationSchema, type ProjectColor, type ProjectColorMutation } from "../protocol/project-colors.js";
 import { readMarkerMutationSchema, type ReadMarker, type ReadMarkerMutation } from "../protocol/read-markers.js";
+import { messagePinMutationSchema, type MessagePinMutation, type MessagePins } from "../protocol/message-pins.js";
 import type { IssueSessionLink, Project, ProjectTarget } from "../protocol/projects.js";
 import type { ProjectRead } from "../protocol/project-context.js";
 
@@ -16,6 +17,7 @@ export class RuntimeStore {
   private readonly machineCache = new Map<string, Machine>();
   private readonly annotationCache = new Map<string, SessionAnnotations>();
   private readonly readMarkerCache = new Map<string, ReadMarker>();
+  private readonly messagePinCache = new Map<string, MessagePins>();
   private readonly browserCache = new Map<string, BrowserSession>();
   private readonly favoriteCache = new Map<string, FavoriteTarget>();
   private readonly aliasCache = new Map<string, InventoryAlias>();
@@ -34,6 +36,7 @@ export class RuntimeStore {
     for (const value of snapshot.machines) this.cache(this.machineCache, "m:", value.id, value);
     for (const [id, value] of Object.entries(snapshot.annotations)) this.cache(this.annotationCache, "a:", id, value);
     for (const [id, value] of Object.entries(snapshot.readMarkers)) this.cache(this.readMarkerCache, "r:", id, value);
+    for (const value of snapshot.messagePins) this.cache(this.messagePinCache, "i:", value.sessionId, value);
     for (const value of snapshot.browserSessions) this.cache(this.browserCache, "b:", value.sessionHash, value);
     for (const value of snapshot.favorites.items) this.cache(this.favoriteCache, "f:", favoriteKey(value), value);
     for (const value of snapshot.aliases) this.cache(this.aliasCache, "l:", inventoryAliasKey(value.target), value);
@@ -96,6 +99,18 @@ export class RuntimeStore {
   sessionName(id: string) { return this.annotationCache.get(id)?.name; }
   annotations() { return structuredClone(Object.fromEntries(this.annotationCache)); }
   readMarkers() { return structuredClone(Object.fromEntries(this.readMarkerCache)); }
+  messagePins() { return structuredClone([...this.messagePinCache.values()]); }
+  setMessagePin(input: MessagePinMutation) {
+    const mutation = messagePinMutationSchema.parse(input), id = mutation.sessionId;
+    const settled = this.reserveCache("i:" + id, { sessionId: id, revision: Number.MAX_SAFE_INTEGER,
+      items: [...(this.messagePinCache.get(id)?.items ?? []), mutation] });
+    return this.persistence.call("setMessagePin", [mutation], result => {
+      if (result && result.revision > (this.messagePinCache.get(id)?.revision ?? 0)) {
+        this.cache(this.messagePinCache, "i:", id, result);
+        this.changed({ type: "sessions" });
+      }
+    }, settled);
+  }
   setReadMarker(input: ReadMarkerMutation) {
     const parsed = readMarkerMutationSchema.parse(input), id = parsed.sessionId;
     const previous = this.readMarkerCache.get(id);

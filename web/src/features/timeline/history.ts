@@ -119,8 +119,8 @@ export function historyPath(this: TimelineController, direction: Direction | nul
 }
 
 export async function loadHistory(this: TimelineController, direction: Direction | null, sequence?: number,
-  { follow = false, restoreSequence = null, readingAnchor, recoverReply = false }:
-  { follow?: boolean; restoreSequence?: number | null; readingAnchor?: ReadingAnchor; recoverReply?: boolean } = {}) {
+  { follow = false, restoreSequence = null, readingAnchor, recoverReply = false, eventId }:
+  { follow?: boolean; restoreSequence?: number | null; readingAnchor?: ReadingAnchor; recoverReply?: boolean; eventId?: string } = {}) {
   if (!this.visible || !this.session || this.sourcePending || this.sourceUnavailable || this.filling ||
       (sequence === undefined && (this.loading || !this.booted))) return;
   const version = this.version;
@@ -180,7 +180,8 @@ export async function loadHistory(this: TimelineController, direction: Direction
     if (sequence !== undefined) {
       const index = sequenceIndex(page.events, sequence);
       const target = page.events[index];
-      if (!target || !readingAnchor && !recoverReply && target.event.type !== "user.message" && target.event.type !== "assistant.message") {
+      if (!target || eventId && target.event.id !== eventId ||
+          !readingAnchor && !recoverReply && target.event.type !== "user.message" && target.event.type !== "assistant.message") {
         throw new Error("The selected history position is no longer available.");
       }
       const selected = recoverReply ? null : this.activeSequence;

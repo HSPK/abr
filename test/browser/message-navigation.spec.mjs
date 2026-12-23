@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { writeFile } from "node:fs/promises";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
-import { openUserIndex } from "./panels.mjs";
+import { expectMenuSpacing, openUserIndex } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, {
@@ -12,6 +12,9 @@ async function control(request, action, data = {}) {
 }
 async function login(page, request, turns = 1500) {
   await control(request, "reset", { smoothHistory: turns });
+  await openConversation(page, turns);
+}
+async function openConversation(page, turns) {
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
   await page.locator("#connect").click();
@@ -111,6 +114,138 @@ test("message links jump across history windows, reload and copy assistant targe
   await expect(reply).toBeInViewport();
   await page.locator("#events").press("End");
   await expect(page).toHaveURL(base);
+});
+
+test("message pins survive reload, stay in their session and jump across history windows", async ({ page, request }, info) => {
+  await login(page, request, 700);
+  const pins = page.getByRole("group", { name: "Pinned messages" });
+  const events = page.locator("#events");
+  const initial = await events.boundingBox();
+  const track = page.locator("#user-overview");
+  await track.press("Home");
+  await expect(page.locator("#user-message-preview")).toContainText("User request 0000");
+  await track.press("Enter");
+  const question = events.locator(".event.user").filter({ hasText: "User request 0000" });
+  const reply = events.locator(".event.assistant").filter({ hasText: "Response 0000" });
+  await expect(question).toBeInViewport();
+  for (const row of [question, reply]) {
+    await row.click({ button: "right" });
+    await expectMenuSpacing(page.getByRole("menuitem", { name: /^(Copy link|Pin message)$/ }));
+    await page.getByRole("menuitem", { name: "Pin message", exact: true }).click();
+  }
+  await expect(pins).toContainText("User request 0000");
+  await expect(pins).toContainText("Response 0000");
+  expect(await events.boundingBox()).toEqual(initial);
+  await events.press("End");
+  await expect(events).toContainText("Response 0699");
+  await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
+  await expect(pins).toHaveCount(0);
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await expect(pins).toBeVisible();
+  await page.reload();
+  await expect(events).toContainText("Response 0699");
+  await expect(pins).toContainText("Response 0000");
+  expect(await page.evaluate(() => localStorage.getItem("abr.reading-state.v1"))).not.toContain("Public explanation.");
+  const header = await page.locator(".conversation-heading").boundingBox(), bar = await pins.boundingBox();
+  expect(bar.y).toBeCloseTo(header.y + header.height);
+  expect(await events.boundingBox()).toEqual(initial);
+  const jump = pins.getByRole("button", { name: /^Jump to pinned message: Response 0000/ });
+  const close = pins.getByRole("button", { name: /^Unpin message: Response 0000/ });
+  const fill = () => jump.evaluate(el => getComputedStyle(el, "::before").backgroundColor);
+  const idle = await fill();
+  await jump.hover();
+  await jump.evaluate(el => Promise.all(el.getAnimations({ subtree: true }).map(animation => animation.finished)));
+  const highlighted = await fill();
+  expect(highlighted).not.toBe(idle);
+  await close.hover();
+  await jump.evaluate(el => Promise.all(el.getAnimations({ subtree: true }).map(animation => animation.finished)));
+  expect(await fill()).toBe(highlighted);
+  expect(await events.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(box.right - 60, box.top + 16));
+  })).toBe(true);
+  await page.screenshot({ path: info.outputPath("message-pins.png"), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await pins.hover();
+  await page.mouse.wheel(0, 120);
+  await expect.poll(() => pins.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await jump.press("Enter");
+  await expect(reply).toBeInViewport();
+  await expect.poll(async () => (await reply.boundingBox())?.y).toBeGreaterThanOrEqual(bar.y + bar.height - 1);
+  await page.reload();
+  await expect(reply).toBeInViewport();
+  await expect.poll(async () => (await reply.boundingBox())?.y).toBeGreaterThanOrEqual(bar.y + bar.height - 1);
+  await reply.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Unpin message", exact: true }).click();
+  await expect(pins).not.toContainText("Response 0000");
+  await pins.getByRole("button", { name: /^Jump to pinned message: User request 0000/ }).click();
+  await expect(question).toBeInViewport();
+  await expect.poll(async () => (await question.boundingBox())?.y).toBeGreaterThanOrEqual(bar.y + bar.height - 1);
+  await pins.getByRole("button", { name: /^Unpin message:/ }).click();
+  await expect(pins).toHaveCount(0);
+  await expect(events).toBeFocused();
+  expect(await events.boundingBox()).toEqual(initial);
+});
+
+test("message pins update before confirmation, sync across browsers and roll back rejected changes", async ({ page, browser, request }) => {
+  await login(page, request, 5);
+  const other = await browser.newContext(), peer = await other.newPage();
+  const pins = page.getByRole("group", { name: "Pinned messages" });
+  const remote = peer.getByRole("group", { name: "Pinned messages" });
+  const question = page.locator("#events .event.user").filter({ hasText: "User request 0004" });
+  const pin = async () => {
+    await question.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Pin message", exact: true }).click();
+  };
+  const { promise: held, resolve: release } = Promise.withResolvers();
+  try {
+    await openConversation(peer, 5);
+    await page.route("**/api/message-pins", async route => { await held; await route.continue(); }, { times: 1 });
+    await pin();
+    await expect(pins).toContainText("User request 0004");
+    await expect(remote).toHaveCount(0);
+    await peer.locator("#events .event.assistant").filter({ hasText: "Response 0004" }).click({ button: "right" });
+    await peer.getByRole("menuitem", { name: "Pin message", exact: true }).click();
+    await expect(pins).toContainText("Response 0004");
+    await expect(pins).toContainText("User request 0004");
+    release();
+    await expect(remote).toContainText("User request 0004");
+    await expect(remote).toContainText("Response 0004");
+    await page.route("**/api/message-pins", route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    await pins.getByRole("button", { name: /^Unpin message: User request/ }).click();
+    await expect(page.locator("#toast")).toContainText("Could not save message pins");
+    await expect(pins).toContainText("User request 0004");
+    await remote.getByRole("button", { name: /^Unpin message: User request/ }).click();
+    await expect(pins).not.toContainText("User request 0004");
+    await expect(pins).toContainText("Response 0004");
+  } finally { release(); await other.close(); }
+});
+
+test("message pins allow an immediate undo while the first save is pending", async ({ page, request }) => {
+  await login(page, request, 5);
+  const pins = page.getByRole("group", { name: "Pinned messages" });
+  const { promise: held, resolve: release } = Promise.withResolvers();
+  const writes = [];
+  await page.route("**/api/message-pins", async route => {
+    writes.push(route.request().postDataJSON().pinned);
+    await held;
+    await route.continue();
+  });
+  try {
+    await page.locator("#events .event.user").last().click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Pin message", exact: true }).click();
+    await pins.getByRole("button", { name: /^Unpin message:/ }).click();
+    await expect(pins).toHaveCount(0);
+    expect(writes).toEqual([true]);
+    const removed = page.waitForResponse(response => response.url().endsWith("/api/message-pins") && !response.request().postDataJSON().pinned);
+    release();
+    expect((await removed).ok()).toBe(true);
+    expect(writes).toEqual([true, false]);
+    await page.reload();
+    await expect(page.locator("#events")).toContainText("Response 0004");
+    await expect(pins).toHaveCount(0);
+  } finally { release(); }
 });
 
 test("the overview contains only ticks and retains exact keyboard jumps", async ({ page, request }) => {
@@ -453,6 +588,43 @@ test("late navigation metadata cannot retarget another session", async ({ page, 
 
 test.describe("touch overview navigation", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  test("message pins scroll in one row without opening the sidebar or moving history", async ({ page, request }, info) => {
+    await login(page, request, 10);
+    const pins = page.getByRole("group", { name: "Pinned messages" });
+    const initial = await page.locator("#events").boundingBox();
+    for (const text of ["User request 0009", "Response 0009", "User request 0008"]) {
+      const content = page.locator("#events :is(.event-content, .markdown)").filter({ hasText: text });
+      await content.scrollIntoViewIfNeeded();
+      await content.tap();
+      await content.tap();
+      await page.getByRole("menuitem", { name: "Pin message", exact: true }).tap();
+      await expect(pins).toContainText(text);
+    }
+    const box = await pins.boundingBox();
+    expect(box.height).toBeLessThanOrEqual(44);
+    expect(await page.locator("#events").boundingBox()).toEqual(initial);
+    const top = await page.locator("#events").evaluate(el => el.scrollTop);
+    const cdp = await page.context().newCDPSession(page);
+    async function swipe(from, to) {
+      const point = x => [{ x, y: box.y + box.height / 2 }];
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: point(from) });
+      for (let step = 1; step <= 8; step++) {
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: point(from + (to - from) * step / 8) });
+      }
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    }
+    try {
+      await swipe(345, 25);
+      await expect.poll(() => pins.evaluate(el => el.scrollLeft)).toBeGreaterThan(180);
+      await page.screenshot({ path: info.outputPath("message-pins-touch.png"), fullPage: true });
+      await swipe(18, 350);
+      await expect.poll(() => pins.evaluate(el => el.scrollLeft)).toBeLessThan(100);
+      await expect(page.locator("#session-panel")).toBeHidden();
+      expect(await page.locator("#events").evaluate(el => el.scrollTop)).toBeCloseTo(top, 0);
+      await pins.getByRole("button", { name: /^Unpin message: User request 0008/ }).tap();
+      await expect(pins).not.toContainText("User request 0008");
+    } finally { await cdp.detach(); }
+  });
   test("a captured touch drag previews without scrolling the page and commits one exact target", async ({ page, request }, info) => {
     await login(page, request, 300);
     const track = page.locator("#user-overview"), box = await track.boundingBox();

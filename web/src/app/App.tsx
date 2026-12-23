@@ -37,6 +37,7 @@ import { imageView } from "../features/composer/images.ts";
 import { InteractionPanel } from "../features/interactions/panel.tsx";
 import { GlobalSearch } from "../features/global-search/panel.tsx";
 import { UserNavigation } from "../features/timeline/navigation-panel.tsx";
+import { PinnedMessages } from "../features/timeline/pinned-messages.tsx";
 import { ScrollToBottom } from "../features/timeline/scroll-to-bottom.tsx";
 import "../styles/typography.css";
 import "../styles/style.css";
@@ -337,6 +338,9 @@ export function App() {
                     <Button id="session-actions-toggle" class="button icon-button" aria-label="Session actions" aria-haspopup="menu" aria-expanded="false" hidden={!view.selected} onClick={event => actions.showSelectedMenu(event.currentTarget)}><Icon name="ellipsis" /></Button>
                     <Show when={issueAgentOpen() && !controlsOnTools()}><WindowControls /></Show>
                   </div>
+                  <Show keyed when={view.signedIn && !view.activeCreation && view.selectedId}>
+                    {id => <PinnedMessages sessionId={id} unpin={pin => actions.setMessagePinned(pin, false)} />}
+                  </Show>
                   <h2 id="history-heading" class="visually-hidden">Session timeline</h2>
                   <Notice id="session-title-error" class="notice danger" alert />
                   <section id="history-state" class="history-state" aria-label="Conversation status">

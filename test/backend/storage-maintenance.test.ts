@@ -100,7 +100,23 @@ test("launch links require a connected generation in the project and add one act
   assert.deepEqual(store.linkIssueSession(link), { revision: 2, changed: false });
   const issue = store.getProject(target).plan!.issues[0]!;
   assert.deepEqual(issue.sessionIds, [session.id]);
-  assert.deepEqual(issue.activity.map(entry => entry.text), ["Started linked session"]);
+  assert.equal(issue.leadSessionId, session.id);
+  assert.deepEqual(issue.activity.map(entry => entry.text), ["Started lead session"]);
+  const second = { ...session, nativeSessionId: "second", id: `${session.machineId}:extension:second` };
+  store.putSession(second);
+  assert.deepEqual(store.linkIssueSession({ ...link, sessionId: second.id }), { revision: 3, changed: true });
+  const linked = store.getProject(target);
+  const both = linked.plan!.issues[0]!;
+  assert.deepEqual(both.sessionIds, [session.id, second.id]);
+  assert.equal(both.leadSessionId, session.id);
+  delete both.leadSessionId;
+  const saved = store.setProject(linked)!;
+  assert.equal(saved.plan!.issues[0]!.leadSessionId, session.id);
+  store.putSession({ ...second, cwd: "/elsewhere" });
+  assert.equal(store.setProject({ ...saved, plan: { ...plan, issues: [{ ...both, leadSessionId: second.id }] } }), undefined);
+  both.sessionIds = [second.id];
+  assert.equal(store.setProject({ ...linked, revision: saved.revision }), undefined);
+  assert.equal(projectPlanSchema.safeParse({ ...plan, issues: [{ ...both, leadSessionId: session.id }] }).success, false);
 });
 
 test("planning counts only active leaf issues and rejects broken hierarchies and dependencies", () => {
@@ -139,7 +155,8 @@ test("project plans preserve legacy data, bind new links to the workspace and ne
   store.close();
   const reopened = new BridgeStore(path, { history: false });
   try {
-    assert.deepEqual(reopened.getProject(target), { ...old, plan, revision: 2 });
+    assert.deepEqual(reopened.getProject(target), { ...old, plan: { ...plan,
+      issues: [task(1, { sessionIds: [session.id], leadSessionId: session.id })] }, revision: 2 });
     const removed = reopened.setProject({ ...saved, plan: { ...plan, issues: [] } })!;
     assert.equal(reopened.setProject({ ...removed, plan }), undefined);
     assert.equal(reopened.setProject({ ...old, revision: removed.revision }), undefined);
@@ -213,6 +230,7 @@ test("offline compaction drops duplicate bodies while preserving metadata, login
     legacy.putSession(target);
     legacy.setAnnotations(target.id, { name: "Project label", tags: ["work"], revision: 0 });
     legacy.setReadMarker({ sessionId: target.id, generation: target.generation, responseId: null, manualUnread: true, revision: 0 });
+    legacy.setMessagePin({ sessionId: target.id, eventId: "bookmark", sequence: 12, pinned: true });
     legacy.setFavorite({ kind: "project", machineId: target.machineId, cwd: target.cwd }, true);
     legacy.setAlias({ target: { kind: "machine", machineId: target.machineId }, name: "Build box", revision: 0 });
     legacy.setProjectColor({ machineId: target.machineId, cwd: target.cwd, color: "green" });
@@ -238,7 +256,7 @@ test("offline compaction drops duplicate bodies while preserving metadata, login
   for (const result of results) {
     assert.ok(result.afterBytes < result.beforeBytes / 4);
     assert.deepEqual(result.retainedRows, { sessions: 1, machines: 1, commands: 2, browser_sessions: 1, session_annotations: 1, session_read_markers: 1, connection_deliveries: 1, favorites: 2, inventory_aliases: 1,
-      project_colors: 1, projects: 1 });
+      project_colors: 1, projects: 1, message_pins: 1 });
     const path = join(home, result.database);
     assert.equal((await stat(path)).mode & 0o777, 0o600);
     const current = new BridgeStore(path, { history: false });
@@ -247,6 +265,7 @@ test("offline compaction drops duplicate bodies while preserving metadata, login
     assert.deepEqual(current.getSession(target.id), target);
     assert.deepEqual(current.annotations()[target.id], { name: "Project label", tags: ["work"], revision: 1 });
     assert.deepEqual(current.readMarkers()[target.id], { revision: 1, responseId: null, manualUnread: true });
+    assert.deepEqual(current.messagePins(), [{ sessionId: target.id, revision: 1, items: [{ eventId: "bookmark", sequence: 12 }] }]);
     assert.equal(current.machines()[0]?.hostname, "fixture-host");
     assert.deepEqual(current.favorites(), { revision: 1, items: [{ kind: "project", machineId: target.machineId, cwd: target.cwd }] });
     assert.deepEqual(current.aliases(), [{ target: { kind: "machine", machineId: target.machineId }, name: "Build box", revision: 1 }]);
