@@ -154,7 +154,7 @@ The service commands and automatic installer require Linux user systemd.
 ### 1. Install and initialize
 
 ```sh
-npm install -g erga
+npm install -g erga-cli
 erga init
 ```
 

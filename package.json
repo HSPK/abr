@@ -1,5 +1,5 @@
 {
-  "name": "erga",
+  "name": "erga-cli",
   "version": "0.1.16",
   "description": "Get Your Work Done. Manage projects, issues and Copilot CLI sessions across machines.",
   "type": "module",
