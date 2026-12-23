@@ -45,9 +45,9 @@ export class WorkspaceLayout {
       direction: "up", shiftStep: 40,
       size: () => this.composer.visibleInput.getBoundingClientRect().height,
       limits: () => this.composerLimits(),
-      preferred: () => this.composer.manualHeight === null ? null : this.composer.manualHeight * this.composer.zoom,
+      preferred: () => this.composer.manualHeight,
       change: height => {
-        this.composer.manualHeight = height === null ? null : Math.max(44, Math.round(height / this.composer.zoom));
+        this.composer.manualHeight = height;
         this.resizeComposer();
       },
     });
@@ -175,25 +175,23 @@ export class WorkspaceLayout {
     const style = getComputedStyle(input);
     const wrappedHeight = textOnly && input === this.ui.message ? this.composer.wrappedTextHeight(style) : undefined;
     if (wrappedHeight !== undefined && input.style.height === `${wrappedHeight}px`) return false;
-    const zoom = parseFloat(style.zoom) || 1;
-    const { min, max } = this.composerLimits(height, zoom);
+    const { min, max } = this.composerLimits(height);
     const previous = input.style.height;
-    const changed = this.composer.resize(input, style, Math.floor(max / zoom), change => this.changeViewport(change), wrappedHeight);
+    const changed = this.composer.resize(input, style, max, change => this.changeViewport(change), wrappedHeight);
     const size = input.style.height === previous ? height : input.getBoundingClientRect().height;
     updateGrip(this.ui["composer-resize"], min, max, Math.round(size));
     return changed;
   }
 
-  composerLimits(inputHeight = this.composer.visibleInput.getBoundingClientRect().height, zoom = this.composer.zoom) {
+  composerLimits(inputHeight = this.composer.visibleInput.getBoundingClientRect().height) {
     const height = this.ui.workspace.clientHeight;
     const form = this.ui["message-form"];
     const style = getComputedStyle(form);
     const chrome = form.getBoundingClientRect().height - inputHeight
       + parseFloat(style.marginTop) + parseFloat(style.marginBottom);
     const available = height - this.ui["interaction-slot"].getBoundingClientRect().height;
-    // The resize handle moves in viewport pixels; the input measures in local CSS pixels.
-    const min = Math.round(44 * zoom);
-    return { min, max: Math.max(min, Math.floor(Math.min(420 * zoom, available * .55, available - chrome - 120))) };
+    const min = 44;
+    return { min, max: Math.max(min, Math.floor(Math.min(420, available * .55, available - chrome - 120))) };
   }
   setViewportCoordinator(coordinate: (change: () => void) => void) { this.coordinateViewport = coordinate; }
   changeViewport(change: () => void) {

@@ -23,7 +23,7 @@ type InventorySession = Pick<Session, "id" | "generation" | "cwd" | "machineId" 
   title: string; projectAlias: string; machineName: string; machineConnected: boolean;
   status: string; statusTone: string;
 };
-export interface SessionRow {
+export interface SessionRow extends Pick<Session, "historyUpdatedAt"> {
   id: string;
   generation: string;
   title: string;

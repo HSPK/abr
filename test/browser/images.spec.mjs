@@ -256,8 +256,11 @@ test("late image decoding cannot cross a selection and old extensions cannot acc
   await setup(page, request);
   const buffer = await png(page);
   await holdImageDecode(page);
+  const add = page.getByRole("button", { name: "Add images", exact: true });
+  await add.hover();
+  await expect(add).not.toHaveAttribute("title");
   const chooser = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: "Add images", exact: true }).click();
+  await add.click();
   await (await chooser).setFiles({ name: "delayed.png", mimeType: "image/png", buffer });
   await expect(page.locator("#message-rich [data-preparing]")).toHaveCount(1);
   await page.waitForFunction(() => window.releaseImageDecode !== undefined);
@@ -271,7 +274,8 @@ test("late image decoding cannot cross a selection and old extensions cannot acc
   await control(request, "session", { id: PAYMENTS, patch: { capabilities: {
     read: true, prompt: true, interrupt: true, terminal: false, input: { ...INPUT_CAPABILITIES, images: false },
   } } });
-  await expect(page.getByRole("button", { name: "Add images", exact: true })).toBeDisabled();
+  await expect(add).toBeDisabled();
+  await expect(add).toHaveAttribute("title", /unavailable/);
   await page.locator("#message").fill("Text still works");
   await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "true");
 });

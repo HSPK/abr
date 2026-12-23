@@ -81,6 +81,9 @@ export class PageState {
     this.scope = scope;
     this.ready = false;
     this.saved = this.storage.read(scope);
+    if (this.saved?.theme) document.documentElement.dataset.theme = this.saved.theme;
+    else delete document.documentElement.dataset.theme;
+    this.options.renderTheme();
     setView("openIssueWindows", this.saved?.openIssueWindows ?? []);
     this.progress = this.progressStorage.read(scope);
     setView("issueSidebar", this.saved?.issueSidebar ?? { active: this.progress?.issueSidebarActive ?? false });
@@ -121,9 +124,6 @@ export class PageState {
       setView({ sessionQuery: saved.query, sessionScroll: saved.sidebarScroll });
       state.machineFilter = saved.machine; state.tagFilter = saved.tag;
       ui["machine-search"].value = saved.machineQuery; setView("machine", "status", saved.machineStatus);
-      if (saved.theme) document.documentElement.dataset.theme = saved.theme;
-      else delete document.documentElement.dataset.theme;
-      o.renderTheme();
       layout.composer.manualHeight = saved.composerHeight;
       layout.setSidebarWidth(saved.sidebarWidth);
     }

@@ -1,12 +1,14 @@
-import { For, Show, createEffect, createMemo, createRenderEffect, createSignal, on, onCleanup } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 import { Portal } from "solid-js/web";
 import type { ProjectIssue } from "../../../../src/protocol/projects.ts";
 import { issueAgentOpen, view, type SessionRow } from "../../app/state.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { createInventoryFold } from "../../components/inventory.tsx";
-import { SearchSelectControl } from "../../components/select-control.tsx";
+import { Picker } from "../../components/select-control.tsx";
+import { sortByHistory } from "../../domain/session-recency.ts";
 import { sessionChoice, SessionDot } from "../sessions/session-choice.tsx";
 import { textHint } from "../../shared/text-hint.ts";
+import { FormattedBody, renderProjectMarkdown } from "./document-editor.tsx";
 import { recordActivity, updateIssue } from "./issues-model.ts";
 import type { PlanningProps } from "./plan.ts";
 
@@ -67,8 +69,7 @@ export function IssueSessions(props: { planning: PlanningProps; issue: ProjectIs
   const full = createMemo(() => props.issue.sessionIds.length >= 64);
   const canAssign = (row: SessionRow) => row.id !== assigned() && (!full() || linked().has(row.id));
   const hasOptions = createMemo(() => assigned() ? management.mounted() && view.projectSessions.some(canAssign) : view.projectSessions.length > 0);
-  // SearchSelectControl reads its options only while open when there is no selected value.
-  const options = () => view.projectSessions.filter(canAssign).map(sessionChoice);
+  const options = () => sortByHistory(view.projectSessions.filter(canAssign)).map(sessionChoice);
   const agent = () => issueAgentOpen() ? view.issueAgent : null;
   const pending = () => ["starting", "linking"].includes(agent()?.status ?? "");
   let disposed = false;
@@ -105,10 +106,10 @@ export function IssueSessions(props: { planning: PlanningProps; issue: ProjectIs
         <SessionDot session={session()} /><span ref={textHint}>{title()}</span>
       </Button>
       <Show when={id === assigned()}>
-        <Button class="button chip icon-button issue-manage" aria-label="Manage sessions" title="Manage sessions" aria-expanded={manage()}
+        <Button class="button chip icon-button issue-manage" aria-label="Manage sessions" aria-expanded={manage()}
           onClick={management.toggle}><Icon name="caret" /></Button>
       </Show>
-      <Button class="button chip icon-button" aria-label={`Unlink session ${title()}`} title="Unlink session"
+      <Button class="button chip icon-button" aria-label={`Unlink session ${title()}`}
         hidden={!manage()} disabled={p.disabled || p.saving || pending()} onClick={() => void link(id, false)}><Icon name="close" /></Button>
     </div>;
   }
@@ -119,14 +120,11 @@ export function IssueSessions(props: { planning: PlanningProps; issue: ProjectIs
       <For each={visibleIds().slice(1)}>{SessionLink}</For>
       <div class="issue-select-pair">
         <Show when={hasOptions()}>
-          <div class="issue-assign">
-            <Icon name="unassigned" />
-            <SearchSelectControl id="issue-session" label="Assign session" placeholder="Assign" value={undefined} triggerMode="focus" sameWidth={false}
-              options={options()} disabled={p.disabled || p.saving || pending()} onChange={id => void link(id, true)} />
-          </div>
+          <Picker id="issue-session" label="Assign session" placeholder="Assign" icon="unassigned" search="Search sessions"
+            options={options()} disabled={p.disabled || p.saving || pending()} onChange={id => { if (id) void link(id, true); }} />
         </Show>
         <Button class="button chip issue-add" aria-label="Start session"
-          title={props.dirty ? "Save the issue first" : hasOptions() ? "Start session" : undefined}
+          title={props.dirty ? "Save the issue first" : undefined}
           disabled={p.disabled || p.saving || pending() || props.dirty || full()} onClick={() => p.startSession(props.issue)}>
           <Icon name="plus" />{hasOptions() ? "New" : "New session"}
         </Button>
@@ -142,12 +140,17 @@ function sameEntry(a: Activity | undefined, b: Activity) {
   return a?.kind === b.kind && a.at === b.at && a.text === b.text;
 }
 
+function startsTimeGroup(entry: Activity, before?: Activity) {
+  return entry.kind === "comment" || before?.kind !== "change" || before.at.slice(0, 16) !== entry.at.slice(0, 16);
+}
+
 export function IssueDiscussion(props: {
   planning: PlanningProps; issue: ProjectIssue; comment: string; setComment(text: string): void;
 }) {
   const p = props.planning;
   const [posting, setPosting] = createSignal(false);
-  const history = createMemo(() => props.issue.activity);
+  const [newestFirst, setNewestFirst] = createSignal(false);
+  const history = createMemo(() => [...props.issue.activity].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)));
   // Saves return fresh objects. Keep the unchanged prefix, including its time
   // groups, so appends don't invalidate a list/index subscription on every row.
   const entries = createMemo<ActivityRow[]>(previous => {
@@ -163,25 +166,26 @@ export function IssueDiscussion(props: {
       if (!offset && previous[index]?.kind === "change" && !sameEntry(previous[index], entry) &&
           sameEntry(previous[index + 1], entry)) offset = 1;
       const prior = previous[index + offset];
-      const before = next[index - 1];
-      const showTime = entry.kind === "comment" || before?.kind !== "change" || before.at.slice(0, 16) !== entry.at.slice(0, 16);
+      const showTime = startsTimeGroup(entry, next[index - 1]);
       rows.push(sameEntry(prior, entry) && prior.showTime === showTime ? prior : { ...entry, showTime });
     }
     return rows;
   }, []);
-  const commentsFull = createMemo(() => entries().length >= 100 && entries().every(entry => entry.kind === "comment"));
-  const hasComment = createMemo(() => /\S/.test(props.comment));
-  function bindComment(input: HTMLTextAreaElement) {
-    createRenderEffect(() => {
-      const text = props.comment;
-      if (input.value !== text) input.value = text;
+  const displayed = createMemo(() => {
+    if (!newestFirst()) return entries();
+    return [...entries()].reverse().map((row, index, rows) => {
+      const showTime = startsTimeGroup(row, rows[index - 1]);
+      return row.showTime === showTime ? row : { ...row, showTime };
     });
-  }
+  });
+  const commentsFull = createMemo(() => entries().length >= 100 && entries().every(entry => entry.kind === "comment"));
+  const tooLong = createMemo(() => props.comment.trim().length > 4096);
+  const canPost = createMemo(() => !p.disabled && !posting() && !commentsFull() && !tooLong() && /\S/.test(props.comment));
   let composer!: HTMLDivElement;
+  let input!: HTMLElement;
   async function post() {
-    const text = props.comment.trim();
-    if (!text || p.disabled || posting() || commentsFull()) return;
-    const next = recordActivity(props.issue, text, "comment");
+    if (!canPost()) return;
+    const next = recordActivity(props.issue, props.comment.trim(), "comment");
     setPosting(true);
     try {
       const saved = p.save(updateIssue(p.plan, next));
@@ -194,18 +198,24 @@ export function IssueDiscussion(props: {
     <header>
       <h3>Activity</h3>
       <Show when={entries().length > 10 && !commentsFull()}>
-        <Button class="button chip icon-button" aria-label="Jump to comment" title="Jump to comment" onClick={() => {
-          composer.querySelector("textarea")?.focus({ preventScroll: true });
+        <Button class="button chip icon-button" aria-label="Jump to comment" onClick={() => {
+          input.focus({ preventScroll: true });
           composer.scrollIntoView({ block: "nearest" });
         }}><Icon name="arrow-down" /></Button>
       </Show>
+      <Button class="button chip icon-button" aria-label="Newest activity first" aria-pressed={newestFirst()}
+        aria-controls="issue-entries"
+        onClick={() => setNewestFirst(value => !value)}><Icon name="sort-groups" /></Button>
     </header>
     <ol id="issue-entries" hidden={!entries().length}>
-      <For each={entries()}>{({ kind, text, at, showTime }) =>
+      <For each={displayed()}>{({ kind, text, at, showTime }) =>
         <li data-kind={kind}>
           <div class="issue-activity-marker" aria-hidden="true">{kind === "comment" && <Icon name="messages" />}</div>
           {kind === "comment"
-            ? <div class="activity-comment">{activityTime(at)}<span>{text}</span></div>
+            ? <div class="activity-comment">
+                {activityTime(at)}
+                <div class="project-markdown" ref={body => renderProjectMarkdown(body, text)} />
+              </div>
             : <div><span>{text}</span>{showTime && activityTime(at)}</div>}
         </li>
       }</For>
@@ -213,20 +223,18 @@ export function IssueDiscussion(props: {
     <div class="issue-reply" ref={composer}>
       <Show when={!commentsFull()} fallback={<p class="muted">Comment limit reached.</p>}>
         <div class="issue-comment">
-          <label>
+          <div class="issue-comment-input" onClick={event => {
+            if (!input.contains(event.target)) input.focus();
+          }}>
             <span aria-hidden="true"><Icon name="user" /></span>
-            <textarea id="issue-comment" rows={1} aria-label="Issue comment" autocomplete="off" placeholder="Leave a comment…"
-              ref={bindComment} readOnly={p.disabled || posting()} maxLength={4096} onInput={event => props.setComment(event.currentTarget.value)}
-              onKeyDown={event => {
-                if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.isComposing) {
-                  event.preventDefault();
-                  void post();
-                }
-              }} />
-          </label>
+            <FormattedBody id="issue-comment" label="Issue comment" placeholder="Leave a comment…"
+              value={props.comment} locked={p.disabled || posting()} change={props.setComment}
+              editorRef={editor => { input = editor.dom; }} submit={post} />
+          </div>
           <Button class="button chip icon-button" aria-label="Comment" aria-keyshortcuts="Control+Enter Meta+Enter"
-            disabled={p.disabled || posting() || !hasComment()} onClick={() => void post()}><Icon name="arrow-up" /></Button>
+            disabled={!canPost()} onClick={() => void post()}><Icon name="arrow-up" /></Button>
         </div>
+        <Show when={tooLong()}><p class="project-problem" role="alert">Shorten the comment to 4,096 Markdown characters.</p></Show>
       </Show>
     </div>
   </section>;

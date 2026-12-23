@@ -244,7 +244,7 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
   }
   this.runningTurnBinding = runningKey ? runBinding : null;
   this.render.setRunningEntry(runningKey);
-  this.messageArrival.prepare(items, this.windowReady,
+  this.messageArrival.prepare(items, this.windowReady || !this.session,
     follow && !this.loading && !this.cached && !this.restoringView && !this.sourcePending && !this.sourceUnavailable, replacements);
   const data = this.ui.events.dataset;
   const users = String(items.reduce((count, item) => count + (item.isUserMessage ? 1 : 0), 0));

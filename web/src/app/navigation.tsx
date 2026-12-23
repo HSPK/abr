@@ -69,7 +69,7 @@ export function Navigation(props: { actions: () => ApplicationActions; children:
     <nav id="workspace-tabs" class="workspace-navigation" aria-label="Workspace" ref={el => { navigation = el; inventoryScrollEdges(el); }}>
       {props.children}
     </nav>
-    <Button id="workspace-menu-toggle" class="button sidebar-destination" aria-label="Settings" title="Settings" aria-pressed={view.page === "settings"}
+    <Button id="workspace-menu-toggle" class="button sidebar-destination" aria-label="Settings" aria-pressed={view.page === "settings"}
       aria-controls="settings-page" onClick={() => props.actions().openWorkspace("settings")}>
       <Icon name="settings" />
       <Show when={updateAvailable()}><span class="settings-update-badge">Update</span></Show>

@@ -11,7 +11,7 @@ import "./issue-toolbar.css";
 
 function IssuePopup(props: { label: string; icon: string; children: JSX.Element }) {
   return <Popover modal={false} preventScroll={false} placement="bottom-end" gutter={6} fitViewport overflowPadding={8}>
-    <PopoverTrigger class="button chip icon-button" title={props.label} aria-label={props.label}>
+    <PopoverTrigger class="button chip icon-button" aria-label={props.label}>
       <Icon name={props.icon} />
     </PopoverTrigger>
     <Popover.Portal>
@@ -107,7 +107,7 @@ export function IssueToolbar(props: {
     ];
   });
   return <div class="plan-actions issue-toolbar">
-    <Button id="issue-filter-toggle" class="button chip icon-button" title="Filter issues" aria-label="Filter issues"
+    <Button id="issue-filter-toggle" class="button chip icon-button" aria-label="Filter issues"
       aria-haspopup="dialog" aria-controls="issue-filters" aria-expanded={open()} data-active={filtered()}
       onClick={() => setOpen(value => !value)}><Icon name="filter-lines" /></Button>
     <FilterMenu id="issue-filters" triggerId="issue-filter-toggle" label="Filter issues" open={open()} dismiss={() => setOpen(false)}

@@ -38,12 +38,12 @@
 .new-session-feedback { display: grid; }
 .new-session-feedback .event-content { margin-bottom: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--text-caption)/var(--leading-prose) var(--mono); color: var(--muted); }
 .new-session-startup { position: relative; min-height: 160px; }
-.selected-workspace[data-creating] :is(#history-state, #conversation-view, #history-footer, #composer-feedback, #interaction-slot),
-.selected-workspace[data-creating]:not([data-draft]) .composer-footer { display: none; }
+.selected-workspace[data-creating] :is(#history-state, #history-footer, #composer-feedback, #interaction-slot),
+.selected-workspace[data-creating]:not([data-draft]) :is(#conversation-view, .composer-footer) { display: none; }
 .new-session-dialog > .field-help { margin: 12px 16px; }
 @media (max-width: 820px), (pointer: coarse) {
   .new-session-dialog { --form-inset: 12px; }
-  .launch-actions > .button { flex: 1; padding-inline: 8px; }
+  .launch-actions > .button { flex: 1; min-height: var(--button-height); padding-inline: 8px; }
 }
 /* Keep the same visible type and hit area without triggering iOS focus zoom. */
 @media (pointer: coarse) {

@@ -1,12 +1,7 @@
-.selected-workspace[data-draft] :is(#conversation-view, #history-footer, #interaction-slot, #session-notice, #history-source-notice) { display: none; }
+.selected-workspace[data-draft] :is(#history-footer, #interaction-slot, #session-notice, #history-source-notice),
+.selected-workspace[data-draft]:not([data-creating]) #conversation-view { display: none; }
 .selected-workspace[data-draft]:not([data-creating]) .history-state { display: grid; }
 .selected-workspace[data-draft] .history-first-message { display: flex; }
-.draft-outgoing {
-  grid-area: 2 / 1; min-width: 0; overflow: auto; padding: 18px var(--reading-gutter);
-  font-size: var(--prose-size); --message-edge: var(--reading-edge); --message-inset-end: var(--reading-edge);
-}
-.draft-outgoing .event.user::before { border-radius: var(--radius); }
-.draft-outgoing img { display: block; max-width: min(100%, 240px); max-height: 160px; margin-top: 6px; }
 .selected-workspace[data-draft]:has(.draft-options) .composer { margin-bottom: 0; }
 .selected-workspace[data-draft]:has(.draft-options) .operation-grid[data-single-panel="true"] { grid-template-rows: minmax(0, 1fr) repeat(4, auto); }
 .draft-options {

@@ -119,12 +119,13 @@
   color: var(--muted);
 }
 .milestone-actions { justify-content: space-between; margin: 4px -6px 0; }
-.milestone-editor textarea {
+.milestone-editor :is(textarea, .project-markdown) {
   display: block;
   width: 100%;
   field-sizing: content;
   min-height: 2lh;
   max-height: 36dvh;
+  overflow-y: auto;
   resize: none;
   background: transparent;
   border: 0;
@@ -186,7 +187,7 @@
   :is(.plan-update header, .project-web-link):not(:hover, :focus-within) .icon-edit { opacity: 0; }
 }
 @media (any-pointer: coarse), (max-width: 820px) {
-  .milestone-editor .project-due { min-height: 40px; }
+  .milestone-editor .project-due { min-height: var(--field-height); }
 }
 @container project (max-width: 520px) {
   .latest-update { margin-inline: 0; padding: 8px 12px 12px; }

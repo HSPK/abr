@@ -4,11 +4,12 @@ import { messageSpeaker } from "../../domain/model.ts";
 import { rememberOutgoingImages } from "./message-image-cache.ts";
 
 type Prompt = Extract<Command, { kind: "prompt" }>;
+type Outgoing = Pick<Prompt, "id" | "sessionId" | "generation" | "text" | "attachments" | "mode">;
 interface ProjectionWindow { epoch: string | null; newest: number }
 interface LocalPrompt {
   attachmentCount: number;
   images: { index: number; name: string; mimeType: string }[];
-  command: Prompt;
+  command: Outgoing;
   status: CommandResult["status"] | "sending";
   deliveryMode?: CommandResult["mode"];
   messageId?: string;
@@ -30,8 +31,22 @@ function preservesTurn(item: LocalPrompt) {
   // A queued delivery receipt is not a request to queue behind the current turn.
   return (item.deliveryMode ?? item.command.mode) === "enqueue";
 }
+function localPrompt({ attachments = [], ...command }: Outgoing, user?: Session["user"],
+  nativeCursor = 0, nativeEpoch: string | null = null, nativeTail = nativeCursor): LocalPrompt {
+  rememberOutgoingImages(command.id, attachments);
+  return {
+    command, attachmentCount: attachments.length, timestamp: new Date().toISOString(), status: "sending",
+    images: attachments.map((image, index) => ({ index, name: image.name ?? `Image ${index + 1}`, mimeType: image.mimeType })),
+    user, nativeCursor, nativeTail, nativeEpoch, identityUnavailable: false,
+  };
+}
 export class Outbox {
   readonly entries = new Map<string, LocalPrompt>();
+  private draft?: LocalPrompt;
+  // Launch previews have no registered target or receipt and never enter the delivery queue.
+  setDraftPreview(command?: Outgoing) {
+    this.draft = command && localPrompt(command);
+  }
   private targetsSession(item: LocalPrompt, session: Session | null, window?: ProjectionWindow) {
     return Boolean(session && item.command.sessionId === session.id &&
       (session.adapter === "extension" || item.command.generation === session.generation) &&
@@ -43,11 +58,7 @@ export class Outbox {
     return this.entries.size < 100 && bytes <= 4 * 1024 * 1024;
   }
   add(command: Prompt, session: Session, nativeCursor = 0, nativeEpoch: string | null = null, nativeTail = nativeCursor) {
-    rememberOutgoingImages(command.id, command.attachments ?? []);
-    this.entries.set(command.id, { command: { ...command, attachments: undefined }, attachmentCount: command.attachments?.length ?? 0, timestamp: new Date().toISOString(), status: "sending",
-      images: (command.attachments ?? []).map((image, index) => ({ index, name: image.name ?? `Image ${index + 1}`, mimeType: image.mimeType })),
-      user: session.user,
-      nativeCursor, nativeTail, nativeEpoch, identityUnavailable: false });
+    this.entries.set(command.id, localPrompt(command, session.user, nativeCursor, nativeEpoch, nativeTail));
   }
   update(id: string, status: LocalPrompt["status"], result: Partial<CommandResult> = {}, keepRejected = false) {
     const item = this.entries.get(id);
@@ -145,22 +156,22 @@ export class Outbox {
       (epoch !== item.nativeEpoch || sequence <= item.nativeCursor));
   }
   project(session: Session | null, window?: ProjectionWindow): (TimelineItem & { preservesTurn: boolean })[] {
-    if (!session) return [];
-    return [...this.entries.values()].filter(item => this.targetsSession(item, session, window))
-      .map((item, index) => {
-        const confirming = item.status === "delivery_unknown" || Boolean(item.confirmationDelayed);
-        const deliveryState: TimelineItem["localDeliveryState"] = item.status === "rejected" ? "rejected" : !confirming ? undefined
-          : item.confirmationSettled && !item.confirmationDelayed ? "unconfirmed" : "confirming";
-        const status: TimelineItem["localStatus"] = confirming ? undefined : item.status === "sending" ? "Sending" : confirmedPending(item) ? "Pending" : undefined;
-        const content = item.command.text;
-        const event = { id: `outgoing:${item.command.id}`, type: "user.message", sessionId: session.id,
-          generation: item.command.generation, timestamp: item.timestamp, data: { content, user: item.user, images: item.images, attachmentCount: item.attachmentCount } };
-        const entry = { event, key: event.id, sequence: Number.MAX_SAFE_INTEGER - 100 + index,
-          revision: `${item.status}:${status ?? ""}:${deliveryState ?? ""}:${item.deliveryError ?? ""}:${item.messageId ?? ""}:${item.edited ?? 0}`, isUserMessage: true, messageText: content,
-          localStatus: status, localDeliveryUnconfirmed: Boolean(deliveryState), localDeliveryState: deliveryState,
-          localDeliveryError: deliveryState ? item.deliveryError : undefined, localCommandId: item.command.id };
-        return { ...entry, speaker: messageSpeaker(entry, session), preservesTurn: preservesTurn(item) };
-      });
+    const prompts = session ? [...this.entries.values()].filter(item => this.targetsSession(item, session, window))
+      : this.draft ? [this.draft] : [];
+    return prompts.map((item, index) => {
+      const confirming = item.status === "delivery_unknown" || Boolean(item.confirmationDelayed);
+      const deliveryState: TimelineItem["localDeliveryState"] = item.status === "rejected" ? "rejected" : !confirming ? undefined
+        : item.confirmationSettled && !item.confirmationDelayed ? "unconfirmed" : "confirming";
+      const status: TimelineItem["localStatus"] = confirming ? undefined : item.status === "sending" ? "Sending" : confirmedPending(item) ? "Pending" : undefined;
+      const content = item.command.text;
+      const event = { id: `outgoing:${item.command.id}`, type: "user.message", sessionId: item.command.sessionId,
+        generation: item.command.generation, timestamp: item.timestamp, data: { content, user: item.user, images: item.images, attachmentCount: item.attachmentCount } };
+      const entry = { event, key: event.id, sequence: Number.MAX_SAFE_INTEGER - 100 + index,
+        revision: `${item.status}:${status ?? ""}:${deliveryState ?? ""}:${item.deliveryError ?? ""}:${item.messageId ?? ""}:${item.edited ?? 0}`, isUserMessage: true, messageText: content,
+        localStatus: status, localDeliveryUnconfirmed: Boolean(deliveryState), localDeliveryState: deliveryState,
+        localDeliveryError: deliveryState ? item.deliveryError : undefined, localCommandId: item.command.id };
+      return { ...entry, speaker: session ? messageSpeaker(entry, session) : { name: "You", kind: "user" }, preservesTurn: preservesTurn(item) };
+    });
   }
-  clear() { this.entries.clear(); }
+  clear() { this.draft = undefined; this.entries.clear(); }
 }

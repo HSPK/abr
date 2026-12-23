@@ -41,11 +41,17 @@ test.describe("phone launch dropdowns", () => {
     await herdr.tap();
     await expect(launcher).toHaveText("Herdr");
     await expect(dialog.locator("#herdr-session")).toBeEnabled();
+    const search = dialog.getByRole("combobox", { name: "Project" });
+    await search.evaluate(input => input.addEventListener("focus", () => input.dataset.focused = "yes"));
     await dialog.getByRole("button", { name: "Show project options" }).tap();
     const project = dialog.getByRole("option").first();
     await expect(project).toBeVisible();
+    await expect(search).not.toBeFocused();
     await project.tap();
     await expect(dialog.getByRole("listbox")).toHaveCount(0);
+    await expect(search).not.toHaveAttribute("data-focused", "yes");
+    await search.tap();
+    await expect(search).toBeFocused();
     await expect(dialog).toBeVisible();
   });
 });

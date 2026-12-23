@@ -14,6 +14,7 @@ async function watchLogin(page) {
   await page.addInitScript(() => {
     window.__loginShown = false;
     window.__connectionLabels = [];
+    window.__connectionBackgrounds = [];
     const observer = new MutationObserver(() => {
       const screen = document.getElementById("auth-screen");
       if (screen && !screen.hidden && screen.getClientRects().length) window.__loginShown = true;
@@ -21,6 +22,8 @@ async function watchLogin(page) {
       if (restore && !restore.hidden) {
         const label = restore.querySelector('[role="status"]')?.textContent;
         if (label && window.__connectionLabels.at(-1) !== label) window.__connectionLabels.push(label);
+        const background = getComputedStyle(document.body).backgroundColor;
+        if (window.__connectionBackgrounds.at(-1) !== background) window.__connectionBackgrounds.push(background);
       }
     });
     observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
@@ -56,6 +59,11 @@ test("additional file token signs in on mobile and refreshes through a cookie wi
 for (const width of [1440, 390]) test(`refresh never exposes the login form while restoring a valid session at ${width}px`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page);
+  await openWorkspaceControls(page);
+  await page.locator("#theme-toggle").click();
+  await page.getByRole("button", { name: "Close settings" }).click();
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
+  const background = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   await watchLogin(page);
   let releaseAuth, releaseInventory;
   let holdInventory = true;
@@ -79,7 +87,8 @@ for (const width of [1440, 390]) test(`refresh never exposes the login form whil
     await expect(page.locator("#auth-screen")).toBeHidden();
     await expect(page.locator("#token")).toBeHidden();
     await expect(page.locator("#app")).toBeHidden();
-    await page.screenshot({ path: info.outputPath("restoring-session.png"), animations: "disabled" });
+    await page.screenshot({ path: info.outputPath("restoring-session.png"), animations: "disabled", fullPage: true });
+    expect(await page.evaluate(() => window.__connectionBackgrounds)).toEqual([background]);
     releaseAuth(); releaseAuth = undefined;
     await expect.poll(() => typeof releaseInventory).toBe("function");
     await expect(page.locator("#auth-restore")).toBeVisible();
@@ -91,6 +100,8 @@ for (const width of [1440, 390]) test(`refresh never exposes the login form whil
     await expect(page.locator("#auth-restore")).toBeHidden();
     expect(await page.evaluate(() => window.__loginShown)).toBe(false);
     expect(await page.evaluate(() => window.__connectionLabels)).toEqual(["Connecting"]);
+    expect(await page.evaluate(() => window.__connectionBackgrounds)).toEqual([background]);
+    await expect(page.locator("body")).toHaveCSS("background-color", background);
   } finally { releaseAuth?.(); releaseInventory?.(); }
 });
 

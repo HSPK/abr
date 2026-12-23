@@ -2,7 +2,7 @@ import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as tick } from "node:timers/promises";
@@ -39,6 +39,46 @@ test("failed health check restores the previous service drop-in before restartin
   await assert.rejects(switchRuntime(path, "new", async () => { starts.push(await readFile(path, "utf8")); },
     async () => { throw new Error("unhealthy"); }), /unhealthy/);
   assert.deepEqual(starts, ["new", "previous"]);
+});
+
+async function skillFixture(t: TestContext) {
+  const runtime = await mkdtemp(join(tmpdir(), "abr-skill-update-"));
+  t.after(() => rm(runtime, { recursive: true, force: true }));
+  const copilotHome = join(runtime, "custom copilot home");
+  const installed = join(copilotHome, "skills", "abr", "SKILL.md");
+  const next = join(runtime, "docs", "skills", "abr");
+  await mkdir(next, { recursive: true });
+  await writeFile(join(next, "SKILL.md"), "updated skill");
+  const previous = await readFile(new URL("../../docs/skills/abr/SKILL.md", import.meta.url), "utf8");
+  const activate = (verify = async () => {}) =>
+    switchRuntime(join(runtime, "override.conf"), "new", async () => {}, verify, { runtime, copilotHome });
+  return { activate, copilotHome, installed, previous };
+}
+
+test("a managed daemon updates the installed skill only after a successful health check", async t => {
+  const { activate, copilotHome, installed, previous } = await skillFixture(t);
+  await mkdir(join(copilotHome, "skills", "abr"), { recursive: true });
+  await writeFile(installed, previous);
+  await assert.rejects(activate(async () => { throw new Error("unhealthy"); }), /unhealthy/);
+  assert.equal(await readFile(installed, "utf8"), previous);
+  await activate(async () => { assert.equal(await readFile(installed, "utf8"), previous); });
+  assert.equal(await readFile(installed, "utf8"), "updated skill");
+});
+
+test("automatic updates leave absent, customized and linked skills alone", async t => {
+  const { activate, copilotHome, installed, previous } = await skillFixture(t);
+  await activate();
+  await assert.rejects(readFile(installed), { code: "ENOENT" });
+  await mkdir(join(copilotHome, "skills", "abr"), { recursive: true });
+  await writeFile(installed, previous.replace("name: abr", "name: dev"));
+  await activate();
+  assert.equal(await readFile(installed, "utf8"), previous.replace("name: abr", "name: dev"));
+  await rm(installed);
+  const linked = join(copilotHome, "linked.md");
+  await writeFile(linked, previous);
+  await symlink(linked, installed);
+  await activate();
+  assert.equal(await readFile(installed, "utf8"), previous);
 });
 
 test("update checks fail explicitly and busy Teams prevents preparation", async () => {

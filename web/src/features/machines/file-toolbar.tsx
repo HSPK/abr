@@ -13,7 +13,7 @@ const views = {
 export function FileViewSwitch(props: { current: keyof typeof views; next: keyof typeof views; onClick(): void }) {
   const current = () => views[props.current], next = () => views[props.next].label;
   return <Button class="button icon-button file-view-switch" aria-label={next()}
-    aria-description={`Current view: ${current().label}`} title={`${current().label} → ${next()}`} onClick={props.onClick}>
+    aria-description={`Current view: ${current().label}`} onClick={props.onClick}>
     <Icon name={current().icon} />
   </Button>;
 }

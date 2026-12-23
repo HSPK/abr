@@ -20,7 +20,7 @@ export function CameraCapture(props: { actions: () => ImageDrafts; visible: bool
     <input ref={capture} type="file" class="visually-hidden" tabIndex={-1} aria-label="Capture photo" accept="image/*" capture="environment"
       onChange={() => { props.actions().picked(capture.files); capture.value = ""; }} />
     <button id="camera-capture" type="button" class="button icon-button camera-button" aria-label="Take photo"
-      disabled={!imageView.enabled} title={imageView.enabled ? "Take photo" : imageView.hint}
+      disabled={!imageView.enabled} title={imageView.hint}
       onClick={() => { props.actions().capturePicker(); capture.click(); }}>
       <Icon name="camera" />
     </button>

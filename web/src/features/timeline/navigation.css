@@ -77,4 +77,6 @@
 .user-message-preview { position: fixed; z-index: 60; max-height: 160px; overflow: hidden; padding: 10px 12px; font-size: var(--text-caption); line-height: var(--leading-prose); pointer-events: none; }
 .user-message-preview time { display: block; margin-bottom: 6px; font-size: var(--text-micro); color: var(--muted); }
 #user-preview-text { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-@media (max-width: 820px) { .user-index-search input { min-height: 40px; font-size: var(--text-input); } }
+@media (any-pointer: coarse), (max-width: 820px) {
+  .user-index-search input { min-height: 40px; font-size: var(--text-input); }
+}

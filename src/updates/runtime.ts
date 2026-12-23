@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { owningService, type ServiceName } from "../cli/services.js";
@@ -64,10 +64,13 @@ export class RuntimeUpdate {
       const content = `[Service]\nExecStart=\nExecStart=:${args.map(quote).join(" ")}\n`;
       const { host, port } = this.options;
       const url = endpointUrl({ host: host === "0.0.0.0" ? "127.0.0.1" : host === "::" ? "::1" : host, port });
+      // The transient unit doesn't inherit the daemon's --copilot-home or environment.
+      const copilotHome = process.env.COPILOT_HOME ?? join(homedir(), ".copilot");
+      const skill = this.name === "daemon" && copilotHome.trim() ? [this.prepared.directory, resolve(copilotHome)] : [];
       guard();
       await run("systemd-run", ["--user", "--collect", "--quiet", `--unit=abr-update-${this.name}-${process.pid}`,
         process.execPath, fileURLToPath(new URL("./activate.js", import.meta.url)), this.name, String(process.pid),
-        file, content, `${url}/health`, target], { timeout: 10000 });
+        file, content, `${url}/health`, target, ...skill], { timeout: 10000 });
       setTimeout(() => { this.activating = false; }, 120000).unref();
     } catch (error) {
       this.activating = false;

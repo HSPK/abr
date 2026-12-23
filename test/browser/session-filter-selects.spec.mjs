@@ -293,6 +293,22 @@ for (const width of [1440, 390]) test.describe(`issue sidebar at ${width}px`, ()
     await openSidebar(page);
     await expect(rows.nth(2)).toHaveAttribute("aria-pressed", "true");
     await expect.poll(geometry).toEqual(before);
+    if (width > 820) {
+      const headerStatus = page.locator("#project-issue-header").getByRole("button", { name: "Status of Review mobile layout" });
+      for (const status of [headerStatus, childStatus, parentStatus]) {
+        await status.hover();
+        const circle = await status.evaluate(button => {
+          const paint = getComputedStyle(button, "::before");
+          return { width: paint.width, height: paint.height, color: paint.backgroundColor };
+        });
+        expect([circle.width, circle.height]).toEqual(["22px", "22px"]);
+        expect(circle.color).not.toBe("rgba(0, 0, 0, 0)");
+        await expect(status).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+        expect((await status.boundingBox()).width).toBeGreaterThan(22);
+      }
+      await expect(rows.nth(1)).not.toHaveCSS("background-color", await parentStatus.evaluate(el => getComputedStyle(el, "::before").backgroundColor));
+      await page.screenshot({ path: info.outputPath("issue-status-hover.png"), fullPage: true, animations: "disabled" });
+    }
     await page.reload();
     await openSidebar(page);
     await expect(rows.nth(2)).toHaveAttribute("aria-pressed", "true");
@@ -468,6 +484,12 @@ for (const width of [1440, 390]) test.describe(`issue sidebar at ${width}px`, ()
     const chatHeader = page.locator("#session-issue-header");
     await expect(chatHeader.locator(".issue-parent-crumb .project-crumb")).toHaveText("Task 3");
     await expect(chatHeader.locator(".issue-symbol")).toHaveCount(2);
+    if (width === 390) {
+      const trail = page.locator(".session-project-trail");
+      await expect(trail).toHaveCSS("scrollbar-width", "none");
+      expect(await trail.locator(".project-crumb > span:last-child").evaluateAll(labels =>
+        labels.every(el => el.scrollWidth <= el.clientWidth))).toBe(true);
+    }
     for (const title of await chatHeader.locator(".project-crumb").all()) {
       expect((await title.boundingBox()).width).toBeGreaterThan(40);
     }
@@ -605,8 +627,10 @@ for (const width of [1440, 390, 320]) {
     test.use({ viewport: { width, height: 900 }, isMobile: width < 820, hasTouch: width < 820 });
     test("nested machine and tag menus retain filters, keyboard behavior and refresh state", async ({ page }, info) => {
       await login(page);
-      await page.locator("#filter-toggle").click();
+      if (width < 820) await page.locator("#filter-toggle").tap();
+      else await page.locator("#filter-toggle").click();
       const parent = page.getByRole("dialog", { name: "Session filters", exact: true });
+      if (width < 820) await expect(parent.getByLabel("Find a filter")).not.toBeFocused();
       await expect(page.locator("select#machine-filter, select#tag-filter")).toHaveCount(0);
       if (width < 820) {
         const sidebar = await page.locator("#session-panel").boundingBox();
@@ -636,6 +660,7 @@ for (const width of [1440, 390, 320]) {
       await expect(machineList.locator(`[data-value="${MACHINE}"]`)).toHaveText(MACHINE_HOSTNAME);
       await expect(machineList.locator(`[data-value="${OTHER_MACHINE}"]`)).toHaveText(OTHER_MACHINE_HOSTNAME);
       const menu = parent.locator(".filter-choices");
+      if (width < 820) await expect(menu.getByRole("combobox")).not.toBeFocused();
       const bounds = await menu.boundingBox();
       const panel = await parent.boundingBox();
       if (width > 820) expect(bounds.x).toBeCloseTo(panel.x + panel.width, 0);

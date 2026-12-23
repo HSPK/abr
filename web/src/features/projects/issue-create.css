@@ -67,7 +67,6 @@
 .issue-create-footer .picker-trigger { width: auto; }
 .issue-create-footer label { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--muted); margin-right: 12px; }
 .issue-create-footer .primary {
-  min-height: var(--create-action);
   padding-inline: 14px;
   font-weight: var(--weight-medium);
   font-size: var(--text-list);

@@ -141,7 +141,7 @@ function TeamsAccount(props: { controller: ConnectionsController; id: string; co
         <div class="connection-server">
           <span>Server</span>
           <span ref={textHint}>{status()?.serverHost}</span>
-          <Button class="button text-button" disabled={disabled()} title="Check Teams service"
+          <Button class="button text-button" disabled={disabled()}
             onClick={() => void props.controller.check(props.id)}>Check</Button>
         </div>
         <div class="connection-footer">

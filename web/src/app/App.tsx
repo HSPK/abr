@@ -8,6 +8,7 @@ import { SessionTitle } from "../features/sessions/session-title.tsx";
 import { animateDisclosure, cancelDisclosure, InventorySidebar, InventoryToolbar, inventoryScrollEdges } from "../components/inventory.tsx";
 import { view, setView, isConversationPage, issueAgentOpen, pendingIssueWindow, notice } from "./state.ts";
 import { startApplication } from "./controller.ts";
+import { connectingTheme } from "./page-state-storage.ts";
 import type { ApplicationActions } from "./contracts.ts";
 import type { ContextAction, ContextTarget } from "./context-types.ts";
 import { ContextSurface } from "./context-menu.tsx";
@@ -147,10 +148,10 @@ export function App() {
   function WindowControls() {
     const label = () => maximized() ? "Restore session window" : "Maximize session window";
     return <>
-      <Button class="button icon-button" aria-label={label()} title={label()} onClick={() => setMaximized(!maximized())}>
+      <Button class="button icon-button" aria-label={label()} onClick={() => setMaximized(!maximized())}>
         <Icon name={maximized() ? "shrink" : "expand"} />
       </Button>
-      <Button class="button icon-button" aria-label="Close agent" title="Return to issue" onClick={closeWindow}>
+      <Button class="button icon-button" aria-label="Close agent" onClick={closeWindow}>
         <Icon name="close" />
       </Button>
     </>;
@@ -285,7 +286,7 @@ export function App() {
           <Show when={preview()}>{pending => <>
             <div class="panel-header conversation-heading">
               <h1 class="issue-crumb-summary">{pending().session.title}</h1>
-              <Button class="button icon-button" aria-label="Close agent" title="Return to issue" onClick={() => actions.issueAgent.dismissPreview()}>
+              <Button class="button icon-button" aria-label="Close agent" onClick={() => actions.issueAgent.dismissPreview()}>
                 <Icon name="close" />
               </Button>
             </div>
@@ -343,7 +344,7 @@ export function App() {
                     <Button id="history-status-retry" class="button icon-button" aria-label="Reload" hidden><Icon name="refresh" /></Button>
                     <div id="issue-agent-actions" hidden={!issueAgentOpen()} />
                     <Show when={activeDraft() && !issueAgentOpen()}><DraftActions settings={() => actions.openWorkspace("settings")} /></Show>
-                    <Button id="session-actions-toggle" class="button icon-button" aria-label="Session actions" title="Session actions" aria-haspopup="menu" aria-expanded="false" hidden={!view.selected} onClick={event => actions.showSelectedMenu(event.currentTarget)}><Icon name="ellipsis" /></Button>
+                    <Button id="session-actions-toggle" class="button icon-button" aria-label="Session actions" aria-haspopup="menu" aria-expanded="false" hidden={!view.selected} onClick={event => actions.showSelectedMenu(event.currentTarget)}><Icon name="ellipsis" /></Button>
                     <Show when={issueAgentOpen() && !controlsOnTools()}><WindowControls /></Show>
                   </div>
                   <h2 id="history-heading" class="visually-hidden">Session timeline</h2>
@@ -355,16 +356,8 @@ export function App() {
                       <Button id="history-source-retry" class="button secondary">Reload</Button>
                     </div>
                   </section>
-                  <Show keyed when={activeDraft()?.busy && activeDraft()}>{draft =>
-                    <div class="draft-outgoing" role="status" aria-label="Starting session">
-                      <article class="event user">
-                        <div class="event-content">{actions.images.storageText(draft, draft.text)}
-                          <For each={imageView.items}>{image => <img src={image.url} alt={image.name} />}</For>
-                        </div>
-                      </article>
-                    </div>
-                  }</Show>
-                  <div id="conversation-view" class="timeline-scroll">
+                  <div id="conversation-view" class="timeline-scroll" role={activeDraft()?.busy ? "status" : undefined}
+                    aria-label={activeDraft()?.busy ? "Starting session" : undefined}>
                     <div id="events" class="events" role="log" aria-live="off" aria-label="Session event history" tabIndex="0"><div id="history-empty" class="empty-copy" role="status">Loading conversation…</div></div>
                     <UserNavigation actions={() => actions.userNavigation} hidden={!view.controls.userNavigation} />
                     <ScrollToBottom />
@@ -406,7 +399,7 @@ export function App() {
                     <div class="composer-controls">
                     <ImagePicker actions={() => actions.images} />
                     <CameraCapture actions={() => actions.images} visible={view.compact && (!view.activeCreation || !!activeDraft())} />
-                    <Button id="input-mode" class="button icon-button queue-control" aria-label="Queue next prompt" title="Queue next prompt" aria-pressed="false" aria-describedby="input-help"
+                    <Button id="input-mode" class="button icon-button queue-control" aria-label="Queue next prompt" aria-pressed="false" aria-describedby="input-help"
                       aria-description="When selected, queue the next prompt. Otherwise send immediately.">
                       <Icon name="queue" />
                     </Button>
@@ -421,7 +414,7 @@ export function App() {
                     </div>
                   </div>
                 </form>
-                <Show keyed when={!issueAgentOpen() && activeDraft()}>{draft => <DraftOptions draft={draft} actions={actions} />}</Show>
+                <Show keyed when={!issueAgentOpen() && !activeDraft()?.busy && activeDraft()}>{draft => <DraftOptions draft={draft} actions={actions} />}</Show>
               </div><SessionToolsPanel actions={() => actions}>
                 <Show when={issueAgentOpen() && controlsOnTools()}><WindowControls /></Show>
               </SessionToolsPanel></div>
@@ -445,4 +438,8 @@ export function App() {
 }
 
 const root = document.getElementById("root");
-if (root) render(() => <App />, root);
+if (root) {
+  const theme = connectingTheme();
+  if (theme) document.documentElement.dataset.theme = theme;
+  render(() => <App />, root);
+}

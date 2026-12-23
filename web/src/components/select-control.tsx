@@ -4,7 +4,7 @@ import { Select } from "@kobalte/core/select";
 import { Combobox, useComboboxContext, type ComboboxRootItemComponentProps, type ComboboxTriggerMode } from "@kobalte/core/combobox";
 import { Popover, usePopoverContext } from "@kobalte/core/popover";
 import { Icon, PopoverTrigger } from "./index.ts";
-import { stabilizeMenuPointer } from "../shared/menu-pointer.ts";
+import { shouldFocusMenuInput, stabilizeMenuPointer } from "../shared/menu-pointer.ts";
 import "./select-control.css";
 
 interface Choice {
@@ -144,6 +144,14 @@ export function SelectControl(props: SelectControlProps & { activation?: "focus"
 
 function keepSearchFocus(event: MouseEvent) {
   if (event.button === 0 && event.target instanceof Element && event.target.closest('[role="option"]')) event.preventDefault();
+}
+
+// Kobalte synchronously focuses the input after trigger clicks and option changes,
+// even when the user never tapped the field. Block only that focus transfer.
+function preventTouchRefocus(input: HTMLInputElement) {
+  if (shouldFocusMenuInput() || document.activeElement === input || input.inert) return;
+  input.inert = true;
+  queueMicrotask(() => { input.inert = false; });
 }
 
 function SearchOptions(props: { label: string }) {
@@ -301,7 +309,9 @@ interface PickerListProps {
 
 export function PickerList(props: PickerListProps) {
   let input!: HTMLInputElement;
-  onMount(() => { if (props.autoFocus !== false) input.focus({ preventScroll: true }); });
+  onMount(() => {
+    if (props.autoFocus !== false && shouldFocusMenuInput()) input.focus({ preventScroll: true });
+  });
   const matches = createSearchFilter();
   const selected = createMemo(() => selectedChoice(props));
   // Kobalte gives sections the same empty key. Keep options uniquely keyed and
@@ -335,7 +345,10 @@ export function PickerList(props: PickerListProps) {
     options={options()} optionValue={optionKey} optionTextValue="label"
     optionLabel={() => ""} optionDisabled="disabled" defaultFilter={matches} allowDuplicateSelectionEvents disallowEmptySelection
     value={selected()}
-    onChange={o => { if (o && !o.disabled) props.onChange(o.value || undefined); }}
+    onChange={o => {
+      preventTouchRefocus(input);
+      if (o && !o.disabled) props.onChange(o.value || undefined);
+    }}
     modal={false} preventScroll={false} itemComponent={PickerItem}>
     <Combobox.Control class="picker-search">
       <Show when={props.back} fallback={<Icon name="search" />}>
@@ -388,7 +401,7 @@ function InlineSearchTrigger(props: { label: string; disabled?: boolean }) {
   // Opening on press-down could move an in-flow option under the same release.
   return <button type="button" tabIndex={-1} disabled={props.disabled} aria-label={props.label} aria-haspopup="listbox" aria-expanded={context.isOpen()}
     aria-controls={context.isOpen() ? context.listboxId() : undefined} onClick={() => {
-      context.inputRef()?.focus({ preventScroll: true });
+      if (shouldFocusMenuInput()) context.inputRef()?.focus({ preventScroll: true });
       context.toggle(false, "manual");
     }}><Icon name="chevron" /></button>;
 }
@@ -437,7 +450,10 @@ export function SearchSelectControl(props: Pick<SelectControlProps, "id" | "labe
   }
   return <Combobox<Choice> class={props.freeText ? "select-free-text" : "select-control"} open={!!openMode()} options={options()} optionValue={optionKey} optionTextValue="label"
     optionLabel="label" optionDisabled="disabled" value={props.freeText ? null : selected()}
-    onChange={o => { if (o && !o.disabled && (props.freeText || o.value !== props.value)) props.onChange(o.value); }}
+    onChange={o => {
+      preventTouchRefocus(input);
+      if (o && !o.disabled && (props.freeText || o.value !== props.value)) props.onChange(o.value);
+    }}
     onOpenChange={(open, trigger) => {
       // Clearing a previously committed selection must not erase the query that opened the list.
       setOpenMode(open ? trigger ?? "manual" : undefined);
@@ -449,11 +465,16 @@ export function SearchSelectControl(props: Pick<SelectControlProps, "id" | "labe
     {props.freeText ? <TextInput /> : <Combobox.Control class="select-search-control">
       <Combobox.Input id={props.id} ref={input} aria-label={props.label} onFocus={e => e.currentTarget.select()}
         onKeyDown={e => { if (props.inline && e.key === "Escape" && e.currentTarget.ariaExpanded === "true") e.stopPropagation(); }} />
-      <Show when={props.inline} fallback={<Combobox.Trigger aria-label={`Show ${props.label.toLowerCase()} options`}><Icon name="chevron" /></Combobox.Trigger>}>
+      <Show when={props.inline} fallback={
+        <Combobox.Trigger aria-label={`Show ${props.label.toLowerCase()} options`} onClick={() => preventTouchRefocus(input)}>
+          <Icon name="chevron" />
+        </Combobox.Trigger>
+      }>
         <InlineSearchTrigger label={`Show ${props.label.toLowerCase()} options`} disabled={props.disabled} />
       </Show>
     </Combobox.Control>}
-    <Show when={props.inline} fallback={<Combobox.Portal mount={popupMount(input)}><Combobox.Content class="select-control-content" classList={{ "picker-popup": !!props.freeText }} data-kb-top-layer="">
+    <Show when={props.inline} fallback={<Combobox.Portal mount={popupMount(input)}><Combobox.Content class="select-control-content" classList={{ "picker-popup": !!props.freeText }} data-kb-top-layer=""
+      onCloseAutoFocus={event => { if (!shouldFocusMenuInput()) event.preventDefault(); }}>
       <SearchOptions label={props.label} />
     </Combobox.Content></Combobox.Portal>}><InlineSearchOptions label={props.label} /></Show>
   </Combobox>;

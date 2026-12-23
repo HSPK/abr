@@ -66,6 +66,8 @@
 .project-heading { padding-inline-start: calc(var(--nav-padding) + var(--nav-icon) + var(--nav-gap)); }
 .project-heading .project-open { flex: 0 1 auto; width: auto; padding-inline: 0; }
 .project-heading .project-open::after { content: ""; position: absolute; inset: 0; }
+/* Keep label hints reachable above the full-row click target. */
+.project-heading .project-open > span { z-index: 1; }
 .project-heading .project-toggle, .row-fold {
   order: 1;
   flex: 0 0 26px;

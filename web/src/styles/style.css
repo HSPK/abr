@@ -2,6 +2,8 @@
 
 :root {
   color-scheme: light dark;
+  --button-height: 32px;
+  --compact-button-height: 28px;
   --sidebar-bg: light-dark(#efefee, #111110);
   --panel: light-dark(#fafaf9, #191918);
   --bg: var(--panel);
@@ -86,7 +88,7 @@ label { font-size: var(--text-caption); font-weight: var(--weight-regular); }
 code, kbd { font-family: var(--mono); font-size: .9em; }
 .button {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  min-height: 32px; padding: 6px 10px; border: 0; border-radius: var(--highlight-radius);
+  min-height: var(--button-height); padding: 6px 10px; border: 0; border-radius: var(--highlight-radius);
   color: var(--text); background: transparent; font-size: var(--text-caption); font-weight: var(--weight-regular);
   line-height: var(--leading-title); white-space: nowrap; appearance: none; box-shadow: none;
 }
@@ -122,7 +124,7 @@ code, kbd { font-family: var(--mono); font-size: .9em; }
   box-shadow: none;
   opacity: 1;
 }
-.button.compact { min-height: 28px; padding: 4px 8px; font-size: var(--text-meta); }
+.button.compact { min-height: var(--compact-button-height); padding: 4px 8px; font-size: var(--text-meta); }
 .button.text-button { border-color: transparent; background: transparent; color: var(--muted); }
 .icon-button { width: 36px; height: 36px; padding: 0; flex-shrink: 0; }
 .muted, .field-help { color: var(--muted); }
@@ -507,12 +509,23 @@ svg.copilot-avatar-icon.model-brand-icon { width: 18px; height: 18px; display: b
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 15px; }
 .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 24px); z-index: 100; color: var(--bg); background: var(--text); padding: 8px 13px; border-radius: var(--radius); font-size: var(--text-caption); text-align: center; }
 .mobile-only { display: none; }
+@media (any-pointer: coarse), (max-width: 820px) {
+  :root { --button-height: 34px; --compact-button-height: 32px; }
+  /* Keep fields at the iOS focus-zoom threshold before the keyboard opens. */
+  input, select, textarea, .search-field input { font-size: var(--text-input); }
+  /* Extend into vertical padding only where actions have a dedicated row. */
+  :where(.dialog-actions, .launch-actions, .issue-create-footer, .session-close-actions, .issue-discard footer, .preference-control)
+    > .button:where(:not(.chip, .icon-button)) {
+    position: relative;
+    &::after { content: ""; position: absolute; inset: min(0px, (100% - 44px) / 2) 0; }
+  }
+  :is(.tool-detail-dialog, .inspector-dialog) .button { min-height: 44px; }
+}
 @media (min-width: 821px) and (any-pointer: coarse) {
   #user-index-close { min-height: 44px; }
-  .tool-detail-dialog .button { min-width: 44px; min-height: 44px; }
+  :is(.tool-detail-dialog, .inspector-dialog) .button { min-width: 44px; }
   .tool-detail-dialog .icon-button { width: 44px; height: 44px; }
   .tool-detail-dialog .tool-find-input { min-height: 44px; font-size: var(--text-input); }
-  .inspector-dialog .button { min-width: 44px; min-height: 44px; }
 }
 @media (min-width: 821px) and (any-pointer: coarse) and (max-height: 500px) {
   .tool-dialog-heading, .tool-dialog-find { padding-block: 2px; }
@@ -536,8 +549,7 @@ svg.copilot-avatar-icon.model-brand-icon { width: 18px; height: 18px; display: b
 }
 @media (max-width: 820px), (max-width: 1024px) and (hover: none) and (pointer: coarse) {
   .mobile-only { display: inline-flex; }
-  .button, .button.compact, .icon-button { min-height: 44px; }
-  .icon-button { width: 44px; height: 44px; flex: 0 0 44px; }
+  .icon-button { width: 44px; height: 44px; min-height: 44px; flex: 0 0 44px; }
   .registry-header .icon-button { width: 44px; height: 44px; min-height: 44px; flex-basis: 44px; }
   .button svg { width: var(--action-icon-size); height: var(--action-icon-size); }
   #workspace-menu-toggle:is(:focus-visible, :active) { background: var(--hover); }
@@ -553,7 +565,7 @@ svg.copilot-avatar-icon.model-brand-icon { width: 18px; height: 18px; display: b
   .composer-actions .icon-button { flex-basis: 44px; width: 44px; height: 44px; }
   .composer-footer { min-height: 36px; }
   #draft-notice { font-size: var(--text-meta); }
-  input, select, .search-field input { font-size: var(--text-input); min-height: 44px; }
+  input, select, .search-field input { min-height: var(--field-height); }
   .card-context { font-size: var(--text-caption); }
   .page-panel { padding: 12px; }
   .machines-heading { padding-top: 18px; }

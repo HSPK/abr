@@ -124,14 +124,14 @@ test("first message restores the local project draft and waits for exact registr
   const { id, cwd } = await (await receipt).json();
   await expect(message).not.toBeEditable();
   await expect(message).toHaveValue("");
-  await expect(page.locator(".draft-outgoing .event-content")).toHaveText("Only after registration");
+  await expect(page.locator("#events .event.user .event-content")).toHaveText("Only after registration");
   expect(commands).toHaveLength(0);
   const sessionId = `${MACHINE}:extension:${id}`;
   expect((await request.post(`${CONTROL_URL}/session`, { headers: { authorization: `Bearer ${TEST_TOKEN}` },
     data: { id: PAYMENTS, patch: { id: sessionId, nativeSessionId: id, cwd, generation: "late", activity: "idle" } } })).ok()).toBe(true);
   await expect.poll(() => commands.length).toBe(1);
   expect(commands[0]).toMatchObject({ sessionId, generation: "late", text: "Only after registration" });
-  await expect(page.locator(".draft-outgoing")).toHaveCount(0);
+  await expect(page.getByRole("status", { name: "Starting session" })).toHaveCount(0);
 });
 
 test.describe("touch draft", () => {
@@ -145,12 +145,15 @@ test.describe("touch draft", () => {
       await expect(trigger).toHaveAttribute("aria-expanded", "true");
       await expect(page.locator(".draft-destination [aria-expanded=true]")).toHaveCount(1);
       await expect(page.locator(".select-control-content:visible")).toHaveCount(1);
+      if (id === "project") await expect(page.getByRole("combobox", { name: "Find a project" })).not.toBeFocused();
       await expect(trigger).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
       await expect(page.locator(".select-control-option:visible").first()).toHaveCSS("border-radius", "5px");
     }
     await page.screenshot({ path: info.outputPath("project-touch.png"), fullPage: true, animations: "disabled" });
     await page.getByRole("option", { name: "Home", exact: true }).tap();
     await expect(page.locator(".select-control-content:visible")).toHaveCount(0);
+    await page.locator("#draft-project").press("Enter");
+    await expect(page.getByRole("combobox", { name: "Find a project" })).toBeFocused();
   });
 
   test("first message stays editable when the model change is deferred", async ({ page, request }, info) => {
@@ -159,6 +162,7 @@ test.describe("touch draft", () => {
     await page.locator("#model-settings").tap();
     await page.locator(".model-option").filter({ hasText: "Fixture model" }).tap();
     await page.getByRole("button", { name: "Use model" }).tap();
+    await expect(page.locator("#message")).not.toBeFocused();
     const commands = [];
     await page.route("**/api/commands", async route => {
       const command = route.request().postDataJSON();
@@ -741,7 +745,7 @@ test("unavailable launch methods are not chosen as the initial default", async (
 
 test.describe("touch launch form", () => {
   test.use({ viewport: { width: 402, height: 812 }, isMobile: true, hasTouch: true });
-  test("shared tmux fields match the other controls and keep their tap areas", async ({ page, request }, info) => {
+  test("shared tmux fields match the other fields above a compact submit action", async ({ page, request }, info) => {
     await setup(page, request);
     await openLaunchDialog(page);
     const dialog = page.locator("#new-session-dialog");
@@ -765,8 +769,7 @@ test.describe("touch launch form", () => {
     const [machine, launcher, project, directory, tmux, socket, target, submit] = layout.bounds;
     for (const control of layout.bounds) {
       expect(control.font).toBeCloseTo(machine.font);
-      expect(control.height).toBeCloseTo(machine.height, 1);
-      expect(Math.round(control.height)).toBeGreaterThanOrEqual(44);
+      expect(control.height).toBeCloseTo(control === submit ? 34 : 36, 1);
       expect(control.border).toBe("0px");
     }
     expect(socket.y).toBe(target.y);

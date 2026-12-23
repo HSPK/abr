@@ -11,6 +11,7 @@ import type { TimelineController } from "../features/timeline/controller.ts";
 import type { ApplicationActions } from "./contracts.ts";
 import type { BrowserConnection, SyncChange } from "../shared/connection.ts";
 import { isNetworkConstrained } from "../shared/network-profile.ts";
+import { bindMenuInput } from "../shared/menu-pointer.ts";
 interface EventContext {
   state: RuntimeState;
   ui: UIElements;
@@ -223,6 +224,7 @@ export function bindEvents(context: EventContext) {
   });
   mobile.addEventListener("change", () => setSidebar(state.sidebarOpen));
   bindSidebarGesture(ui, setSidebar);
+  bindMenuInput();
   document.addEventListener("keydown", (event) => {
     if (event.defaultPrevented) return;
     if (event.key === "Escape" && !view.sidebar && !view.sidebarPreview && state.page === "settings" && !Object.values(view.dialogs).some(Boolean)) {

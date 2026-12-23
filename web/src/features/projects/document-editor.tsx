@@ -1,25 +1,28 @@
 import { createEffect, onCleanup, onMount } from "solid-js";
-import MarkdownIt from "markdown-it";
-import { marked } from "marked";
+import { Renderer } from "marked";
 import { baseKeymap, chainCommands, toggleMark } from "prosemirror-commands";
 import { history, redo, undo } from "prosemirror-history";
 import { InputRule, inputRules, textblockTypeInputRule, undoInputRule, wrappingInputRule } from "prosemirror-inputrules";
 import { keymap } from "prosemirror-keymap";
-import {
-  defaultMarkdownParser, defaultMarkdownSerializer, MarkdownParser, MarkdownSerializer, schema, type MarkdownSerializerState,
-} from "prosemirror-markdown";
-import { Schema, Slice, type MarkType, type Node } from "prosemirror-model";
+import { defaultMarkdownSerializer, MarkdownSerializer, schema, type MarkdownSerializerState } from "prosemirror-markdown";
+import { DOMParser, Schema, Slice, type MarkType, type Node } from "prosemirror-model";
 import { liftListItem, sinkListItem, splitListItem } from "prosemirror-schema-list";
 import { EditorState, Selection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import "prosemirror-view/style/prosemirror.css";
 import type { ImageAttachment } from "../../../../extensions/copilot/image-input.mjs";
-import { sanitizeMarkdownFragment, secureMarkdownLinks } from "../../shared/markdown-fragment.ts";
+import { markdownFragment, sanitizeMarkdownFragment, secureMarkdownLinks } from "../../shared/markdown-fragment.ts";
 import { isImageFile } from "../composer/images.ts";
 import { issueImageView, loadIssueImages, syncIssueImages } from "./issue-images.tsx";
 
+function projectMarkdown(source: string, renderer = new Renderer()) {
+  // Disabled checkbox inputs would otherwise be stripped along with their state.
+  renderer.checkbox = ({ checked }) => checked ? "[x]" : "[ ]";
+  return markdownFragment(source, { breaks: true, renderer }).fragment;
+}
+
 export function renderProjectMarkdown(host: HTMLElement, source: string) {
-  const fragment = sanitizeMarkdownFragment(marked.parse(source, { async: false, gfm: true, breaks: true }));
+  const fragment = projectMarkdown(source);
   secureMarkdownLinks(fragment);
   host.replaceChildren(fragment);
 }
@@ -106,15 +109,20 @@ const editSerializer = new MarkdownSerializer({
 export function parseFormatted(source: string) {
   // Keep source editing for GFM extensions and anything that wouldn't round-trip.
   if (/~~|^[^\S\r\n\u2028\u2029]*\|.*\||<[/!a-z]|!\[/im.test(source)) return;
-  const doc = defaultMarkdownParser.parse(source);
+  const doc = parseEditorMarkdown(source);
   return serializer.serialize(doc) === source ? doc : undefined;
 }
 
-const issueSchema = new Schema({
-  nodes: schema.spec.nodes.append({
+const editorSchema = new Schema({
+  nodes: schema.spec.nodes.update("paragraph", {
+    ...schema.nodes.paragraph.spec, parseDOM: [{ tag: "p", preserveWhitespace: true }],
+  }).append({
     image: {
       ...schema.nodes.image.spec,
       attrs: { ...schema.nodes.image.spec.attrs, attachment: { default: null } },
+      parseDOM: [{ tag: "span[data-abr-image]", getAttrs: node => ({
+        src: node.dataset.abrImage, alt: node.textContent, title: node.getAttribute("title"),
+      }) }],
       toDOM: node => ["span", node.attrs.alt || "Image"],
     },
     table: { group: "block", content: "row+", isolating: true, parseDOM: [{ tag: "table" }], toDOM: () => ["table", ["tbody", 0]] },
@@ -124,12 +132,31 @@ const issueSchema = new Schema({
   }),
   marks: schema.spec.marks.append({ strike: { parseDOM: [{ tag: "del" }], toDOM: () => ["del", 0] } }),
 });
-const tokenizer = new MarkdownIt("commonmark", { html: false }).enable(["table", "strikethrough"]);
-const issueParser = new MarkdownParser(issueSchema, tokenizer, {
-  ...defaultMarkdownParser.tokens, softbreak: { node: "hard_break" },
-  table: { block: "table" }, thead: { ignore: true }, tbody: { ignore: true },
-  tr: { block: "row" }, th: { block: "header" }, td: { block: "cell" }, s: { mark: "strike" },
-});
+const editorParser = DOMParser.fromSchema(editorSchema);
+
+// Keep source-only metadata through the sanitized DOM without ever loading an image.
+function parseEditorMarkdown(source: string) {
+  const renderer = new Renderer();
+  renderer.image = ({ href, text, title }) => {
+    const span = document.createElement("span");
+    span.dataset.abrImage = href;
+    span.textContent = text;
+    if (title) span.title = title;
+    return span.outerHTML;
+  };
+  renderer.code = ({ text, lang }) => {
+    const pre = document.createElement("pre");
+    if (lang) pre.dataset.params = lang;
+    pre.appendChild(document.createElement("code")).textContent = text;
+    return pre.outerHTML;
+  };
+  renderer.list = function (token) {
+    const html = Renderer.prototype.list.call(this, token);
+    return token.loose ? html : html.replace(">", ' data-tight="true">');
+  };
+  renderer.html = ({ text }) => renderer.text({ type: "text", raw: text, text });
+  return editorParser.parse(projectMarkdown(source, renderer));
+}
 function inlineRule(pattern: RegExp, mark: MarkType) {
   return new InputRule(pattern, (state, match, start, end) => {
     const text = match[1];
@@ -154,6 +181,11 @@ function stateFor(doc: Node, images?: ImageAttachment[]) {
         inlineRule(/\*\*([^*\n]+)\*\*$/, marks.strong),
         inlineRule(/(?<!\*)\*([^*\n]+)\*$/, marks.em),
         inlineRule(/`([^`\n]+)`$/, marks.code),
+        new InputRule(/(?<![!\\])\[[^\]\n]+\]\([^\s)]+\)$/, (state, match, start, end) => {
+          const link = parseEditorMarkdown(match[0]).firstChild;
+          if (!link?.firstChild?.marks.some(mark => mark.type === marks.link)) return null;
+          return state.tr.replaceWith(start, end, link.content);
+        }, { inCodeMark: false }),
         ...(marks.strike ? [inlineRule(/~~([^~\n]+)~~$/, marks.strike)] : []),
       ] }),
       keymap({
@@ -184,6 +216,7 @@ export function FormattedBody(props: {
   change(markdown: string, composing: boolean, images?: ImageAttachment[]): void;
   images?: ImageAttachment[];
   editorRef?(editor: EditorView): void;
+  submit?(): void;
   addImages?(files: File[], pos?: number): void;
   focus?(callback: () => void): void;
   document?: { initial: Node; parse: typeof parseFormatted; showSource(): void };
@@ -204,10 +237,10 @@ export function FormattedBody(props: {
       return true;
     }
     const editor = new EditorView({ mount: host }, {
-      state: stateFor(documentMode?.initial ?? issueParser.parse(source), images),
+      state: stateFor(documentMode?.initial ?? parseEditorMarkdown(source), images),
       editable: () => !initialLocked,
       attributes: state => ({
-        class: "project-markdown", role: "textbox", "aria-label": props.label, "aria-multiline": "true",
+        class: "project-markdown", role: "textbox", "aria-label": props.label, "aria-multiline": "true", autocomplete: "off",
         "data-placeholder": props.placeholder,
         "data-empty": String(state.doc.childCount === 1 && state.doc.firstChild?.type === state.schema.nodes.paragraph && !state.doc.firstChild.content.size),
       }),
@@ -234,11 +267,16 @@ export function FormattedBody(props: {
         container.append(sanitizeMarkdownFragment(html));
         return container.innerHTML;
       },
+      handleKeyDown(view, event) {
+        if (!props.submit || event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.isComposing || view.composing) return false;
+        props.submit();
+        return true;
+      },
       handlePaste(view, event) {
         const data = event.clipboardData;
         const text = data?.getData("text/plain");
         if (!text || data?.getData("text/html") || view.state.selection.$from.parent.type.spec.code) return false;
-        const content = (documentMode ? parseFormatted(text) : issueParser.parse(text))?.content;
+        const content = (documentMode ? parseFormatted(text) : parseEditorMarkdown(text))?.content;
         if (!content) return false;
         const slice = view.state.doc.content.size > 2 || view.state.doc.textContent ? Slice.maxOpen(content) : new Slice(content, 0, 0);
         view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView());
@@ -268,7 +306,7 @@ export function FormattedBody(props: {
     createEffect(() => {
       const next = props.value;
       if (next === source && props.images === images) return;
-      const doc = documentMode ? documentMode.parse(next) : issueParser.parse(next);
+      const doc = documentMode ? documentMode.parse(next) : parseEditorMarkdown(next);
       if (!doc) { documentMode?.showSource(); return; }
       source = next;
       images = props.images;

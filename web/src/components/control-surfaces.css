@@ -42,7 +42,7 @@
   border-radius: calc(var(--radius) - 3px) !important;
 }
 @media (any-pointer: coarse), (max-width: 820px) {
-  :root { --field-height: 44px; --menu-row-height: 44px; }
+  :root { --menu-row-height: var(--field-height); }
 }
 
 .context-menu, .select-control-content {

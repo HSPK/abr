@@ -5,6 +5,7 @@ import { Button, Icon } from "../../components/index.ts";
 import { InventoryRow } from "../../components/inventory.tsx";
 import { commandId } from "../../shared/command-id.ts";
 import { sameOrder, startMilestoneDrag } from "../../shared/inventory-reorder.ts";
+import { FormattedBody } from "./document-editor.tsx";
 import { issueProgress } from "./issues-model.ts";
 import { TargetDate } from "./plan-facts.tsx";
 import { PlanSection } from "./plan-section.tsx";
@@ -139,7 +140,8 @@ function MilestoneRow(props: PlanningProps & {
   let base = props.item;
   // A later queued edit may still be displaying our optimistic value when a write fails.
   const problem = () => !failed() ? undefined : same(base, props.item) ? "failed" : "changed";
-  let title!: HTMLTextAreaElement, description!: HTMLTextAreaElement, trigger: HTMLButtonElement | undefined;
+  const tooLong = createMemo(() => (value().description?.trim().length ?? 0) > 4096);
+  let title!: HTMLTextAreaElement, description!: HTMLElement, trigger: HTMLButtonElement | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
   if (creating()) createEffect(on(() => creating() && view.projectRoute, route => {
@@ -165,7 +167,7 @@ function MilestoneRow(props: PlanningProps & {
   function close() {
     if (removing()) return;
     if (confirm()) { setConfirm(undefined); return; }
-    if (!value().title.trim()) {
+    if (!value().title.trim() || tooLong()) {
       if (props.item || value().description || value().targetDate || writing()) {
         setConfirm("discard");
         return;
@@ -191,7 +193,7 @@ function MilestoneRow(props: PlanningProps & {
   async function commit() {
     setQueued(false);
     const snapshot = draft();
-    if (!snapshot?.title.trim()) return;
+    if (!snapshot?.title.trim() || tooLong()) return;
     // On navigation the last keystrokes can follow an optimistic write still in flight.
     const expected = writing() ?? base;
     const current = props.plan.milestones.find(item => item.id === props.id);
@@ -251,7 +253,7 @@ function MilestoneRow(props: PlanningProps & {
         <MilestoneDate item={value()} compact={view.compact} disabled={props.disabled || !props.item || !!problem()}
           change={targetDate => edit({ targetDate })} />
         <Button class="inventory-row plan-milestone-progress" aria-label={`View issues for ${value().title}`} disabled={!props.item}
-          title={`View issues for ${value().title}`} onClick={event => { if (!props.order.suppress(event)) props.filterMilestone(props.id); }}>
+          onClick={event => { if (!props.order.suppress(event)) props.filterMilestone(props.id); }}>
           <MilestoneStats progress={progress()} />
         </Button>
       </div>
@@ -266,7 +268,7 @@ function MilestoneRow(props: PlanningProps & {
     const descriptionValue = createMemo(() => value().description ?? "");
     onCleanup(guardHistory(() => {
       if (removing()) return false;
-      if (!draft() || value().title.trim() && !problem()) return true;
+      if (!draft() || value().title.trim() && !tooLong() && !problem()) return true;
       return window.confirm("Leave this milestone with unsaved changes?");
     }));
     onMount(() => {
@@ -320,10 +322,10 @@ function MilestoneRow(props: PlanningProps & {
                 if (draft() && !problem()) queue(0);
                 description.focus();
               }} />
-            <textarea ref={description} aria-label="Milestone description" placeholder="Describe the outcome…" autocomplete="off"
-              rows={2} maxLength={4096} value={descriptionValue()}
-              onInput={event => edit({ description: event.currentTarget.value }, event.isComposing)}
-              onCompositionEnd={() => queue()} />
+            <FormattedBody label="Milestone description" placeholder="Describe the outcome…" locked={false}
+              value={descriptionValue()} editorRef={view => { description = view.dom; }}
+              change={(description, composing) => edit({ description }, composing)} />
+            <Show when={tooLong()}><p class="project-problem" role="alert">Shorten the description to 4,096 Markdown characters.</p></Show>
             <div class="milestone-actions plan-actions">
               <TargetDate label="Milestone target date" value={value().targetDate}
                 change={date => edit({ targetDate: date || undefined })} />

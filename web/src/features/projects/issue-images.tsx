@@ -101,7 +101,7 @@ export const issueImageView: NodeViewConstructor = (node, view, getPos) => {
       <img src={url} alt={alt() || image.name || "Issue image"} draggable={false} />
     </a>
     <Button class="button icon-button" aria-label={`Remove image ${src().slice("abr-image:".length)}`}
-      title="Remove image" onClick={event => {
+      onClick={event => {
         event.preventDefault();
         const pos = getPos();
         if (!view.editable || pos === undefined) return;

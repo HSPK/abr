@@ -90,7 +90,8 @@
 @media (any-pointer: coarse), (max-width: 820px) {
   .interaction-heading, .interaction-picker { padding-inline: 10px; }
   .interaction-body { padding: 10px; }
-  .interaction-actions .button { min-height: var(--field-height); }
-  .interaction-field textarea { font-size: var(--text-input); }
-  .interaction-slot .interaction-field :is(input[type="text"], textarea):focus { font-size: var(--text-input); }
+  .interaction-actions { align-items: center; }
+  .interaction-actions .button { min-height: var(--button-height); }
+  .interaction-actions .button.compact { min-height: var(--compact-button-height); }
+  .interaction-slot .interaction-field :is(input[type="text"], textarea) { font-size: var(--text-input); }
 }

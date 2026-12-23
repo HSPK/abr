@@ -1,5 +1,16 @@
 import { onCleanup } from "solid-js";
 
+let touch = false;
+
+export function bindMenuInput() {
+  document.addEventListener("pointerdown", event => { touch = event.pointerType === "touch"; }, true);
+  document.addEventListener("keydown", () => { touch = false; }, true);
+}
+
+export function shouldFocusMenuInput() {
+  return !touch;
+}
+
 // Keep Kobalte's keyboard/focus model, but do not refocus the same row or bounce
 // through the menu container when the pointer moves directly to its next item.
 export function stabilizeMenuPointer(content: HTMLElement) {

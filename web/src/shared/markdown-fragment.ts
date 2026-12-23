@@ -1,5 +1,25 @@
 import DOMPurify from "dompurify";
+import { Marked, type MarkedExtension, type Renderer } from "marked";
 import { localFileReference } from "../../../src/protocol/local-report-protocol.ts";
+
+const parser = new Marked();
+
+interface MarkdownOptions {
+  breaks?: boolean;
+  extension?: MarkedExtension;
+  renderer?: Renderer;
+}
+
+// Only the sandboxed file preview sanitizes the whole document in its own window.
+export function markdownHtml(source: string, { breaks, extension, renderer }: MarkdownOptions = {}) {
+  const engine = extension ? new Marked(extension) : parser;
+  return engine.parse(source, { async: false, gfm: true, breaks, renderer });
+}
+
+export function markdownFragment(source: string, options?: MarkdownOptions) {
+  const html = markdownHtml(source, options);
+  return { fragment: sanitizeMarkdownFragment(html), htmlLength: html.length };
+}
 
 export function sanitizeMarkdownFragment(html: string) {
   return DOMPurify.sanitize(html, {
@@ -20,7 +40,7 @@ export function secureMarkdownLinks(fragment: DocumentFragment, localLink?: (hre
         if (!open) { anchor.replaceWith(document.createTextNode(anchor.textContent ?? "")); continue; }
         anchor.href = "#";
         anchor.classList.add("local-report-link");
-        anchor.title = `Open in file browser: ${local.path}`;
+        anchor.title = local.path;
         anchor.addEventListener("click", event => { event.preventDefault(); open(); });
         continue;
       }

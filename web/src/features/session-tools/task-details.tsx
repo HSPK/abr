@@ -59,7 +59,7 @@ export function TaskDetails(props: { task: BackgroundTask; actions: () => Applic
     <Show when={detail()}>{data => <>
       <div class="background-field">Command
         <Show when={data().command?.text && !data().command?.truncated}>
-          <Button class="button icon-button" aria-label={copied() ? "Command copied" : "Copy command"} title="Copy command"
+          <Button class="button icon-button" aria-label={copied() ? "Command copied" : "Copy command"}
             onClick={() => void copy(data().command!.text)}><Icon name={copied() ? "check" : "copy"} /></Button>
         </Show>
       </div>

@@ -24,6 +24,25 @@ async function open(page) {
   await expect(page.getByRole("region", { name: "Context composition", exact: true })).toBeVisible();
 }
 
+test.describe("wide touch search", () => {
+  test.use({ viewport: { width: 1194, height: 834 }, isMobile: true, hasTouch: true });
+  test("model and context searches keep their input size on focus", async ({ page, request }) => {
+    await login(page, request);
+    await page.locator("#model-settings").tap();
+    async function checkSearch(name) {
+      const search = page.getByRole("searchbox", { name });
+      await expect(search).toHaveCSS("font-size", "16px");
+      await search.tap();
+      await expect(search).toBeFocused();
+      await expect(search).toHaveCSS("font-size", "16px");
+    }
+    await checkSearch("Search models");
+    await page.locator("#usage-toggle").tap();
+    await page.getByRole("button", { name: "View context composition" }).tap();
+    await checkSearch("Search context sources");
+  });
+});
+
 for (const width of [1440, 390, 320]) test(`Usage replaces its contents with context composition in place at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page, request);

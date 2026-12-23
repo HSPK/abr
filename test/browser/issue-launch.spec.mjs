@@ -11,11 +11,16 @@ const issue = { id: 1, title, description, priority: "High", status: "Todo", lab
   sessionIds: [], relations: [], activity: [] };
 const project = async request => (await request.get(url, { headers })).json();
 const sessionId = launch => `${MACHINE}:extension:${launch.id}`;
-const initialDraft = `Work on abr issue PAYMENTS-1: ${title}\n\n${description}`;
+const draftHeader = `Work on abr issue PAYMENTS-1: ${title}
 
-async function start(page, request, { receipt, firstError, assign, images } = {}) {
+Machine: ${MACHINE}
+Project: ${cwd}
+Issue: PAYMENTS-1`;
+const initialDraft = `${draftHeader}\n\n${description}`;
+
+async function start(page, request, { receipt, firstError, assign, images, plan, expectedDraft = initialDraft } = {}) {
   expect((await request.post(`${CONTROL_URL}/reset`, { headers, data: {} })).ok()).toBe(true);
-  const data = { ...await project(request), plan: { nextIssue: 2, issues: [{ ...issue, images }], milestones: [], updates: [], resources: [] } };
+  const data = { ...await project(request), plan: plan ?? { nextIssue: 2, issues: [{ ...issue, images }], milestones: [], updates: [], resources: [] } };
   expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
   const starts = [];
   await page.route("**/api/machines/*/workspace", async route => {
@@ -53,8 +58,7 @@ async function start(page, request, { receipt, firstError, assign, images } = {}
   await page.getByRole("button", { name: "Start session", exact: true }).click();
   await expect(page.locator("#new-session-dialog")).toBeHidden();
   await expect(page.locator("#sessions-page")).toBeVisible();
-  if (images) await expect(page.locator("#message-rich")).toContainText(description.split("\n")[0]);
-  else await expect(page.locator("#message")).toHaveValue(initialDraft);
+  await expect(page.locator("#message")).toHaveValue(expectedDraft);
   expect(await commands(request)).toEqual([]);
   expect(starts).toEqual([]);
   await expect(page.getByRole("group", { name: "Session destination" })).toHaveCount(0);
@@ -72,15 +76,15 @@ async function submit(page, starts) {
 const commands = async request => (await (await request.post(`${CONTROL_URL}/commands`, { headers })).json()).commands;
 
 async function openAssignmentRow(page) {
-  const assign = page.getByRole("combobox", { name: "Assign session" });
+  const assign = page.getByRole("button", { name: "Assign session" });
   const start = page.getByRole("button", { name: "Start session", exact: true });
   await expect(assign).toBeVisible();
-  const box = await assign.locator("..").boundingBox();
+  const box = await assign.boundingBox();
   const plus = await start.boundingBox();
   expect(plus.x - box.x - box.width).toBeCloseTo(6, 0);
   expect(plus.height).toBe(box.height);
   expect(plus.width).toBeGreaterThan(plus.height);
-  await expect(start).toHaveCSS("border-radius", await assign.locator("..").evaluate(el => getComputedStyle(el).borderRadius));
+  await expect(start).toHaveCSS("border-radius", await assign.evaluate(el => getComputedStyle(el).borderRadius));
   await expect(assign).toHaveCSS("cursor", "default");
   await expect(start).toHaveCSS("cursor", "default");
   await assign.click();
@@ -107,7 +111,7 @@ test("assigning opens a floating agent without sending the issue or replacing ei
   await expect(pill).toHaveAttribute("aria-expanded", "true");
   await pill.click();
   await expect(page.locator("#sessions-page")).toBeHidden();
-  await expect(comment).toHaveValue("Unfinished edit");
+  await expect(comment).toHaveText("Unfinished edit");
   await expect(page.getByRole("button", { name: "Start session" })).toBeHidden();
   await expect(pill).toHaveAttribute("aria-expanded", "false");
   const title = await editor.boundingBox();
@@ -150,7 +154,7 @@ test("assigning opens a floating agent without sending the issue or replacing ei
   await expect(page.locator("#issue-detail")).toBeFocused();
   await expect(page.locator("#project-issue-header .issue-symbol")).toHaveAttribute("data-status", "In review");
   await expect(page).toHaveURL(/\/i\/1$/);
-  await expect(comment).toHaveValue("Unfinished edit");
+  await expect(comment).toHaveText("Unfinished edit");
   await expect(crumb).toHaveCount(0);
   expect(await window.boundingBox()).toEqual(floating);
   await expect(page.locator("#message")).toHaveValue("Keep my other draft");
@@ -161,7 +165,7 @@ test("assigning opens a floating agent without sending the issue or replacing ei
   await page.keyboard.press("Escape");
   await expect(window).toBeHidden();
   await expect(pill).toBeFocused();
-  await expect(comment).toHaveValue("Unfinished edit");
+  await expect(comment).toHaveText("Unfinished edit");
   await pill.click();
   await comment.fill("");
   await expect(page.locator("#message")).toHaveValue("Keep my other draft");
@@ -383,7 +387,7 @@ test("switching workspaces restores the exact issue session unless it was unlink
   data.plan.issues[0].sessionIds = [];
   expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
   await group.locator(".project-open").click();
-  await expect(page.getByRole("combobox", { name: "Assign session" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Assign session" })).toBeVisible();
   await expect(panel).toBeHidden();
   expect(await commands(request)).toEqual([]);
 });
@@ -446,6 +450,17 @@ test.describe("touch session resize", () => {
   test("dragging the upper edge preserves the composer and clamps to a shorter screen", async ({ page, request }, info) => {
     await start(page, request, { assign: true });
     const panel = page.locator("#sessions-page");
+    const input = panel.locator("#message");
+    await expect(input).not.toBeFocused();
+    for (const field of [input, panel.locator("#message-rich")]) {
+      await expect(field).toHaveCSS("font-size", "16px");
+      await expect(field).toHaveCSS("zoom", "1");
+    }
+    const bounds = await input.boundingBox();
+    await input.tap();
+    await page.keyboard.insertText(" typing");
+    await expect(input).toBeFocused();
+    expect(await input.boundingBox()).toEqual(bounds);
     const top = panel.getByRole("separator", { name: "Resize session window height" });
     const grip = await top.boundingBox(), initial = await panel.boundingBox();
     const touch = await page.context().newCDPSession(page);
@@ -490,6 +505,7 @@ test("the issue chat launches on first send and delivers the edited message only
   const starts = await start(page, request);
   await expect(page.locator(".conversation-status")).toBeHidden();
   const message = page.locator("#message");
+  await expect(message).not.toBeFocused();
   await page.screenshot({ path: info.outputPath("issue-prefilled-mobile.png"), animations: "disabled", fullPage: true });
   await message.fill("My edited first message");
   expect(await commands(request)).toEqual([]);
@@ -516,12 +532,7 @@ test("the issue chat launches on first send and delivers the edited message only
   const floating = await window.boundingBox();
   const form = await composer.boundingBox();
   expect(floating.y + floating.height - form.y - form.height).toBeCloseTo(form.x - floating.x, 0);
-  const titleSize = await window.locator(".conversation-heading h1").evaluate(el => parseFloat(getComputedStyle(el).fontSize));
-  const inputSize = await input.evaluate(el => {
-    const style = getComputedStyle(el);
-    return parseFloat(style.fontSize) * parseFloat(style.zoom);
-  });
-  expect(inputSize).toBeCloseTo(titleSize);
+  await expect(input).toHaveCSS("font-size", "16px");
   await expect(composer.locator("#input-mode")).toHaveCSS("height", "44px");
   await page.screenshot({ path: info.outputPath("issue-agent-mobile.png"), animations: "disabled", fullPage: true });
   await input.fill("Follow-up ".repeat(12));
@@ -538,7 +549,7 @@ test("the issue chat launches on first send and delivers the edited message only
   await expect(window.getByRole("button", { name: title, exact: true })).toBeVisible();
   await expect(window.locator(".conversation-heading h1")).toHaveAccessibleName("Issue session");
   await page.screenshot({ path: info.outputPath("issue-agent-expanded-mobile.png"), animations: "disabled" });
-  expect((await composer.boundingBox()).height).toBeGreaterThan(form.height);
+  expect((await composer.boundingBox()).height).toBe(form.height);
   expect(await composer.evaluate(el => innerHeight - el.getBoundingClientRect().bottom)).toBe(34);
   await window.getByLabel("Restore session window").click();
   await expect(page.locator("#issue-title")).toBeVisible();
@@ -555,6 +566,20 @@ test("the issue chat launches on first send and delivers the edited message only
   expect(await commands(request)).toMatchObject([
     { sessionId: sessionId(launch), generation: "issue-launch", text: "My edited first message" },
   ]);
+});
+
+for (const override of [false, true]) test(`issue agent draft includes the parent and ${override ? "overridden" : "inherited"} milestone`, async ({ page, request }, info) => {
+  const milestones = ["Beta", "Follow-up"].map(title => ({ id: crypto.randomUUID(), title }));
+  const child = { ...issue, parentId: 2, milestoneId: override ? milestones[1].id : undefined, description: "" };
+  const parent = { ...issue, id: 2, title: "Checkout", milestoneId: milestones[0].id };
+  const plan = { nextIssue: 3, issues: [child, parent], milestones, resources: [], updates: [] };
+  const expectedDraft = `${draftHeader}\nParent: PAYMENTS-2 — Checkout\nMilestone: ${override ? "Follow-up" : "Beta"}`;
+  const starts = await start(page, request, { plan, expectedDraft });
+  await page.screenshot({ path: info.outputPath("issue-context.png"), animations: "disabled", fullPage: true });
+  const launch = await submit(page, starts);
+  await register(request, launch);
+  await expect.poll(() => commands(request)).toMatchObject([{ sessionId: sessionId(launch), text: expectedDraft }]);
+  expect((await project(request)).plan.issues.map(row => row.sessionIds)).toEqual([[sessionId(launch)], []]);
 });
 
 test("issue chat loads a saved default before launch and corrects a different registered model before sending", async ({ page, request }) => {
@@ -618,18 +643,46 @@ test("an issue changed while starting does not replace the submitted message", a
   await expect.poll(() => commands(request)).toMatchObject([{ sessionId: sessionId(launch), text: "My scope" }]);
 });
 
+const attachment = { name: "issue.png", mimeType: "image/png",
+  data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" };
+
 test("issue images stay attached to the chat draft through session registration", async ({ page, request }) => {
-  const attachment = { name: "issue.png", mimeType: "image/png",
-    data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" };
-  const starts = await start(page, request, { images: [attachment] });
+  const expectedDraft = `${initialDraft}\n\n[Image](abr-image:issue.png)`;
+  const starts = await start(page, request, { images: [attachment], expectedDraft });
   const image = page.locator("#message-rich img");
   await expect(image).toBeVisible();
   const launch = await submit(page, starts);
+  await expect(page.locator("#events .event.user .message-picture img")).toHaveAttribute("alt", attachment.name);
+  await expect(image).toBeHidden();
   expect(await commands(request)).toEqual([]);
   await register(request, launch);
   await expect.poll(() => commands(request)).toMatchObject([
-    { sessionId: sessionId(launch), text: expect.stringContaining(initialDraft), attachments: [attachment] },
+    { sessionId: sessionId(launch), text: expectedDraft, attachments: [attachment] },
   ]);
+});
+
+test("issue handoff keeps inline images in context and appends only unplaced attachments", async ({ page, request }, info) => {
+  const milestone = { id: crypto.randomUUID(), title: "Beta" };
+  const parent = { ...issue, id: 2, title: "Checkout", milestoneId: milestone.id };
+  const extra = { ...attachment, name: "Extra image.png" };
+  const example = "`![first](abr-image:2)`";
+  const child = { ...issue, parentId: 2, images: [attachment, attachment, extra],
+    description: `${example}\n\nBefore![first](abr-image:2)After\n\n**Compare** ![second](abr-image:1) with ![again](abr-image:2).` };
+  const plan = { nextIssue: 3, issues: [child, parent], milestones: [milestone], resources: [], updates: [] };
+  const first = "[Image](abr-image:Image%202)";
+  const expectedDraft = `${draftHeader}\nParent: PAYMENTS-2 — Checkout\nMilestone: Beta\n\n${example}` +
+    `\n\nBefore${first}After\n\n**Compare** [Image](abr-image:issue.png) with ${first}.\n\n[Image](abr-image:Extra%20image.png)`;
+  const starts = await start(page, request, { plan, expectedDraft });
+  const editor = page.locator("#message-rich");
+  await expect(editor.getByRole("img")).toHaveCount(4);
+  await editor.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await page.screenshot({ path: info.outputPath("issue-inline-draft.png"), animations: "disabled", fullPage: true });
+  const launch = await submit(page, starts);
+  await register(request, launch);
+  await expect.poll(() => commands(request)).toMatchObject([{
+    sessionId: sessionId(launch), text: expectedDraft, attachments: [{ ...attachment, name: "Image 2" }, attachment, extra],
+  }]);
+  expect((await project(request)).plan.issues[0].description).toBe(child.description);
 });
 
 async function register(request, launch, directory = cwd) {

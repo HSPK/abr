@@ -1,6 +1,6 @@
 {
   "name": "agent-bridge",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "Non-invasive Copilot session bridge",
   "type": "module",
   "private": true,
@@ -56,7 +56,6 @@
     "commander": "^14.0.0",
     "dompurify": "^3.2.6",
     "katex": "^0.19.1",
-    "markdown-it": "^15.1.1",
     "marked": "^16.0.0",
     "node-pty": "^1.1.0",
     "prosemirror-commands": "^1.7.2",

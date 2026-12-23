@@ -6,19 +6,36 @@ import { emptyProjectPlan, issueKey, projectPlanSchema, type Project, type Proje
 import { closeDialog, dialogOpen, guardHistory, openDialog, view } from "../../app/state.ts";
 import { Button, Icon, Modal } from "../../components/index.ts";
 import { Picker } from "../../components/select-control.tsx";
+import { sortByHistory } from "../../domain/session-recency.ts";
 import { projectChoices } from "../sessions/project-choices.tsx";
 import { sessionChoice } from "../sessions/session-choice.tsx";
 import { sameOrder } from "../../shared/inventory-reorder.ts";
 import { failureMessage, RequestFailure } from "../../shared/request.ts";
 import { resolveId } from "../../shared/short-id.ts";
 import type { ProjectRequest } from "./client.ts";
-import { issueChoice, IssueDescription, IssueLabelInput, IssueMenus, IssueMilestone } from "./issues-fields.tsx";
+import { issueChoice, IssueDescription, IssueLabelInput, IssueMenus, IssueMilestone, parentChoices } from "./issues-fields.tsx";
 import { IssueMore, type IssueDraft } from "./issue-more.tsx";
 import { issueIndex, recordActivity } from "./issues-model.ts";
 import type { PlanningProps } from "./plan.ts";
 import "./issue-create.css";
 
 const key = (target: ProjectTarget) => projectKey(target.machineId, target.cwd);
+
+export function IssueConfirmation(props: {
+  id: string; title: string; description: string; action: string;
+  busy?: boolean; disabled?: boolean; confirm(): void; cancel(): void;
+}) {
+  onCleanup(() => closeDialog(props.id));
+  const cancel = () => { if (!props.busy) props.cancel(); };
+  return <Modal id={props.id} class="issue-discard" title={props.title} hideCloseButton
+    initialFocus={`${props.id}-cancel`} onRequestClose={cancel}>
+    <Dialog.Description>{props.description}</Dialog.Description>
+    <footer>
+      <Button class="button issue-danger" disabled={props.busy || props.disabled} onClick={props.confirm}>{props.action}</Button>
+      <Button id={`${props.id}-cancel`} class="button secondary" disabled={props.busy} onClick={cancel}>Cancel</Button>
+    </footer>
+  </Modal>;
+}
 
 export function CreateIssue(props: {
   target: ProjectTarget;
@@ -90,7 +107,6 @@ export function CreateIssue(props: {
   });
   onCleanup(() => {
     disposed = true;
-    closeDialog(discardDialog);
     if (!inline) closeDialog(dialog);
   });
   createEffect(on([destination, retry], ([id]) => {
@@ -132,7 +148,7 @@ export function CreateIssue(props: {
   }, [], { equals: sameOrder });
   const sessions = createMemo(() => {
     const id = destination();
-    if (sessionOpen()) return view.inventorySessions.filter(row => key(row) === id).map(sessionChoice);
+    if (sessionOpen()) return sortByHistory(view.inventorySessions.filter(row => key(row) === id)).map(sessionChoice);
     const selected = draft.sessionIds;
     if (!selected.length) return [];
     if (selected.length === 1) {
@@ -258,7 +274,7 @@ export function CreateIssue(props: {
   const parent = createMemo(() => draft.parentId ? issueIndex(issues()).byId.get(draft.parentId) : undefined);
   const parents = createMemo(() => {
     const target = project() ?? props.target;
-    if (parentOpen()) return issues().filter(issue => !issue.parentId).map(issue => issueChoice(target, issue));
+    if (parentOpen()) return parentChoices(target, issues());
     const selected = parent();
     return selected ? [issueChoice(target, selected)] : [];
   });
@@ -268,17 +284,11 @@ export function CreateIssue(props: {
       value={draft.sessionIds[0]} disabled={saving() || !!props.current} options={sessions()} onOpenChange={setSessionOpen}
       onChange={id => edit({ sessionIds: id ? [id] : [] })} />;
   const attach = () =>
-    <Button class="button chip icon-button" aria-label={inline ? "Add sub-issue images" : "Add issue images"} title="Add images"
+    <Button class="button chip icon-button" aria-label={inline ? "Add sub-issue images" : "Add issue images"}
       disabled={saving() || preparing()} onClick={() => picker.click()}><Icon name="paperclip" /></Button>;
   const confirmDiscard = () =>
-    <Modal id={discardDialog} class="issue-discard" title="Discard unsaved edits?" hideCloseButton
-      initialFocus={`${discardDialog}-cancel`} onRequestClose={cancelDiscard}>
-      <Dialog.Description>You won't be able to recover these changes.</Dialog.Description>
-      <footer>
-        <Button class="button issue-danger" onClick={props.close}>Discard</Button>
-        <Button id={`${discardDialog}-cancel`} class="button secondary" onClick={cancelDiscard}>Cancel</Button>
-      </footer>
-    </Modal>;
+    <IssueConfirmation id={discardDialog} title="Discard unsaved edits?" action="Discard"
+      description="You won't be able to recover these changes." confirm={props.close} cancel={cancelDiscard} />;
   const fields = () =>
     <div class="issue-detail issue-draft" inert={discard()} onKeyDown={event => {
       if (event.isComposing || event.defaultPrevented || event.target.closest("[aria-expanded=true]")) return;

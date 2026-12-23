@@ -181,7 +181,7 @@
   --menu-row-height: 32px;
 }
 @media (any-pointer: coarse), (max-width: 820px) {
-  .select-control-content:is(.project-health-options, .issue-options) { --menu-row-height: 40px; }
+  .select-control-content:is(.project-health-options, .issue-options) { --menu-row-height: inherit; }
 }
 .project-document-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-values :is(.project-inline, .project-web-link) { flex: none; }
@@ -249,7 +249,7 @@
 @media (max-width: 820px) {
   .modal.plan-dialog.plan-drawer { width: 100%; border: 0; padding-left: var(--canvas-left); }
   .plan-drawer .modal-heading { padding: 2px 6px 2px 18px; }
-  .plan-drawer .modal-heading .button.primary { min-height: 34px; }
+  .plan-drawer .modal-heading .button.primary { min-height: var(--button-height); }
   .plan-drawer > .issue-detail { padding: 10px 18px 28px; }
 }
 :is(.project-page, .plan-dialog) :is(textarea, input.inline-text, .plan-editor input) { background: transparent; }

@@ -42,5 +42,5 @@ label.issue-option { display: flex; justify-content: space-between; gap: 8px; fo
 .issue-option input[role="switch"] { flex: none; }
 .issue-options-panel .context-separator { margin: 7px -10px; }
 @media (any-pointer: coarse), (max-width: 820px) {
-  .context-menu.issue-options-panel { --option-height: 40px; }
+  .context-menu.issue-options-panel { --option-height: var(--field-height); }
 }

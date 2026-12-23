@@ -316,7 +316,7 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
     expect(gaps).toEqual({ headers: metrics.map(row => [row.height, 6]), rows: [1, 1], projects: 2, sections: [8, 8] });
     const settings = page.locator("#workspace-menu-toggle");
     await expect(settings).toHaveAccessibleName("Settings");
-    await expect(settings).toHaveAttribute("title", "Settings");
+    await expect(settings).not.toHaveAttribute("title");
     await expect(settings).toHaveText("");
     await expect(settings).toHaveCSS("color", palette.label);
     const icon = await settings.locator("svg").boundingBox();

@@ -173,20 +173,23 @@ export function ProjectPage(props: SessionListProps & {
     }</Show>
     <header class="panel-header project-header" hidden={Boolean(editor())}>
       <Show when={first()}>{session => <>
-        <div class="project-crumb-host">
-          <Show when={session().cwd} fallback={<>
-            <span class="project-emblem"><ProjectMark icon={appearance().icon} /></span>
-            <h1 id="project-heading" tabIndex="-1">{title()}</h1>
-          </>}>
-            <h1 class="project-header-title" id="project-heading" tabIndex="-1">
-              <ProjectCrumb session={session()} open={id => {
-                props.actions.openProject(id);
-                showContent();
-              }} />
-            </h1>
-          </Show>
+        <div class="project-trail">
+          <div class="project-crumb-host">
+            <Show when={session().cwd} fallback={<>
+              <span class="project-emblem"><ProjectMark icon={appearance().icon} /></span>
+              <h1 id="project-heading" tabIndex="-1">{title()}</h1>
+            </>}>
+              <h1 class="project-header-title" id="project-heading" tabIndex="-1">
+                <ProjectCrumb session={session()} open={id => {
+                  props.actions.openProject(id);
+                  showContent();
+                }} />
+              </h1>
+            </Show>
+          </div>
+          <div id="project-issue-header" class="issue-header-host" />
         </div>
-        <div id="project-issue-header" class="issue-header-host" />
+        <div id="project-issue-actions" />
       </>}</Show>
     </header>
     <Show when={first()} fallback={<h1 class="project-empty" id="project-heading" tabIndex="-1">This project is no longer available.</h1>}>{session =>
@@ -200,7 +203,7 @@ export function ProjectPage(props: SessionListProps & {
             <For each={projectTabs}>{item => <Tabs.Trigger class="button chip" value={item}>{item}</Tabs.Trigger>}</For>
           </Tabs.List>
           <div class="project-view-actions plan-actions" ref={toolbar} hidden={tab() === "Activity"} />
-          <Button class="button chip icon-button project-insights-toggle" aria-label="Project insights" title="Project insights"
+          <Button class="button chip icon-button project-insights-toggle" aria-label="Project insights"
             aria-expanded={insights()} aria-controls="issue-insights" onClick={() => setInsights(!insights())}>
             <Icon name="sidebar" />
           </Button>

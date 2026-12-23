@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { basename, dirname } from "node:path";
+import { randomUUID } from "node:crypto";
+import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -8,12 +9,41 @@ import { owningService, type ServiceName } from "../cli/services.js";
 
 const run = promisify(execFile);
 const control = (...args: string[]) => run("systemctl", ["--user", ...args], { timeout: 30000 });
-async function replace(file: string, content: string) {
-  await writeFile(`${file}.tmp`, content, { mode: 0o600 });
-  await rename(`${file}.tmp`, file);
+async function replace(file: string, content: string | Buffer) {
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, content, { mode: 0o600, flag: "wx" });
+    await rename(temporary, file);
+  } finally {
+    await rm(temporary, { force: true });
+  }
 }
 
-export async function switchRuntime(file: string, content: string, restart: () => Promise<void>, verify: () => Promise<void>) {
+interface SkillUpdate { runtime: string; copilotHome: string }
+
+async function updateInstalledSkill({ runtime, copilotHome }: SkillUpdate) {
+  const directory = join(copilotHome, "skills", "abr");
+  const path = join(directory, "SKILL.md");
+  try {
+    if (!(await lstat(dirname(directory))).isDirectory() || !(await lstat(directory)).isDirectory()) return;
+    const installed = await lstat(path);
+    if (!installed.isFile()) return;
+    const previous = await readFile(new URL("../../docs/skills/abr/SKILL.md", import.meta.url));
+    const next = await readFile(join(runtime, "docs", "skills", "abr", "SKILL.md"));
+    if (previous.equals(next)) return;
+    if (installed.size !== previous.length || !(await readFile(path)).equals(previous)) {
+      console.warn("[abr-update] Skipping abr skill: installed copy differs from the previous bundle.");
+      return;
+    }
+    await replace(path, next);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
+    throw error;
+  }
+}
+
+export async function switchRuntime(file: string, content: string, restart: () => Promise<void>, verify: () => Promise<void>,
+  skill?: SkillUpdate) {
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
   const previous = await readFile(file, "utf8").catch(error => {
     if (error.code === "ENOENT") return null;
@@ -29,9 +59,12 @@ export async function switchRuntime(file: string, content: string, restart: () =
     await restart();
     throw error;
   }
+  // A local skill failure must not roll back a healthy service.
+  if (skill) await updateInstalledSkill(skill).catch(error => console.warn("[abr-update] Could not update the abr skill:", error));
 }
 
-async function activate(name: ServiceName, pid: number, file: string, content: string, url: string, version: string) {
+async function activate(name: ServiceName, pid: number, file: string, content: string, url: string, version: string,
+  skill?: SkillUpdate) {
   const unit = await owningService(await readFile(`/proc/${pid}/cgroup`, "utf8"), pid);
   if (!unit || basename(dirname(file)) !== `${unit}.d`) {
     throw new Error("Service changed before restart.");
@@ -48,12 +81,13 @@ async function activate(name: ServiceName, pid: number, file: string, content: s
       if (health.service === `abr-${name}` && health.version === version && health.status === "ok") return;
     }
     throw new Error("New runtime failed its health check; restoring previous service.");
-  });
+  }, skill);
 }
 
 // The transient unit must outlive the service whose cgroup systemd stops.
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const [name, pid, file, content, url, version] = process.argv.slice(2);
+  const [name, pid, file, content, url, version, runtime, copilotHome] = process.argv.slice(2);
   if ((name !== "server" && name !== "daemon") || !file || !content || !url || !version) throw new Error("Invalid update arguments");
-  await activate(name, Number(pid), file, content, url, version);
+  const skill = name === "daemon" && runtime && copilotHome ? { runtime, copilotHome } : undefined;
+  await activate(name, Number(pid), file, content, url, version, skill);
 }

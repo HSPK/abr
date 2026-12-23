@@ -287,7 +287,7 @@ export function Issues(props: PlanningProps & {
             <span class="issue-group-name">{section().label}</span><Icon name="caret" />
             <span>{section().count}</span>
           </Button></h3>
-          <Button class="button chip icon-button" title={`New issue in ${section().label}`} aria-label={`New issue in ${section().label}`}
+          <Button class="button chip icon-button" aria-label={`New issue in ${section().label}`}
             disabled={props.disabled || full()} onClick={() => { folds.groups.setExpanded(groupId(), true); create(section().initial); }}><Icon name="plus" /></Button>
         </div>
         <div ref={body} class={board() ? "issue-cards fold-body" : "inventory-list issue-list fold-body"}
@@ -300,7 +300,7 @@ export function Issues(props: PlanningProps & {
 
   return <section class="project-issues" aria-label="Project issues">
     <Portal mount={props.toolbar}>
-      <Button class="button chip icon-button issue-new" aria-label="New issue" title={full() ? "Issue limit reached" : "New issue"}
+      <Button class="button chip icon-button issue-new" aria-label="New issue" title={full() ? "Issue limit reached" : undefined}
         disabled={props.disabled || full()} onClick={() => create()}><Icon name="plus" /></Button>
       <Show when={props.active && visited()}>
         <IssueToolbar planning={props} display={display()} change={configure} filters={filters()} filter={setFilters} />

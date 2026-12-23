@@ -2,7 +2,8 @@ import { For, Show, children, createEffect, createMemo, createSignal, on, onClea
 import { Portal } from "solid-js/web";
 import { Button, Icon } from "./index.ts";
 import { PickerList, type SelectControlProps } from "./select-control.tsx";
-import { COMPACT_LAYOUT_QUERY, COARSE_POINTER_QUERY } from "../shared/viewport.ts";
+import { shouldFocusMenuInput } from "../shared/menu-pointer.ts";
+import { COMPACT_LAYOUT_QUERY } from "../shared/viewport.ts";
 import "./filter-menu.css";
 
 export interface FilterField {
@@ -130,7 +131,7 @@ export function FilterMenu(props: {
     document.addEventListener("scroll", scroll, true);
     document.addEventListener("pointerdown", outside);
     if (!sidebar || document.activeElement !== document.body) {
-      panel.querySelector<HTMLElement>(matchMedia(COARSE_POINTER_QUERY).matches ? ".context-item" : "input")?.focus({ preventScroll: true });
+      panel.querySelector<HTMLElement>(shouldFocusMenuInput() ? "input" : ".context-item")?.focus({ preventScroll: true });
     }
     onCleanup(() => {
       observer.disconnect();

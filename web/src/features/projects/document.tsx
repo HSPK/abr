@@ -3,6 +3,7 @@ import { Show, createEffect, createMemo, createSignal, on, onMount } from "solid
 import type { ProjectIcon } from "../../../../src/protocol/project-colors.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { Button, Icon } from "../../components/index.ts";
+import { textHint } from "../../shared/text-hint.ts";
 import type { DocumentDraft } from "./document-draft.ts";
 import { FormattedBody, parseFormatted, renderProjectMarkdown } from "./document-editor.tsx";
 import { ProjectMark } from "./identity.tsx";
@@ -128,9 +129,9 @@ export function DocumentPage(props: {
   return <section id="project-document" class="project-document" aria-labelledby="document-crumb"
     ref={page} tabIndex={-1} onKeyDown={keyboard} aria-busy={draft.busy()} data-dirty={draft.dirty()}>
     <header class="panel-header project-header document-header">
-      <Button class="project-inline document-back" aria-label="Close document" title={`Back to ${props.projectName}`}
+      <Button class="project-inline document-back" aria-label="Close document"
         disabled={leaving()} onClick={() => void back()}>
-        <Icon name="back" /><ProjectMark icon={props.projectIcon} /><span>{props.projectName}</span>
+        <Icon name="back" /><ProjectMark icon={props.projectIcon} /><span ref={textHint}>{props.projectName}</span>
       </Button>
       <Icon name="forward" />
       <span id="document-crumb"><Icon name="file" /><span>{titleText().trim() || "Untitled"}</span></span>

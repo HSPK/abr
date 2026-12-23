@@ -1,6 +1,6 @@
 import createDOMPurify from "dompurify";
 import type { WindowLike } from "dompurify";
-import { marked } from "marked";
+import { markdownHtml } from "../../shared/markdown-fragment.ts";
 import { binaryBytes } from "../../../../extensions/copilot/image-input.mjs";
 import { FILE_SERVE_CHUNK_BYTES } from "../../../../src/protocol/local-report-protocol.ts";
 import type { WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
@@ -64,7 +64,7 @@ export async function renderStaticPreview(frame: HTMLIFrameElement, file: OpenFi
   const purify = createDOMPurify(win as unknown as WindowLike);
   const markdown = /\.(?:md|markdown)$/i.test(file.path);
   const image = /\.(?:png|jpe?g|gif|webp|svg|ico)$/i.test(file.path);
-  const html = markdown ? marked.parse(file.content, { async: false, gfm: true }) : file.content;
+  const html = markdown ? markdownHtml(file.content) : file.content;
   const cleanNode = image ? doc.implementation.createHTMLDocument().documentElement
     : purify.sanitize(html, { WHOLE_DOCUMENT: true, RETURN_DOM: true, ADD_TAGS: ["style", "link"],
     FORBID_TAGS: ["script", "iframe", "object", "embed", "base", "meta"], FORBID_ATTR: ["srcdoc", "srcset", "ping"] });

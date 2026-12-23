@@ -14,6 +14,7 @@ import { RequestFailure, type Request } from "../../shared/request.ts";
 import { inputModes, type InputComposer } from "../composer/controller.ts";
 import { machineError } from "../machines/types.ts";
 import { linkIssueSession, type IssueLaunch } from "../projects/issue-launch.ts";
+import type { TimelineController } from "../timeline/controller.ts";
 import { BoundedCache, estimatedBytes } from "../timeline/state.ts";
 
 interface Destination { machineId: string; cwd: string }
@@ -36,6 +37,8 @@ interface Context extends Pick<ApplicationActions, "images" | "aliases" | "machi
   request: Request;
   input: InputComposer;
   message: HTMLTextAreaElement;
+  timeline: TimelineController;
+  updateReaders(): void;
   openWorkspace(): boolean;
   closeSelection(target: SessionTarget): void;
   refresh(): void;
@@ -59,7 +62,7 @@ export function modelCommand(id: string, effort?: string | null, tier?: DraftMod
 }
 export function updateDraftControls(state: RuntimeState, input: InputComposer, images: Context["images"], text: string, valid?: boolean) {
   const draft = activeDraft(), target = state.selection ?? draft;
-  const hasDraft = /\S/.test(text) || Boolean(target && images.has(target));
+  const hasDraft = !draft?.busy && (/\S/.test(text) || Boolean(target && images.has(target)));
   const available = !draft || !draft.uncertain && state.online && state.socketStatus.state === "connected" && state.inventory.machineById.get(draft.machineId)?.connected;
   state.canSend = Boolean(available && input.enabled && hasDraft && text.length <= 65536 && state.pendingCommands.size < MAX_PENDING_COMMANDS &&
     images.canSend && (valid ?? input.valid));
@@ -128,6 +131,20 @@ export class ConversationDrafts {
       }).catch(() => { /* Send rechecks capabilities and reports launch errors. */ });
     }));
     createEffect(on(() => view.signedIn, signedIn => { if (!signedIn) clear(); }));
+    const starting = createMemo(() => activeDraft()?.busy ? activeDraft() : undefined);
+    createEffect(on(starting, draft => {
+      const { timeline, images } = context;
+      context.updateReaders();
+      if (!draft) {
+        timeline.outbox.setDraftPreview();
+        if (!timeline.session) timeline.clear(true);
+        return;
+      }
+      timeline.outbox.setDraftPreview({ id: commandId(), sessionId: draft.id, generation: draft.generation,
+        text: draft.text, attachments: images.attachments(draft, draft.text) });
+      timeline.showOutgoing();
+      timeline.stateChanged();
+    }, { defer: true }));
     createEffect(on([() => view.inventoryRevision, () => view.auth.signingOut], () => {
       if (this.waiting.size) queueMicrotask(() => this.register());
     }));
@@ -189,7 +206,8 @@ export class ConversationDrafts {
       this.context.refresh();
     });
     queueMicrotask(() => {
-      if (activeDraft() === draft) (message.hidden ? document.getElementById("message-rich") : message)?.focus({ preventScroll: true });
+      if (activeDraft() !== draft || draft.issue && view.compact) return;
+      (message.hidden ? document.getElementById("message-rich") : message)?.focus({ preventScroll: true });
     });
   }
 

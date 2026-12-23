@@ -152,7 +152,8 @@ export class RegistryRenderer {
       const status = sessionStatus(session);
       const machineName = this.machineLabels.get(session.machineId)!;
       return {
-        id: session.id, generation: session.generation, title: safe(session.title || "Untitled session"),
+        id: session.id, generation: session.generation, historyUpdatedAt: session.historyUpdatedAt,
+        title: safe(session.title || "Untitled session"),
         cwd: safe(session.cwd), projectAlias: session.projectAlias, path: readablePath(session.cwd), starred: Boolean(session.starred), status: status.label, statusTone: status.tone,
         source: session.adapter === "extension" ? "SDK" : session.adapter === "process" ? "Process" : session.adapter,
         sourceLabel: sourceLabels[session.adapter], machineId: session.machineId,

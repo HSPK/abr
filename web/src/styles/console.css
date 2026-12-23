@@ -87,6 +87,7 @@
 /* Keep the painted surface centered inside the full mouse and touch target. */
 :is(
   .panel-header :is(.icon-button, .session-panel-choice, .select-control-trigger, :where(button).project-crumb, [role="tab"]),
+  .sidebar-issue .select-control-trigger,
   .group-action, .group-toggle, .plan-actions .icon-button:where(:not(.chip)),
   :is(.file-workspace-toolbar, .file-document-footer) .button,
   .composer-controls > .button, .draft-destination .select-control-trigger
@@ -102,7 +103,7 @@
     inset: max(0px, (100% - var(--action-highlight-size)) / 2) 0;
     border-radius: var(--highlight-radius);
   }
-  &:is(.icon-button, .group-action)::before {
+  &:is(.icon-button, .group-action, :where(.quick-issue-status) .select-control-trigger)::before {
     max-width: var(--action-highlight-size);
     margin-inline: auto;
   }
@@ -522,7 +523,7 @@ body.is-reordering-projects .project-sessions > .inventory-row-shell:not([data-d
 .model-search { gap: 6px; padding-inline: 8px; border-radius: var(--radius); }
 .model-search:focus-within { background: var(--hover); }
 .model-search .ui-icon { width: 15px; height: 15px; color: var(--muted); }
-.model-search input { min-width: 0; min-height: 0; height: var(--choice-height); padding: 0; border: 0; background: transparent; font-size: var(--text-list); }
+.model-search input { min-width: 0; min-height: 0; height: var(--choice-height); padding: 0; border: 0; background: transparent; font-size: var(--field-text); }
 .model-options, .reasoning-choices {
   position: relative; min-height: 0; overflow: auto; overscroll-behavior: none;
   max-height: round(down, 100% - var(--choice-height) - var(--header-gap), var(--choice-height));
@@ -614,7 +615,7 @@ body.is-reordering-projects .project-sessions > .inventory-row-shell:not([data-d
 .close-confirm-choice { min-height: 32px; cursor: default; }
 .close-confirm-choice input[type="checkbox"] { margin: 0; }
 @media (pointer: coarse) {
-  .session-close-footer .button, .close-confirm-choice { min-height: 44px; }
+  .close-confirm-choice { min-height: var(--button-height); }
 }
 .tool-detail-dialog { width: min(720px, calc(100vw - 24px)); }
 .tool-detail-dialog .modal-heading { gap: 6px; padding: 6px 10px; }
@@ -708,13 +709,11 @@ body.is-reordering-projects .project-sessions > .inventory-row-shell:not([data-d
   .conversation-column { --input-padding: 14px; }
   .composer-footer { gap: 6px; padding-inline-end: 7px; }
   .composer-controls > .button { min-height: 44px; }
-  .model-search input { font-size: var(--text-input); }
   .usage-details { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .composer-actions { gap: 2px; }
   .composer-actions .icon-button { flex-basis: 34px; width: 34px; height: 44px; min-height: 44px; }
   .modal { max-height: calc(var(--viewport-height, 100dvh) - 24px); width: calc(100vw - 24px); border-radius: var(--radius); }
   .modal-heading { padding: 8px 12px; }
-  .modal .button { min-height: 44px; }
 }
 :root[data-compact="false"] {
   /* Resize the conversation once; only the drawer moves during the slide. */

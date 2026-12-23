@@ -12,6 +12,7 @@ import type { ContextTarget, ContextAction } from "./context-types.ts";
 import { view, setView, onDialogClose, openDialog, closeDialog, isConversationPage, allowHistoryChange } from "./state.ts";
 import { validAnnotations, validSession } from "./api.ts";
 import { openContextMenu } from "../shared/menu-trigger.ts";
+import { shouldFocusMenuInput } from "../shared/menu-pointer.ts";
 import { SessionRestart } from "../features/sessions/restart.ts";
 import { SessionCreations } from "../features/sessions/creating.ts";
 import { SessionUserSwitch } from "../features/sessions/user-switch.tsx";
@@ -131,7 +132,7 @@ export function createSessionActions(context: SessionActionsContext) {
       renderTarget();
     } else if (mode !== session.agentMode) void context.submitModel(`/mode ${mode}`, modelTarget);
     setComposerPanel("");
-    ui.message.focus({ preventScroll: true });
+    if (shouldFocusMenuInput()) ui.message.focus({ preventScroll: true });
     layout.resizeComposer();
   }
   function openModel() {
@@ -175,7 +176,7 @@ export function createSessionActions(context: SessionActionsContext) {
       renderTarget();
     } else void context.submitModel(command, modelTarget);
     setComposerPanel("");
-    ui.message.focus({ preventScroll: true });
+    if (shouldFocusMenuInput()) ui.message.focus({ preventScroll: true });
     layout.resizeComposer();
   }
 

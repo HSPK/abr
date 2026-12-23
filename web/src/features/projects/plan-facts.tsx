@@ -222,7 +222,7 @@ export function PlanResources(props: PlanningProps & {
         <PlanTiming {...props} />
         <DropdownMenu modal={false} placement="bottom-start" gutter={5} overflowPadding={8}>
           <DropdownMenu.Trigger ref={trigger} class="button chip icon-button project-add-resource" aria-label="Add resource"
-            title="Add resource" disabled={props.disabled}><Icon name="plus" /></DropdownMenu.Trigger>
+            disabled={props.disabled}><Icon name="plus" /></DropdownMenu.Trigger>
           <DropdownMenu.Portal>
             <DropdownMenu.Content class="context-menu project-resource-menu" ref={stabilizeMenuPointer} aria-label="Add resource"
               onCloseAutoFocus={event => {

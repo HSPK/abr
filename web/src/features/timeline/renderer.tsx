@@ -157,7 +157,7 @@ export function createRenderer(notify: (message: string) => void, { onAgentOpen,
       table.removeAttribute("data-abr-table");
       const wrapper = node("div", "markdown-table");
       table.replaceWith(wrapper);
-      const button = <button type="button" class="copy-button table-copy" aria-label="Copy table" title="Copy table as Markdown"
+      const button = <button type="button" class="copy-button table-copy" aria-label="Copy table" aria-description="Copy as Markdown"
         onClick={() => {
           if (source !== undefined) { void copy(source); return; }
           const rows = [...table.rows].map(row => `| ${[...row.cells].map(cell =>

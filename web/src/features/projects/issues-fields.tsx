@@ -156,6 +156,16 @@ function createIssueChoice(project: ProjectTarget, issue: ProjectIssue) {
   return { value: String(issue.id), label: issue.title, hint: issueKey(project, issue.id), icon: () => statusIcon(issue.status) };
 }
 
+export function parentChoices(project: ProjectTarget, issues: ProjectIssue[], excludeId?: number) {
+  return issues.filter(issue => !issue.parentId && issue.id !== excludeId)
+    .map(issue => {
+      const last = issue.activity.at(-1);
+      return { issue, at: last ? Date.parse(last.at) : -Infinity };
+    })
+    .sort((a, b) => b.at - a.at)
+    .map(({ issue }) => issueChoice(project, issue));
+}
+
 // Preserve the selected option and its search text across parent and relation menus.
 const issueChoices = new WeakMap<ProjectIssue, {
   cwd: string; status: ProjectIssue["status"]; option: ReturnType<typeof createIssueChoice>;

@@ -85,6 +85,26 @@ export const pageStateSchema = z.object({
   }).nullable(),
 }).strict();
 export type SavedPageState = z.infer<typeof pageStateSchema>;
+
+function parseSnapshot(raw: string): unknown {
+  try { return raw.length <= maximumLength ? JSON.parse(raw) : null; }
+  catch (error) { if (!(error instanceof SyntaxError)) throw error; return null; }
+}
+
+// Only the tab's explicit color preference can be used before the server confirms the scope.
+export function connectingTheme() {
+  try {
+    const raw = window.sessionStorage.getItem(PAGE_STATE_KEY);
+    const value = raw && parseSnapshot(raw);
+    if (value && typeof value === "object" && "theme" in value) {
+      return pageStateSchema.shape.theme.safeParse(value.theme).data;
+    }
+  } catch (error) {
+    if (!(error instanceof DOMException)) throw error;
+  }
+  return null;
+}
+
 export const readingStateSchema = pageStateSchema.pick({
   version: true, scope: true, selection: true, reading: true, expandedProjects: true, projectOrder: true, sessionOrder: true,
   sessionFileStates: true, sessionPanelStates: true, sessionPanel: true, sessionPanelWidth: true, sessionPanelSide: true,
@@ -166,9 +186,7 @@ export class PageStateStorage<T extends { scope: string; drafts?: SavedPageState
       return null;
     }
     if (raw === null) { this.last = null; return null; }
-    let value: unknown;
-    try { value = raw.length <= maximumLength ? JSON.parse(raw) : null; }
-    catch (error) { if (!(error instanceof SyntaxError)) throw error; value = null; }
+    const value = parseSnapshot(raw);
     if (value && typeof value === "object") {
       if ("readResponses" in value) delete value.readResponses;
       if ("manualUnread" in value) delete value.manualUnread;

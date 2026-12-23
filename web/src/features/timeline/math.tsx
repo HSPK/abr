@@ -34,7 +34,7 @@ export function MathFormula(props: { formula: Formula; cache: FormulaCache }) {
     <span ref={content} class="math-content"><code>{props.formula.latex}</code></span>
     <Show when={status()}><span class="math-status" role="status">{status()}</span></Show>
     <Show when={props.formula.display}><button type="button" class="copy-button formula-actions" aria-label="Formula actions"
-      title="Copy formula as LaTeX, Markdown, HTML or MathML" onClick={event => {
+      onClick={event => {
         event.stopPropagation(); openContextMenu(event.currentTarget);
       }}><Icon name="copy" /></button></Show>
   </span>;

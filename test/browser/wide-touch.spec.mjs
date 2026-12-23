@@ -29,6 +29,7 @@ for (const viewport of [{ width: 821, height: 600 }, { width: 844, height: 390 }
       await track.tap();
       await expect(page.locator("#user-message-rail")).toHaveClass(/is-open/);
       await expect(page.locator("#user-message-rail")).toBeInViewport({ ratio: 1 });
+      await expect(page.locator("#user-index-search")).toHaveCSS("font-size", "16px");
       expect((await page.locator("#user-index-close").boundingBox()).height).toBeGreaterThanOrEqual(44);
       await page.screenshot({ path: info.outputPath("touch-history.png"), fullPage: true });
       await page.locator(".message-marker").nth(1).tap();

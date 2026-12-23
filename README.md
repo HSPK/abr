@@ -59,6 +59,8 @@ Use **Description** in **Overview** for formatted project notes, separate from t
 
 **New issue** opens a compact composer on desktop and a full-screen editor on phones. Type or paste Markdown directly into the formatted description. Choose status, priority, linked session, project, labels and milestone, or open **More properties** for due dates, parents and relations. **Create more** keeps the selected properties for the next issue without copying its title, description, images or relations.
 
+In an issue’s **Activity**, type or paste Markdown into a comment to see the formatting as you write, just like in project, milestone and issue descriptions. Click the send arrow or press **Ctrl+Enter** (**Cmd+Enter** on Mac) to post up to 4,096 Markdown characters.
+
 In an issue’s **Properties**, **Assign session** opens a project session without sending anything. Click the session pill to open a floating conversation over the issue. Maximize it to fill the workspace, restore it to a small window, or close it to return to the issue. The last linked session is assigned; use the chevron beside it to manage earlier links. **New** opens an editable issue draft without starting a session. The first **Send** starts the session and delivers the message only after the session connects and the issue link is confirmed. Closing the window before sending leaves the draft local.
 
 Choose **Create issue from message** from a message's context menu to go the other way. **Session info** links back to the issues. Review and completion are manual; ending a session does not close an issue.
@@ -86,6 +88,12 @@ reconnect at the requested version before the server switches. A failed local
 health check restores the previous unit configuration; already upgraded peers
 are not downgraded. Inspect `journalctl --user -u 'abr-update-*'` for restart errors. This does not update the linked
 development CLI or reload Copilot extensions.
+
+After a managed daemon passes its health check, its updater refreshes the
+user's installed `skills/abr/SKILL.md` under that daemon's Copilot home (including
+`--copilot-home` or `COPILOT_HOME`). Only a regular file matching the previous
+runtime's bundled skill is replaced. Missing, customized or symlinked skills
+are left alone. Skill updates do not restart Copilot or roll back a healthy daemon.
 
 **Upgrading older installations:** v0.1.1–v0.1.6 updaters can upgrade the default
 `abr-server.service` and `abr-daemon.service` units. For custom units, or versions
@@ -327,9 +335,14 @@ Those defaults apply to new sessions, not to resumes, forks or already open
 sessions. **Copilot default** leaves the choice to the local Copilot CLI.
 
 On an issue, **New session** opens its chat immediately and fills the composer
-with the issue title, description and any images. Edit or clear the draft as
-needed. Only the first **Send** starts a session. abr waits for it to connect
-and confirms the issue link before delivering the edited message.
+with the title, machine ID, exact project directory, issue key, optional parent
+and effective milestone, description and any images. Images stay in place in
+the text, with one attachment per referenced image. Older attachments without
+an inline position appear at the end. Issue keys are project-local; the abr
+skill uses the machine ID and directory to target reads and updates.
+Edit or clear the draft as needed. Only the first **Send** starts a session.
+abr waits for it to connect and confirms the issue link before delivering the
+edited message.
 
 By default, Herdr Spaces and isolated tmux sessions use the project alias or
 directory name. New tabs and windows start with a short ID and adopt the first

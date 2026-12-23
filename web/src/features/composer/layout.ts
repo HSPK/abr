@@ -35,9 +35,6 @@ export class ComposerLayout {
     const rich = document.getElementById("message-rich");
     return rich && !rich.hidden ? rich : this.input;
   }
-  get zoom() {
-    return parseFloat(getComputedStyle(this.visibleInput).zoom) || 1;
-  }
 
   hasStableHeight(input: HTMLElement, nextLimit?: number) {
     const limit = nextLimit ?? parseFloat(input.style.maxHeight);
@@ -70,7 +67,7 @@ export class ComposerLayout {
     // Explicit lines can rule out shrinking even when scrollHeight is pinned
     // to the current box. scrollHeight rounds to whole CSS pixels.
     const text = input.value;
-    if (text.includes("\n") && (parseFloat(style.zoom) || 1) === 1) {
+    if (text.includes("\n")) {
       const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
       if (overflowsByLineBreaks(text, scrollHeight - padding - 0.5, parseFloat(style.lineHeight))) {
         return Math.ceil(scrollHeight + borders);

@@ -4,7 +4,7 @@ import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import { issueKey, issueRelations, recordIssueUpdate, type ProjectIssue } from "../../../../src/protocol/projects.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { createInventoryFold } from "../../components/inventory.tsx";
-import { guardHistory, issueAgentOpen, pendingIssueWindow, setView, view, type SessionRow } from "../../app/state.ts";
+import { closeDialog, dialogOpen, guardHistory, issueAgentOpen, openDialog, pendingIssueWindow, setView, view, type SessionRow } from "../../app/state.ts";
 import { projectFolderName } from "../../domain/project-groups.ts";
 import { projectAppearance } from "../sessions/project-colors.ts";
 import { copyText } from "../../shared/clipboard.ts";
@@ -12,9 +12,9 @@ import { sameOrder } from "../../shared/inventory-reorder.ts";
 import { stabilizeMenuPointer } from "../../shared/menu-pointer.ts";
 import { Picker, SearchSelectControl, SelectControl } from "../../components/select-control.tsx";
 import { SessionDot } from "../sessions/session-choice.tsx";
-import { issueChoice, IssueDescription, IssueLabelInput, IssueMenus, IssueMilestone, IssueStatusIcon, QuickIssueStatus } from "./issues-fields.tsx";
+import { issueChoice, IssueDescription, IssueLabelInput, IssueMenus, IssueMilestone, IssueStatusIcon, parentChoices, QuickIssueStatus } from "./issues-fields.tsx";
 import { IssueAgentStatus, IssueDiscussion, IssueSessions } from "./issues-discussion.tsx";
-import { CreateIssue } from "./issue-create.tsx";
+import { CreateIssue, IssueConfirmation } from "./issue-create.tsx";
 import { countSubIssue, dependents, issueIndex, recordActivity, removeIssue, updateIssue } from "./issues-model.ts";
 import { TargetDate } from "./plan-facts.tsx";
 import { ProjectMark } from "./identity.tsx";
@@ -172,7 +172,9 @@ function IssueHeader(props: {
       sessionIssue={expanded() ? props.issue.id : undefined} open={expanded() ? restore : props.parent ? undefined : props.close}
       status={<QuickIssueStatus issue={props.issue} disabled={disabled()}
         change={status => changeIssueStatus(p, props.issue.id, status)} />} />
-    <Show when={!expanded()}>{props.actions}</Show>
+    <Show when={!expanded() && props.actions}>{actions =>
+      <Portal mount={document.getElementById("project-issue-actions")!}>{actions()}</Portal>
+    }</Show>
   </Portal>;
 }
 
@@ -224,7 +226,10 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
   const [draft, setDraft] = createSignal<IssueEdit>({});
   const [labelText, setLabelText] = createSignal("");
   const [comment, setComment] = createSignal("");
-  const [confirm, setConfirm] = createSignal<"delete" | { discard(): void }>();
+  const [discard, setDiscard] = createSignal<() => void>();
+  const deleteDialog = "project-issue-delete";
+  const confirming = () => !!discard() || dialogOpen(deleteDialog);
+  let actions!: HTMLButtonElement;
   const [saving, setSaving] = createSignal(false);
   const [removing, setRemoving] = createSignal(false);
   const [failed, setFailed] = createSignal(false);
@@ -232,7 +237,7 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
   const [linking, setLinking] = createSignal(false);
   const [addingChild, setAddingChild] = createSignal(false);
   let canLeaveChild: (() => boolean) | undefined;
-  let focusLink = false;
+  let menuAction: "link" | "delete" | undefined;
   let addChild!: HTMLButtonElement;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let writing: Promise<boolean> | undefined;
@@ -300,14 +305,14 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
     const id = parentId();
     return id ? index().byId.get(id) : undefined;
   });
-  const showParent = createMemo(() => (!parent() || linking()) && !children().length &&
+  const showParent = createMemo(() => !children().length &&
     p.plan.issues.some(item => !item.parentId && item.id !== initial.id));
   const [parentOpen, setParentOpen] = createSignal(false);
   const parents = createMemo(() => {
     if (!showParent()) return [];
     const current = parent();
     if (!parentOpen()) return current ? [issueChoice(p.project, current)] : [];
-    return p.plan.issues.filter(item => !item.parentId && item.id !== initial.id).map(item => issueChoice(p.project, item));
+    return parentChoices(p.project, p.plan.issues, initial.id);
   });
   const changeParent = (id?: string) => edit({ parentId: id ? Number(id) : undefined });
   const committedLabels = createMemo(() => draft().labels ?? source().labels, undefined, { equals: sameOrder });
@@ -342,7 +347,7 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
     description().length <= 32768;
   onCleanup(guardHistory(() => {
     if (removing() || saving()) return false;
-    if (dirty() && (comment().trim() || failed() || !valid() || confirm())) return window.confirm("Discard unsaved issue changes?");
+    if (dirty() && (comment().trim() || failed() || !valid() || confirming())) return window.confirm("Discard unsaved issue changes?");
     commitLabels();
     if (changed().length) void save();
     return true;
@@ -379,13 +384,18 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
   async function leave(action: () => void) {
     if (removing() || canLeaveChild && !canLeaveChild()) return;
     commitLabels();
-    if (dirty() && (!valid() || failed() || comment().trim())) { setConfirm({ discard: action }); return; }
-    if (await save() && !disposed && !dirty() && !confirm()) action();
+    if (dirty() && (!valid() || failed() || comment().trim())) { setDiscard(() => action); return; }
+    if (await save() && !disposed && !dirty() && !confirming()) action();
   }
   const open = (id: number) => leave(() => p.openIssue(id));
   function back() {
-    if (confirm()) { setConfirm(undefined); queue(); }
+    if (discard()) { setDiscard(undefined); queue(); }
     else leave(props.close);
+  }
+  function cancelDelete() {
+    closeDialog(deleteDialog);
+    actions.focus({ preventScroll: true });
+    queue();
   }
 
   async function save(): Promise<boolean> {
@@ -393,7 +403,7 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
     while (writing) {
       if (!await writing) return false;
     }
-    if (disposed || removing() || confirm()) return false;
+    if (disposed || removing() || confirming()) return false;
     if (!changed().length) return true;
     if (failed() || !valid()) return false;
     const snapshot = draft(), titleSnapshot = draftTitle();
@@ -424,11 +434,8 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
     });
     return ok;
   }
-  async function accept() {
-    const action = confirm();
-    if (!action || removing() || saving()) return;
-    if (action !== "delete") { action.discard(); return; }
-    if (p.disabled) return;
+  async function deleteIssue() {
+    if (!dialogOpen(deleteDialog) || removing() || saving() || p.disabled || !saved()) return;
     setRemoving(true);
     const ok = await p.save(removeIssue(p.plan, initial.id, key(initial.id)));
     if (disposed) return;
@@ -438,23 +445,27 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
 
   function changeRelatedStatus(id: number, status: ProjectIssue["status"], note: string) {
     const item = index().byId.get(id);
-    if (!item || disabled() || confirm() || item.parentId !== initial.id) return;
+    if (!item || disabled() || confirming() || item.parentId !== initial.id) return;
     changeIssueStatus(p, id, status, note);
   }
 
   return <IssueSurface mount={props.mount} close={back} header={<IssueHeader planning={p} issue={menus} parent={parent()}
-    disabled={!!confirm() || removing() || !saved()} openParent={open} close={back}
+    disabled={confirming() || removing() || !saved()} openParent={open} close={back}
     actions={
       <DropdownMenu modal={false} placement="bottom-end" gutter={4}>
-        <DropdownMenu.Trigger class="button icon-button issue-actions" aria-label="Issue actions" disabled={!!confirm()}>
+        <DropdownMenu.Trigger ref={actions} class="button icon-button issue-actions" aria-label="Issue actions" disabled={confirming()}>
           <Icon name="ellipsis" />
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
           <DropdownMenu.Content class="context-menu" data-kb-top-layer="" ref={stabilizeMenuPointer}
             onCloseAutoFocus={event => {
-              if (confirm()) event.preventDefault();
-              else if (focusLink) {
-                focusLink = false;
+              const action = menuAction;
+              menuAction = undefined;
+              if (action === "delete") {
+                event.preventDefault();
+                // Let the menu release focus and finish the touch click before opening the dialog.
+                if (!disposed && saved()) openDialog(deleteDialog);
+              } else if (action === "link") {
                 event.preventDefault();
                 // The menu can finish closing after the user has already started typing.
                 if (document.activeElement === document.body || event.target instanceof Element && event.target.contains(document.activeElement)) {
@@ -463,13 +474,13 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
               }
             }}>
             <Show when={p.plan.issues.length > 1}>
-              <DropdownMenu.Item class="context-item" disabled={disabled()} onSelect={() => { focusLink = setLinking(value => !value); }}>
+              <DropdownMenu.Item class="context-item" disabled={disabled()} onSelect={() => { if (setLinking(value => !value)) menuAction = "link"; }}>
                 <Icon name="link" />{linking() ? "Hide link controls" : "Link issue"}
               </DropdownMenu.Item>
               <DropdownMenu.Separator class="context-separator" />
             </Show>
             <DropdownMenu.Item class="context-item issue-danger" disabled={disabled() || !saved() || addingChild()}
-              onSelect={() => setConfirm("delete")}><Icon name="trash" />Delete issue</DropdownMenu.Item>
+              onSelect={() => { menuAction = "delete"; }}><Icon name="trash" />Delete issue</DropdownMenu.Item>
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu>
@@ -480,30 +491,29 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
       onKeyDown={event => {
         if (event.defaultPrevented || event.isComposing || !event.currentTarget.contains(event.target) ||
             event.target.closest("[aria-expanded=true]")) return;
-        if (event.key === "Escape" && issueAgentOpen() && !confirm()) {
+        if (event.key === "Escape" && issueAgentOpen() && !confirming()) {
           event.preventDefault();
           p.agent.close();
           return;
         }
-        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s" && !confirm()) {
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s" && !confirming()) {
           event.preventDefault();
           commitLabels();
           void save();
         }
       }}>
-      <Show when={confirm()}>{action =>
+      <IssueConfirmation id={deleteDialog} title={`Delete ${key(initial.id)}?`} action="Delete"
+        description={children().length ? "Sub-issues will be kept. This can't be undone." : "This can't be undone."}
+        busy={removing()} disabled={saving() || p.disabled || !saved()} confirm={deleteIssue} cancel={cancelDelete} />
+      <Show when={discard()}>{action =>
         <div class="issue-confirm" role="alert">
-          <span>{action() === "delete"
-            ? `Delete ${key(initial.id)}?${children().length ? " Sub-issues will be kept." : ""}`
-            : "Discard unsaved edits?"}</span>
-          <Button class="button text-button" ref={el => queueMicrotask(() => el.focus())} disabled={removing()}
+          <span>Discard unsaved edits?</span>
+          <Button class="button text-button" ref={el => queueMicrotask(() => el.focus())}
             onClick={back}>Cancel</Button>
-          <Button class="button issue-danger" disabled={removing() || saving() || action() === "delete" && p.disabled} onClick={() => void accept()}>
-            {action() === "delete" ? "Delete" : "Discard"}
-          </Button>
+          <Button class="button issue-danger" disabled={saving()} onClick={() => action()()}>Discard</Button>
         </div>
       }</Show>
-      <IssueLayout inert={!!confirm()} heading={
+      <IssueLayout inert={confirming()} heading={
         <div class="issue-heading">
           <textarea class="editor-title" id="issue-title" aria-label="Issue title" placeholder="Issue title"
             rows={1} autocomplete="off" maxLength={160} readOnly={disabled()}
@@ -598,7 +608,7 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
               if (!busy && changed().length) queue();
             }} />
           <div class="issue-content-tools">
-            <Button class="button chip icon-button" aria-label="Add issue images" title="Add images"
+            <Button class="button chip icon-button" aria-label="Add issue images"
               disabled={disabled() || preparing()} onClick={() => imagePicker.click()}><Icon name="paperclip" /></Button>
           </div>
           <IssueRelations planning={p} id={initial.id} relations={current.relations()} incoming={related().incoming} disabled={disabled()}

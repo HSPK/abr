@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { openSidebar } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -36,6 +37,56 @@ test.beforeEach(async ({ request, page }) => {
 
 for (const width of [1440, 390]) test.describe(`new message entrance at ${width}px`, () => {
   test.use({ viewport: { width, height: 900 }, hasTouch: width === 390, isMobile: width === 390 });
+
+  test("a draft uses the same first message entrance and position through registration", async ({ page, request }, info) => {
+    await control(request, "reset", { history: 1, deferCommands: true });
+    await page.goto("/");
+    await page.locator("#token").fill(TEST_TOKEN);
+    await page.locator("#connect").click();
+    await expandSessionProjects(page);
+    await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
+    await expect(page.locator(".history-first-message")).toBeVisible();
+    const text = "Keep my first message above the composer";
+    const send = async () => {
+      await page.locator("#message").fill(text);
+      if (width === 390) await page.locator("#send").tap();
+      else await page.locator("#message").press("Enter");
+    };
+    const row = page.locator("#events .virtual-item .event.user");
+    const position = () => row.evaluate(element => {
+      const { x, y, width, bottom } = element.getBoundingClientRect();
+      return { x, y, width, gap: document.querySelector("#message-form").getBoundingClientRect().top - bottom };
+    });
+    await send();
+    await expect(row.locator(".event-content")).toHaveText(text);
+    await expect.poll(async () => (await arrivals(page)).length).toBe(1);
+    const first = await position();
+    await openSidebar(page);
+    await page.locator("#session-add").click();
+    await page.locator("#draft-project").click();
+    await page.getByRole("option", { name: "Home", exact: true }).click();
+    const launch = Promise.withResolvers();
+    await page.route("**/api/machines/*/workspace", async route => {
+      if (route.request().postDataJSON().operation === "session-open") await launch.promise;
+      await route.continue();
+    });
+    try {
+      await send();
+      await expect(row.locator(".event-content")).toHaveText(text);
+      await expect(row.locator(".local-message-status")).toHaveText("Sending");
+      await expect.poll(position).toEqual(first);
+      await expect.poll(async () => (await arrivals(page)).length).toBe(2);
+      await page.screenshot({ path: info.outputPath("draft-arrival.png"), fullPage: true });
+      await page.setViewportSize({ width, height: 640 });
+      await expect.poll(async () => (await position()).gap).toBe(first.gap);
+      await page.setViewportSize({ width, height: 900 });
+      await expect.poll(position).toEqual(first);
+    } finally { launch.resolve(); }
+    await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(2);
+    await expect(row.locator(".event-label")).toHaveText("Fixture User");
+    await expect.poll(position).toEqual(first);
+    expect(await arrivals(page)).toHaveLength(2);
+  });
 
   test("new replies fade in place while the conversation follows downward", async ({ page, request }, info) => {
     await open(page);

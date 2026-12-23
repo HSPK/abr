@@ -22,6 +22,7 @@
   inset-block: 0;
 }
 #sidebar-issues .issue-menus .select-control-trigger { min-height: var(--sidebar-row-height); }
+#sidebar-issues .sidebar-issue:has(> [aria-pressed="false"]) { --action-hover-background: var(--selected); }
 #sidebar-issues .inventory-row-shell:not(:hover) > :is(.project-open, [data-parent-id], [data-context]):not(:focus-visible, :active, [aria-pressed="true"]) {
   color: var(--muted);
 }

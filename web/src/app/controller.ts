@@ -220,7 +220,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   });
   watchDraftModels(state, request);
   const conversations = new ConversationDrafts({ state, request, images, input, aliases, machineRequest, notify, selectSession, closeSelection,
-    projectRequest, issueAgent,
+    projectRequest, issueAgent, timeline, updateReaders,
     message: ui.message, openWorkspace: () => pageState!.openWorkspace("sessions"), send: target => sendCommand("prompt", target),
     refresh: () => { renderSessions(); controls(); layout.resizeComposer(); } });
   pageState = new PageState({ state, ui, input, layout, timeline, sessionTools, notify, selectSession, setPage, setSidebar,
@@ -391,7 +391,8 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     const visible = conversationVisible(), agentsOpen = agentsPanelVisible();
     const active = visible || agentsOpen;
     browserConnection.subscribe(active && session?.capabilities.read ? session.id : null);
-    timeline.setVisible(visible && Boolean(session?.capabilities.read), {
+    const starting = state.authenticated && state.viewVisible && isConversationPage(state.page) && activeDraft()?.busy;
+    timeline.setVisible(Boolean(starting || visible && session?.capabilities.read), {
       retainInteraction: (state.authenticated && !state.viewVisible && isConversationPage(state.page)) || agentsOpen,
       panelActive: agentsOpen && Boolean(session?.capabilities.read),
     });
@@ -418,7 +419,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     const ready = responseReady && !state.sending;
     const changingModel = modelChangePending(state, target), selectedModel = target && state.promptModels.get(draftKey(target));
     const draft = activeDraft(), writing = !!draft && !draft.busy && isConversationPage(state.page) && !state.authBusy && !state.sending && uuidAvailable;
-    images.configure(target, writing || Boolean(isConversationPage(state.page) && target?.connected && !target.restarting && !state.sending && !changingModel && session?.capabilities.prompt && uuidAvailable), draft, selectedModel?.model.id ?? target?.model);
+    images.configure(target, writing || Boolean(isConversationPage(state.page) && target?.connected && !target.restarting && !state.sending && !changingModel && session?.capabilities.prompt && uuidAvailable), draft?.busy ? undefined : draft, selectedModel?.model.id ?? target?.model);
     if (!session || session !== binding?.session || responseReady !== binding.ready || draft) {
       binding = !session || draft ? undefined : { session, ready: responseReady };
       interactions.setSession(session ?? null, responseReady);

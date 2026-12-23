@@ -16,7 +16,7 @@ export function sourceFind(view: EditorView): Panel {
   let matches: { from: number; to: number }[] = [];
   function button(label: string, text: string, action: () => void) {
     const button = document.createElement("button");
-    button.type = "button"; button.title = label; button.setAttribute("aria-label", label);
+    button.type = "button"; button.setAttribute("aria-label", label);
     button.textContent = text; button.onclick = action; dom.append(button);
     return button;
   }

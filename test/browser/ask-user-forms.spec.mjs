@@ -74,6 +74,10 @@ for (const width of [1440, 1194, 390]) test.describe(`request forms at ${width}p
     }
     const send = panel.getByRole("button", { name: "Send response", exact: true });
     expect(await send.evaluate(el => parseFloat(getComputedStyle(el).borderRadius) >= el.clientHeight / 2)).toBe(true);
+    if (width === 390) {
+      await expect(send).toHaveCSS("height", "34px");
+      await expect(panel.locator(".interaction-actions .compact")).toHaveCSS("height", "32px");
+    }
     if (example.name === "boolean") {
       await expect(panel.getByRole("radiogroup", { name: "使用独立 worktree", exact: true }).getByRole("radio", { name: "Yes", exact: true })).toBeChecked();
     } else {
@@ -81,8 +85,9 @@ for (const width of [1440, 1194, 390]) test.describe(`request forms at ${width}p
       await expect(installation).toContainText("预装模式");
       await expect(installation).toHaveCSS("font-size", formSize);
       const version = panel.getByRole("textbox", { name: "Claude Code 精确版本", exact: true });
+      const inputSize = width === 1440 ? formSize : "16px";
       await expect(version).toHaveValue("2.1.198");
-      await expect(version).toHaveCSS("font-size", formSize);
+      await expect(version).toHaveCSS("font-size", inputSize);
       const field = await version.boundingBox();
       const dropdown = await installation.boundingBox();
       expect(dropdown.width).toBeCloseTo(field.width, 0);
@@ -107,15 +112,18 @@ for (const width of [1440, 1194, 390]) test.describe(`request forms at ${width}p
         const label = button.firstElementChild;
         return label.scrollWidth <= label.clientWidth && label.scrollHeight <= label.clientHeight;
       })).toBe(true);
-      await version.focus();
-      await expect(version).toHaveCSS("font-size", width === 1440 ? formSize : "16px");
+      if (width === 1440) await version.focus();
+      else await version.tap();
+      await expect(version).toBeFocused();
+      await expect(version).toHaveCSS("font-size", inputSize);
       const toggle = () => width === 390 ? installation.tap() : installation.click();
       await toggle();
       await expect(page.getByRole("option").first()).toHaveCSS("font-size", formSize);
+      if (width === 390) await expect(page.getByRole("option").first()).toHaveCSS("height", "36px");
       await expect(page.getByRole("listbox")).toBeInViewport({ ratio: 1 });
       expect((await page.locator(".interaction-select-menu").boundingBox()).width).toBeCloseTo(dropdown.width, 0);
       await page.screenshot({ path: info.outputPath("ask-user-menu.png"), animations: "disabled" });
-      await expect(version).toHaveCSS("font-size", formSize);
+      await expect(version).toHaveCSS("font-size", inputSize);
       await toggle();
       await expect(installation).toHaveAttribute("aria-expanded", "false");
       await expect(page.getByRole("listbox")).toBeHidden();
