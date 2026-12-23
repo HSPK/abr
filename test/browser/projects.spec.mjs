@@ -1566,7 +1566,7 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await activate(project.getByLabel("Open issue Rollout"));
     const detail = project.locator("#issue-detail");
     const parentField = detail.locator(".issue-properties #issue-parent");
-    await expect(parentField).toHaveCount(0);
+    await expect(parentField).toHaveText("Set parent");
     const toggle = detail.getByRole("button", { name: /^Sub-issues/ });
     await expect(toggle).toContainText("1/2");
     const row = detail.getByLabel("Open issue Smoke test");
@@ -1671,6 +1671,68 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await expect(line).toBeHidden();
     await expect(header.locator(".issue-parent-crumb")).toHaveCount(0);
     await expect(field).toHaveText("Set milestone");
+  });
+
+  test("nested sub-issues can be created, folded and edited from inventory rows", async ({ page, request }, info) => {
+    const data = await (await request.get(projectUrl, { headers })).json();
+    const milestone = { id: crypto.randomUUID(), title: "Release" };
+    const root = { id: 1, title: "Rollout", status: "Todo", priority: "None", description: "", labels: [],
+      sessionIds: [], relations: [], activity: [] };
+    data.plan = { nextIssue: 4, milestones: [milestone], resources: [], updates: [], issues: [
+      { ...root, milestoneId: milestone.id }, { ...root, id: 2, title: "Build", parentId: 1 },
+      { ...root, id: 3, title: "Deploy", parentId: 1 },
+    ] };
+    expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+    const project = await openProject(page);
+    const activate = locator => phone ? locator.tap() : locator.click();
+    const list = project.locator("#issue-browser");
+    const detail = project.locator("#issue-detail");
+    await activate(project.getByRole("tab", { name: "Issues" }));
+    await activate(list.getByLabel("Open issue Build"));
+    await activate(detail.getByLabel("Add sub-issue", { exact: true }));
+    const draft = detail.getByRole("region", { name: "New sub-issue" });
+    await expect(draft.getByLabel("Parent issue")).toHaveText("Build");
+    await expect(draft.getByLabel("Issue milestone")).toHaveText("Release");
+    await draft.getByLabel("Sub-issue title").fill("Verify");
+    await activate(draft.getByRole("button", { name: "Create", exact: true }));
+    await expect(draft).toBeHidden();
+    await activate(detail.locator("#issue-parent"));
+    await expect(page.getByRole("option", { name: "Deploy" })).toBeVisible();
+    await expect(page.getByRole("option", { name: /^(Build|Verify)$/ })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await activate(detail.getByLabel("Open parent issue"));
+    const fold = detail.getByLabel("Sub-issues of Build");
+    await activate(fold);
+    const row = detail.getByLabel("Open issue Verify");
+    await expect(row).toBeVisible();
+    const iconX = name => detail.getByLabel(`Status of ${name}`).locator(".issue-symbol").evaluate(el => el.getBoundingClientRect().x);
+    expect(await iconX("Verify")).toBeGreaterThan(await iconX("Build"));
+    expect(await detail.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    if (!phone) {
+      const status = detail.getByLabel("Status of Verify");
+      await status.hover();
+      await expect(status).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await expect(row).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await expect(row).not.toHaveCSS("background-color", await status.evaluate(el => getComputedStyle(el, "::before").backgroundColor));
+      await row.hover();
+      await expect(row).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await expect(row).toHaveCSS("border-radius", await list.locator(".inventory-row").first().evaluate(el => getComputedStyle(el).borderRadius));
+    }
+    await page.screenshot({ path: info.outputPath("nested-issues.png"), fullPage: true, animations: "disabled" });
+    await activate(detail.getByLabel("Status of Verify"));
+    await activate(page.getByRole("option", { name: "Done", exact: true }));
+    await expect.poll(async () => (await (await request.get(projectUrl, { headers })).json()).plan.issues.at(-1))
+      .toMatchObject({ parentId: 2, status: "Done" });
+    await activate(row);
+    await expect(detail.locator("#issue-milestone")).toHaveText("Release");
+    await activate(detail.getByLabel("Open parent issue"));
+    await activate(detail.getByLabel("Open parent issue"));
+    await issueAction(page, "Back to issues");
+    await expect(list.locator(".issue-name")).toHaveText(["Rollout", "Build", "Verify", "Deploy"]);
+    await activate(list.getByLabel("Sub-issues of Build"));
+    await expect(list.locator(".issue-name")).toHaveText(["Rollout", "Build", "Deploy"]);
+    await activate(list.getByLabel("Sub-issues of Build"));
+    await expect(list.getByLabel("Open issue Verify")).toBeVisible();
   });
 
   test("deleting an issue confirms without moving the editor and keeps sub-issues", async ({ page, request }, info) => {

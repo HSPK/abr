@@ -41,6 +41,7 @@ export interface ProjectGroup<T extends ProjectSession> {
 }
 
 export interface EventData extends Record<string, unknown> {
+  activity?: { through: number; count: number; answerId: string; failed: number; startedAt: string; endedAt: string };
   agentId?: string;
   agentName?: string;
   agentDisplayName?: string;
@@ -161,6 +162,9 @@ export interface TimelineItem extends TimelineEntry {
   tool?: ToolView;
   toolGroup?: { count: number; label: string; expanded: boolean; running: boolean; failed: number };
   toolGroupMember?: boolean;
+  replyGroup?: { expanded: boolean; durationMs: number; failed: number };
+  activityLoading?: boolean;
+  replyTo?: string;
   start?: TimelineEntry | null;
   completion?: TimelineEntry | null;
   agentTask?: AgentRecord;
@@ -193,6 +197,7 @@ export interface TimelineItem extends TimelineEntry {
 export interface ConversationItem {
   isUserMessage?: boolean;
   tool?: unknown;
+  replyGroup?: unknown;
   agentTask?: unknown;
   speakerHeader?: boolean;
   runProgress?: unknown;

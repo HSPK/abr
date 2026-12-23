@@ -47,8 +47,8 @@ function issueAgents(item: ProjectIssue) {
 
 export function issueInfo(project: Project, item: ProjectIssue) {
   const { images, ...fields } = item;
-  const parent = item.parentId ? project.plan?.issues.find(issue => issue.id === item.parentId) : undefined;
-  return { ...fields, ...issueAgents(item), key: issueKey(project, item.id), effectiveMilestoneId: effectiveMilestone(item, parent),
+  const byId = item.parentId ? new Map(project.plan?.issues.map(issue => [issue.id, issue])) : undefined;
+  return { ...fields, ...issueAgents(item), key: issueKey(project, item.id), effectiveMilestoneId: effectiveMilestone(item, byId),
     imageCount: images?.length ?? 0 };
 }
 
@@ -59,7 +59,7 @@ export function projectOverview(project: Project, milestoneId?: string) {
   const parents = new Map(plan.issues.map(item => [item.id, item]));
   const active = new Set<string>(), pending = new Set<string>(), assigned = new Set<string>();
   for (const item of scope) {
-    const id = effectiveMilestone(item, item.parentId ? parents.get(item.parentId) : undefined);
+    const id = effectiveMilestone(item, parents);
     if (!id) continue;
     assigned.add(id);
     if (item.status === "Done") continue;

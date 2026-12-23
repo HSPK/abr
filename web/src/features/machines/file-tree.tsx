@@ -1,6 +1,7 @@
 import { For, Show, batch, createEffect, createMemo, createSelector, createSignal, on, onCleanup } from "solid-js";
 import { createVirtualizer } from "@tanstack/solid-virtual";
 import { Icon, LoadingPlaceholder } from "../../components/index.ts";
+import { prepareRowDisclosure } from "../../components/disclosure.ts";
 import type { FileWorkspace, TreeRow } from "./file-workspace.ts";
 import { FileActionsMenu } from "./file-actions-menu.tsx";
 import { FileIcon } from "./file-icon.tsx";
@@ -8,6 +9,7 @@ import { FileTreeError } from "./file-pane-note.tsx";
 
 export function FileTree(props: { model: FileWorkspace; active: boolean; openFile(path: string): void; pinFile?(path: string): void; setRoot(path: string): void; uploadTo?(path: string): void; createFolder?(path: string): void; dropTarget?: string | undefined; status?(path: string): string | undefined }) {
   let scroll!: HTMLDivElement;
+  let extent!: HTMLDivElement;
   const rows = props.model.rows;
   const rootBranch = () => props.model.branches().get(props.model.root());
   createEffect(on([() => props.active, () => props.model.capabilities().fileRevisions], ([active]) => {
@@ -45,6 +47,21 @@ export function FileTree(props: { model: FileWorkspace; active: boolean; openFil
   });
   const current = createMemo(() => rows()[currentIndex()]);
   const isSelected = createSelector(() => current()?.id);
+  let pendingFold: { path: string; open: boolean; top: number; play: () => void } | undefined;
+  function toggleDirectory(row: TreeRow) {
+    const open = !props.model.expanded().has(row.path);
+    const play = prepareRowDisclosure(extent, open);
+    pendingFold = play && { path: row.path, open, top: scroll.scrollTop, play };
+    props.model.toggle(row);
+  }
+  createEffect(on(rows, (next, previous) => {
+    if (!pendingFold || !previous) return;
+    const { path, open, top, play } = pendingFold;
+    const branch = props.model.branches().get(path);
+    if (open && !branch?.data && !branch?.error) return;
+    pendingFold = undefined;
+    if (props.active && scroll.scrollTop === top && next.length !== previous.length) queueMicrotask(play);
+  }));
   function select(row: TreeRow, index: number) {
     batch(() => {
       setSelection({ id: row.id, index });
@@ -53,7 +70,8 @@ export function FileTree(props: { model: FileWorkspace; active: boolean; openFil
   }
   function activate(row: TreeRow, index: number) {
     select(row, index);
-    if (row.kind === "directory" || row.kind === "more") props.model.toggle(row);
+    if (row.kind === "directory") toggleDirectory(row);
+    else if (row.kind === "more") props.model.toggle(row);
     else if (row.kind !== "other") props.openFile(row.path);
     scroll.focus({ preventScroll: true });
   }
@@ -81,9 +99,9 @@ export function FileTree(props: { model: FileWorkspace; active: boolean; openFil
     else if (event.key === "Home") move(0);
     else if (event.key === "End") move(list.length - 1);
     else if (event.key === "ArrowRight" && row.kind === "directory") {
-      if (!props.model.expanded().has(row.path)) props.model.toggle(row); else move(index + 1);
+      if (!props.model.expanded().has(row.path)) toggleDirectory(row); else move(index + 1);
     } else if (event.key === "ArrowLeft") {
-      if (row.kind === "directory" && props.model.expanded().has(row.path)) props.model.toggle(row);
+      if (row.kind === "directory" && props.model.expanded().has(row.path)) toggleDirectory(row);
       else if (row.parent) move(list.findIndex(item => item.path === row.parent && item.kind !== "more"));
     } else if (event.key === "Enter" || event.key === " ") activate(row, index);
     else return;
@@ -99,7 +117,7 @@ export function FileTree(props: { model: FileWorkspace; active: boolean; openFil
     <Show when={!props.model.missingFolder() && rootBranch()?.error}>{error =>
       <FileTreeError centered={!rows().length}>{error()}</FileTreeError>
     }</Show>
-    <div class="file-tree-extent" role="presentation" style={{ height: `${virtual.getTotalSize()}px` }}>
+    <div ref={extent} class="file-tree-extent" role="presentation" style={{ height: `${virtual.getTotalSize()}px` }}>
       <For each={[...visibleRows().keys()]}>{key => {
         const visible = () => visibleRows().get(key)!;
         const row = createMemo(() => visible().row);

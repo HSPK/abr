@@ -254,7 +254,7 @@ export function registerProjectCommands(program: Command, clientFor: ClientFacto
     if (options.milestone !== undefined) milestone(plan, options.milestone);
     const byId = new Map(plan.issues.map(item => [item.id, item]));
     const rows = plan.issues.flatMap(item => {
-      const milestoneId = effectiveMilestone(item, item.parentId ? byId.get(item.parentId) : undefined);
+      const milestoneId = effectiveMilestone(item, byId);
       if (options.status && item.status !== options.status || options.milestone && milestoneId !== options.milestone ||
           options.session !== undefined && !item.sessionIds.includes(options.session)) return [];
       const { id, title, status, priority, labels, parentId, dueDate } = item;

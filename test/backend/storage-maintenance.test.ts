@@ -128,7 +128,8 @@ test("planning counts only active leaf issues and rejects broken hierarchies and
   assert.deepEqual(milestoneProgress(plan), { done: 1, total: 3, percent: 33 });
   const blockedBy = (id: number, issueId: number) => task(id, { relations: [{ type: "Blocked by", issueId }] });
   for (const issues of [
-    [task(1), task(2, { parentId: 1 }), task(3, { parentId: 2 })],
+    [task(1, { parentId: 3 }), task(2, { parentId: 1 }), task(3, { parentId: 2 })],
+    [task(1, { parentId: 2 })],
     [task(1, { parentId: 1 })], [task(1), task(1)], [task(6)], [task(1, { milestoneId: randomUUID() })],
     [task(1, { dueDate: "2026-02-29" })], [blockedBy(1, 2)], [blockedBy(1, 2), blockedBy(2, 3), blockedBy(3, 1)],
   ]) assert.equal(projectPlanSchema.safeParse({ ...plan, issues }).success, false);

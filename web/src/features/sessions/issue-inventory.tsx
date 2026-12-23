@@ -231,13 +231,21 @@ export function IssueInventory(props: {
         if (!row.parentId) continue;
         const branch = children.get(row.parentId) ?? { total: 0, done: 0, matches: [] };
         countSubIssue(branch, row);
-        if (match) branch.matches.push(row);
         children.set(row.parentId, branch);
       }
       const compare = (a: IssueRow, b: IssueRow) => (sort === "Priority" ? priorityOrder.indexOf(a.priority) - priorityOrder.indexOf(b.priority)
         : sort === "Title" ? a.title.localeCompare(b.title) : 0) || b.id - a.id;
-      // A matching child keeps its parent as context, without counting the parent as another match.
-      const roots = items.filter(row => !row.parentId && (matching.has(row.id) || children.get(row.id)?.matches.length)).sort(compare);
+      // Include the whole path to each match without counting ancestors as matches.
+      const visible = new Set(matching);
+      const roots: IssueRow[] = [];
+      for (const id of visible) {
+        const row = byId.get(id)!;
+        if (row.parentId) {
+          visible.add(row.parentId);
+          children.get(row.parentId)!.matches.push(row);
+        } else roots.push(row);
+      }
+      roots.sort(compare);
       for (const branch of children.values()) branch.matches.sort(compare);
       return { byId, roots, children, matching };
     });
@@ -278,17 +286,20 @@ export function IssueInventory(props: {
           const page = createMemo(() => {
             const roots: number[] = [], children = new Map<number, number[]>();
             let remaining = count();
-            for (const { id } of tree().roots) {
-              if (!remaining) return { roots, children, more: true };
-              roots.push(id);
-              remaining--;
-              const branch = tree().children.get(id);
-              if (!branch || !isOpen(id)) continue;
-              children.set(id, branch.matches.slice(0, remaining).map(child => child.id));
-              remaining -= branch.matches.length;
-              if (remaining < 0) return { roots, children, more: true };
+            function visit(items: IssueRow[], ids: number[]): boolean {
+              for (const { id } of items) {
+                if (!remaining) return true;
+                ids.push(id);
+                remaining--;
+                const branch = tree().children.get(id);
+                if (!branch?.matches.length || !isOpen(id)) continue;
+                const nested: number[] = [];
+                children.set(id, nested);
+                if (visit(branch.matches, nested)) return true;
+              }
+              return false;
             }
-            return { roots, children, more: false };
+            return { roots, children, more: visit(tree().roots, roots) };
           });
           let body!: HTMLDivElement;
           function Row(id: number, action?: () => JSX.Element) {
@@ -302,7 +313,7 @@ export function IssueInventory(props: {
               const dot = sessionIndicator(session);
               if (dot.state === "working" || dot.state === "attention" || dot.state === "unread" || dot.state === "waiting") return dot;
             });
-            return <InventoryRow shellProps={{ class: "sidebar-issue" }} data-issue-key={name} data-assigned={assigned()} title={issue().title}
+            return <InventoryRow shellProps={{ class: "issue-tree-row sidebar-issue" }} data-issue-key={name} data-assigned={assigned()} title={issue().title}
               data-parent-id={issue().parentId} data-context={!tree().matching.has(id) ? "" : undefined}
               tooltip={false} aria-description={`${name}, ${status()}`}
               selected={selected(`/i/${id}`)}
@@ -312,7 +323,7 @@ export function IssueInventory(props: {
               action={action?.()}
               onClick={() => props.open(key, id, assigned())} />;
           }
-          function Branch(id: number) {
+          function Branch(id: number, depth: number): JSX.Element {
             const branch = createMemo(() => tree().children.get(id));
             const open = createMemo(() => isOpen(id));
             const fold = createInventoryFold(open, value => {
@@ -329,8 +340,8 @@ export function IssueInventory(props: {
             return <div>
               {Row(id, action)}
               <Show when={branch()?.matches.length}>
-                <div ref={fold.ref} class="inventory-list issue-branch fold-body" inert={!open()}>
-                  <For each={children()}>{child => Row(child)}</For>
+                <div ref={fold.ref} class="inventory-list issue-branch fold-body" inert={!open()} style={{ "--issue-depth": depth + 1 }}>
+                  <For each={children()}>{child => Branch(child, depth + 1)}</For>
                 </div>
               </Show>
             </div>;
@@ -351,7 +362,7 @@ export function IssueInventory(props: {
               </Button>
             </div>
             <div ref={body} class="inventory-list project-sessions fold-body" inert={collapsed()}>
-              <For each={page().roots}>{Branch}</For>
+              <For each={page().roots}>{id => Branch(id, 0)}</For>
               <Show when={page().more}><Button class="button text-button" onClick={() => setCount(n => n + 100)}>Show more issues</Button></Show>
             </div>
           </section>;

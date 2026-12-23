@@ -21,6 +21,7 @@ import { paint, publishAgentsSnapshot, toggleToolGroup } from "./presentation.ts
 import { UserNavigation, USER_ROW_HEIGHT } from "./user-navigation.ts";
 import { userIndexAt } from "./navigation-model.ts";
 import { MessageRecovery, missingNativeReply } from "./message-recovery.ts";
+import { readReplyActivity } from "./reply-activity.ts";
 import { MessageArrival } from "./message-arrival.ts";
 import { setTimelineScroll, TimelineScrollState } from "./scroll-state.ts";
 import { installScrollDiagnostics, type ScrollDiagnostics } from "./scroll-diagnostics.ts";
@@ -191,11 +192,11 @@ export class TimelineController {
       viewport: ui.events, empty: ui["history-empty"],
       origin: "end", canResumeFollowing: () => this.windowReady && !this.loading && this.window.newest >= this.live.newest,
       render: (item, existing) => render.event(item, existing, key => {
-        this.paint(false, toggleToolGroup(this.list, key));
+        readReplyActivity(this, key, () => toggleToolGroup(this.list, key, anchor => this.paint(false, anchor)));
       }),
       prepare: render.prepareMarkdown,
       dispose: render.disposeEvent,
-      estimate: (item) => item.agentTask ? 32 : item.speakerHeader ? item.runProgress || item.waitingForReply ? 64 : 40 : item.tool ? 28 : item.event.type === "assistant.message" ? 90 + Math.min(350, (item.messageText ?? messageText(item.event.data)).length / 3) : 70,
+      estimate: (item) => item.agentTask ? 32 : item.speakerHeader ? item.runProgress || item.waitingForReply ? 64 : 40 : item.tool || item.replyGroup ? 28 : item.event.type === "assistant.message" ? 90 + Math.min(350, (item.messageText ?? messageText(item.event.data)).length / 3) : 70,
       rowGap: conversationGap,
       rowAfter: conversationAfter,
       endPadding: tailInset(),
@@ -679,16 +680,23 @@ export class TimelineController {
     this.activate(sequence);
     if (this.sourcePending || !this.booted) { this.onHistoryReset?.(); return; }
     const atTail = this.window.newest >= this.live.newest && !this.moreEvents;
-    if (eventId && this.window.entries.some(entry => entry.sequence === sequence && entry.event.id === eventId) &&
-        this.list.scrollToSequence(sequence, atTail)) {
-      this.reading.read();
-      this.stateChanged();
-      return;
+    if (eventId && this.window.entries.some(entry => entry.sequence === sequence && entry.event.id === eventId &&
+        entry.event.type !== "assistant.activity")) {
+      if (this.list.items.some(item => item.replyGroup && item.sequences?.includes(sequence))) {
+        this.paint(false, { key: `event:${eventId}`, offset: 0, alignStart: true, clampToEnd: atTail });
+      }
+      if (this.list.scrollToSequence(sequence, atTail)) {
+        this.reading.read();
+        this.stateChanged();
+        return;
+      }
     }
     await this.loadHistory("newer", sequence, { restoreSequence, eventId });
   }
 
   decorate(item: TimelineItem, details = false): TimelineItem {
+    if (item.event.type === "assistant.activity") return this.pendingDetails.has(item.key)
+      ? { ...item, activityLoading: true, revision: `${item.revision}:loading` } : item;
     if (!item.tool && item.isUserMessage) item = { ...item, activeAnchor: item.sequence === this.activeSequence, revision: `${item.revision}:${item.sequence === this.activeSequence}` };
     if (item.tool && !details) return item;
     if (item.tool && details) {

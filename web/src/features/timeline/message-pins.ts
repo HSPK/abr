@@ -118,7 +118,7 @@ export async function pinPreview(source: PinSource, pin: MessagePosition, signal
   const { sequence, eventId } = pin;
   let entry = t.window.entries[sequenceIndex(t.window.entries, sequence)] ??
     t.live.entries[sequenceIndex(t.live.entries, sequence)];
-  if (!entry) {
+  if (!entry || entry.event.type === "assistant.activity") {
     const path = t.path(`events?after=${sequence - 1}&compact=true&visible=true&excludeSubagents=true&limit=1${t.scope()}`);
     const page = await t.request(path, { signal: t.signal(signal) });
     entry = timelinePage(page, session, epoch).events[0];

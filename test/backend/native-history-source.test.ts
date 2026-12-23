@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { NativeHistoryReader, type NativeHistoryReaderOptions } from "../../dist/history/native-history.js";
 import { NativePageEvent } from "../../dist/history/event-public.js";
+import { deferReplyActivity } from "../../dist/history/reply-activity.js";
 import { HISTORY_REPLY_BUDGET, HistorySourceError, type HistoryToolResult } from "../../dist/history/history-source.js";
 import { historyQuerySchema, sessionKey, type Session } from "../../dist/protocol.js";
 import type { HistoryPage, StoredEvent, SyncPage, UserMessagesPage } from "../../dist/storage/store.js";
@@ -41,6 +42,33 @@ async function fixture(context: TestContext, options: NativeHistoryReaderOptions
 function sourceError(status: number, code = "history_unavailable") {
   return (error: unknown) => error instanceof HistorySourceError && error.httpStatus === status && error.code === code;
 }
+
+test("deferred reply activity recovers its exact native byte range without changing the cached source", async context => {
+  const f = await fixture(context);
+  const prompt = event("user.message", { content: "Review" });
+  const progress = event("assistant.message", { phase: "commentary", content: "Reviewing sources" });
+  const start = event("tool.execution_start", { toolCallId: "search", toolName: "rg" });
+  const end = event("tool.execution_complete", { toolCallId: "search", success: false });
+  const answer = event("assistant.message", { phase: "final_answer", content: "Finished" });
+  await f.write([prompt, progress, start, end, answer, event("session.idle")]);
+  const source = await f.reader.read(f.session, { operation: "sync", options: {
+    after: 0, usersAfter: 0, limit: 80, tail: true, excludeSubagents: true,
+  } });
+  const data = source.data as SyncPage;
+  const folded = deferReplyActivity(data.events, data.users.messages);
+  assert.deepEqual(folded.events.map(row => row.event.type), ["user.message", "assistant.activity", "assistant.message", "session.idle"]);
+  const row = folded.events[1]!;
+  const activity = row.event.data.activity as { through: number; count: number; failed: number };
+  assert.equal(activity.failed, 1);
+  assert.equal(folded.cursor, data.events.cursor);
+  assert.doesNotMatch(JSON.stringify(folded), /Reviewing sources|search/);
+  const recovered = await f.reader.read(f.session, { operation: "history", historyEpoch: source.historyEpoch, options: {
+    after: row.sequence - 1, snapshot: activity.through, limit: activity.count, compact: true, visible: true, excludeSubagents: true,
+  } });
+  assert.deepEqual((recovered.data as HistoryPage).events, data.events.events.slice(1, 4));
+  const incomplete = { ...data.events, events: data.events.events.filter(entry => entry.event.id !== end.id) };
+  assert.deepEqual(deferReplyActivity(incomplete), incomplete);
+});
 
 test("task completion summaries become assistant replies without tool details or duplicate capsules", async context => {
   const f = await fixture(context, { secrets: ["fixture-secret"] });

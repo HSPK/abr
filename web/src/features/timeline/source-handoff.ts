@@ -86,8 +86,8 @@ async function prepareWindow(t: TimelineController, tail: TimelinePage, epoch: s
   const fallback = () => ({ page: tail, position: { ...position, follow: true, anchor: null }, activeSequence: null, missingLink: linked });
   let sequence = position.epoch === epoch || linked ? position.sequence : undefined;
   let detail: MessageDetail | undefined;
-  const present = position.eventId ? tail.events.find(entry => entry.event.id === position.eventId)
-    : tail.events.find(entry => entry.sequence === sequence);
+  const present = tail.events.find(entry => entry.event.type !== "assistant.activity" &&
+    (position.eventId ? entry.event.id === position.eventId : entry.sequence === sequence));
   if (present) sequence = present.sequence;
   else if (position.eventId && position.epoch !== epoch) {
     try {

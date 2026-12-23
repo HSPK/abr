@@ -1,16 +1,38 @@
 import { activeTurnStart, assistantSpeakerHeader, attachRunProgress, currentTurnToolProgress, presentTimeline, type AgentRecord, type TimelineEntry, type TimelineItem } from "../../domain/model.ts";
 import type { TimelineController } from "./controller.ts";
 import type { ReadingAnchor, VirtualList } from "./virtual-list.ts";
-import { groupToolActivities } from "../../domain/tool-groups.ts";
+import { groupReplyActivity, groupToolActivities } from "../../domain/tool-groups.ts";
+import { prepareRowDisclosure } from "../../components/disclosure.ts";
 
-export function toggleToolGroup(list: VirtualList<TimelineItem>, key: string) {
+export function toggleToolGroup(list: VirtualList<TimelineItem>, key: string, commit: (anchor?: ReadingAnchor | null) => void) {
+  const play = prepareRowDisclosure(list.rows, !list.openItems.has(key));
+  commit(toggleAnchor(list, key));
+  play?.();
+}
+
+function toggleAnchor(list: VirtualList<TimelineItem>, key: string) {
   if (!list.openItems.delete(key)) {
     list.openItems.add(key);
-    return;
+    // A short, bottom-aligned conversation has no reading line to hold. Let its
+    // leading space shrink instead of pushing the answer under the composer.
+    const index = list.positions.get(key);
+    if (index !== undefined && list.items[index].replyGroup && list.totalHeight <= list.viewport.clientHeight) return null;
+    return list.layoutAnchor();
   }
   // Keep the reading line unless the removed calls would leave blank space below the tail.
   const anchor = list.layoutAnchor();
   return anchor && { ...anchor, clampToEnd: true };
+}
+
+export function animateCompletedActivity(list: VirtualList<TimelineItem>, rows: readonly TimelineItem[]) {
+  const last = rows.at(-1), previous = list.items.at(-1);
+  if (!last || !previous || !list.rows || list.interacting) return;
+  const group = rows.at(-2);
+  const reply = group?.replyGroup && !group.event.data.activity && previous.runProgress &&
+    last.replyTo && list.positions.has(last.replyTo) && !list.positions.has(group.key);
+  const tools = last.toolGroup && !last.toolGroup.running && previous.toolGroupMember &&
+    !list.positions.has(last.key) && last.sequences?.includes(previous.sequence);
+  if (reply || tools) return prepareRowDisclosure(list.rows, false);
 }
 
 // Hydration can republish the same projection without changing the directory or launch tools.
@@ -195,7 +217,10 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
     (this.live.newest === null || this.window.newest >= this.live.newest);
   const liveTail = latestWindow && !this.sourcePending && !this.sourceUnavailable;
   const rawTail = published.at(-1);
-  const items = presentTimeline(published, this.session);
+  const preceding = this.hasEarlier && published.length && !published[0].isUserMessage
+    ? this.users.entries.findLast(user => user.sequence < published[0].sequence) : undefined;
+  const grouped = groupReplyActivity(published, this.list.openItems, anchor?.alignStart ? anchor.key : undefined, preceding);
+  const items = presentTimeline(grouped, this.session);
   // A raw read or a gated projection is not yet a replacement for the local message.
   const keys = new Map<string, TimelineItem>();
   const replacements = this.outbox.reconcile(items, (key, item) => keys.set(key, item));
@@ -222,7 +247,7 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
     if (fresh && this.mainTail && local?.localCommandId && this.outbox.awaitingReply(local.localCommandId, session)) {
       awaitingLocal = local;
     } else if (!local && latestWindow && bound) {
-      const running = this.render.isRunning?.();
+      const running = !rawTail?.replyTo && !grouped.at(-2)?.replyGroup && this.render.isRunning?.();
       const turn = running || (fresh && rawTail?.isUserMessage) ? activeTurnStart(turnEntries) : undefined;
       // During catch-up only the exact previously published turn can keep its progress.
       runBinding = running && turn ? JSON.stringify([session.id, session.generation, this.historyEpoch, turn.startedAt,
@@ -248,7 +273,10 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
     follow && !this.loading && !this.cached && !this.restoringView && !this.sourcePending && !this.sourceUnavailable, replacements);
   const data = this.ui.events.dataset;
   const users = String(items.reduce((count, item) => count + (item.isUserMessage ? 1 : 0), 0));
-  if (data.bufferedEvents !== String(this.window.entries.length)) data.bufferedEvents = String(this.window.entries.length);
+  // Keep this diagnostic in native events, independent of the number of wire rows.
+  const covered = this.window.entries.reduce((count, { event }) =>
+    count + (event.type === "assistant.activity" ? event.data.activity?.count ?? 1 : 1), 0);
+  if (data.bufferedEvents !== String(covered)) data.bufferedEvents = String(covered);
   if (data.oldestSequence !== String(this.window.oldest ?? 0)) data.oldestSequence = String(this.window.oldest ?? 0);
   if (data.bufferedUsers !== users) data.bufferedUsers = users;
   if (data.bufferBytes !== String(this.window.weight)) data.bufferBytes = String(this.window.weight);
@@ -257,9 +285,13 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
     : this.loading && !items.length ? "Loading conversation…" : this.session?.connected ? "" : "No conversation events recorded.";
   if (this.ui["history-empty"].textContent !== empty) this.ui["history-empty"].textContent = empty;
   this.projectionDirty = false;
-  this.list.setItems(groupToolActivities(items, this.list.openItems, liveTail ? undefined : this.list.items), { follow, anchor });
+  const rows = groupToolActivities(items, this.list.openItems, liveTail ? undefined : this.list.items);
+  const fold = liveTail && !this.loading && !this.cached && !this.restoringView && !anchor
+    ? animateCompletedActivity(this.list, rows) : undefined;
+  this.list.setItems(rows, { follow, anchor });
+  fold?.();
   if (this.detailBase) {
-    const current: TimelineItem | undefined = items.find(item => item.key === this.detailBase?.key);
+    const current: TimelineItem | undefined = published.find(item => item.key === this.detailBase?.key);
     if (current) this.detailBase = current;
     this.refreshToolDialog();
   }

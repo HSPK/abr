@@ -10,6 +10,7 @@ import { insertIssueImages } from "./issue-images.tsx";
 import { issueProgress } from "./issues-model.ts";
 import { milestoneChoices, MilestoneMark } from "./milestones.tsx";
 import { prepareImage } from "../composer/images.ts";
+import "./issue-tree.css";
 
 const labelsByIssues = new WeakMap<ProjectIssue[], { value: string; label: string }[]>();
 export function labelChoices(issues: ProjectIssue[]) {
@@ -168,8 +169,8 @@ function createIssueChoice(project: ProjectTarget, issue: ProjectIssue) {
   return { value: String(issue.id), label: issue.title, hint: issueKey(project, issue.id), icon: () => statusIcon(issue.status) };
 }
 
-export function parentChoices(project: ProjectTarget, issues: ProjectIssue[], excludeId?: number) {
-  return issues.filter(issue => !issue.parentId && issue.id !== excludeId)
+export function parentChoices(project: ProjectTarget, issues: ProjectIssue[], exclude?: ReadonlySet<number>) {
+  return issues.filter(issue => !exclude?.has(issue.id))
     .map(issue => {
       const last = issue.activity.at(-1);
       return { issue, at: last ? Date.parse(last.at) : -Infinity };

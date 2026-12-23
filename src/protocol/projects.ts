@@ -72,14 +72,15 @@ function validLinks(issues: ProjectIssue[], milestones: ProjectMilestone[], next
   const ids = new Set(issues.map(item => item.id));
   const stages = new Set(milestones.map(item => item.id));
   if (ids.size !== issues.length || stages.size !== milestones.length) return false;
-  const parents = new Set(issues.map(item => item.parentId));
+  const parents = new Map<number, number[]>();
   const blocked = new Map<number, number[]>();
   for (const item of issues) {
     if (item.id >= nextIssue || item.milestoneId && !stages.has(item.milestoneId) ||
         item.leadSessionId && !item.sessionIds.includes(item.leadSessionId) ||
-        item.parentId && (!ids.has(item.parentId) || parents.has(item.id)) ||
+        item.parentId && !ids.has(item.parentId) ||
         new Set(item.sessionIds).size !== item.sessionIds.length || new Set(item.labels).size !== item.labels.length ||
         new Set(item.relations.map(link => link.issueId)).size !== item.relations.length) return false;
+    if (item.parentId) parents.set(item.id, [item.parentId]);
     const dependencies: number[] = [];
     for (const link of item.relations) {
       if (!ids.has(link.issueId) || link.issueId === item.id) return false;
@@ -87,18 +88,23 @@ function validLinks(issues: ProjectIssue[], milestones: ProjectMilestone[], next
     }
     blocked.set(item.id, dependencies);
   }
+  return acyclic(parents) && acyclic(blocked);
+}
+
+function acyclic(edges: Map<number, number[]>) {
   const visiting = new Set<number>();
   function cyclic(id: number): boolean {
     if (visiting.has(id)) return true;
-    const next = blocked.get(id);
+    const next = edges.get(id);
     if (!next) return false;
     visiting.add(id);
     if (next.some(cyclic)) return true;
     visiting.delete(id);
-    blocked.delete(id);
+    edges.delete(id);
     return false;
   }
-  return !issues.some(item => cyclic(item.id));
+  for (const id of edges.keys()) if (cyclic(id)) return false;
+  return true;
 }
 
 export const projectPlanSchema = z.object({
@@ -119,8 +125,9 @@ export function issueKey(project: ProjectTarget, id: number) {
   return `${prefix || "ISSUE"}-${id}`;
 }
 
-export function effectiveMilestone(issue: ProjectIssue, parent?: ProjectIssue) {
-  return issue.milestoneId ?? parent?.milestoneId;
+export function effectiveMilestone(issue: ProjectIssue | undefined, byId: ReadonlyMap<number, ProjectIssue> | undefined) {
+  while (issue?.parentId && !issue.milestoneId) issue = byId?.get(issue.parentId);
+  return issue?.milestoneId;
 }
 
 export function recordActivity(issue: ProjectIssue, text: string, kind: "comment" | "change" = "change"): ProjectIssue {
@@ -142,13 +149,14 @@ export function recordIssueUpdate(issue: ProjectIssue, changed: readonly (keyof 
 }
 
 export function removeIssue(plan: ProjectPlan, id: number, key: string): ProjectPlan {
-  const removed = plan.issues.find(item => item.id === id);
+  const byId = new Map(plan.issues.map(item => [item.id, item]));
+  const inherited = effectiveMilestone(byId.get(id), byId);
   const issues = plan.issues.filter(item => item.id !== id).map(item => {
     const relations = item.relations.filter(link => link.issueId !== id);
     if (item.parentId !== id && relations.length === item.relations.length) return item;
     return recordActivity({
       ...item, relations,
-      ...(item.parentId === id && { parentId: undefined, milestoneId: item.milestoneId ?? removed?.milestoneId }),
+      ...(item.parentId === id && { parentId: undefined, milestoneId: item.milestoneId ?? inherited }),
     }, `${key} was deleted`);
   });
   return { ...plan, issues };
@@ -165,8 +173,7 @@ export function issueScope(plan: ProjectPlan, id?: string) {
   const hasChildren = new Set(plan.issues.map(issue => issue.parentId));
   return plan.issues.filter(issue => {
     if (hasChildren.has(issue.id) || issue.status === "Canceled") return false;
-    const parent = issue.parentId ? parents.get(issue.parentId) : undefined;
-    return !id || effectiveMilestone(issue, parent) === id;
+    return !id || effectiveMilestone(issue, parents) === id;
   });
 }
 

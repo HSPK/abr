@@ -27,7 +27,8 @@ for (const width of [1440, 390]) test(`scheduled inputs and system notices stay 
     const marker = icon.getBoundingClientRect(), label = element.querySelector(".tool-name");
     const box = label.getBoundingClientRect(), style = getComputedStyle(label);
     return { height: element.getBoundingClientRect().height, markerX: marker.x, markerWidth: marker.width,
-      icon: icon.querySelector("path").getAttribute("d"), labelX: box.x, font: style.font, color: style.color,
+      icon: icon.querySelector("path").getAttribute("d"), rotation: getComputedStyle(icon).rotate,
+      labelX: box.x, font: style.font, color: style.color,
       centerOffset: marker.y + marker.height / 2 - (box.y + box.height / 2) };
   });
   const collapsed = await appearance(tool);
@@ -44,6 +45,19 @@ for (const width of [1440, 390]) test(`scheduled inputs and system notices stay 
   await expect(notification.locator("pre")).toBeHidden();
   await notification.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath("compact-automatic-input.png"), animations: "disabled" });
+  await scheduled.evaluate(details => {
+    window.noticeFolds = [];
+    details.addEventListener("toggle", () => {
+      const open = details.open;
+      const sample = () => {
+        if (open !== details.open) return;
+        const opacity = Number(getComputedStyle(details, "::details-content").opacity);
+        if (opacity > 0 && opacity < 1) window.noticeFolds.push(open);
+        else if (opacity !== Number(open)) requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    });
+  });
   await scheduled.locator("summary").click();
   await expect(scheduled.locator("pre")).toBeVisible();
   await expect(scheduled.locator("pre")).toContainText("Keep the complete output available.");
@@ -53,10 +67,12 @@ for (const width of [1440, 390]) test(`scheduled inputs and system notices stay 
   await expect(notification.locator("pre")).not.toContainText("<system_notification>");
   await expect(notificationMessage.locator("time")).toHaveCount(1);
   await tool.click();
+  await expect(tool.locator(".icon-forward")).toHaveCSS("rotate", "90deg");
   const expanded = await appearance(tool);
-  expect(expanded.icon).not.toBe(collapsed.icon);
+  expect(expanded.rotation).not.toBe(collapsed.rotation);
   for (const notice of [scheduled, notification]) expect(await appearance(notice.locator("summary"))).toEqual(expanded);
   await scheduled.locator("summary").focus();
   await page.keyboard.press("Enter");
   await expect(scheduled.locator("pre")).toBeHidden();
+  await expect.poll(() => page.evaluate(() => window.noticeFolds)).toEqual([true, false]);
 });

@@ -1,5 +1,5 @@
 import { isUserMessage } from "../../../extensions/copilot/message-content.mjs";
-import type { AgentRecord, TimelineEntry, TimelineItem, TurnProgress } from "./types.ts";
+import type { AgentRecord, TimelineEntry, TimelineItem, TurnProgress, UserMessageItem } from "./types.ts";
 
 const publicId = (value: unknown) => typeof value === "string" && value.trim().length > 0 && value.length <= 256 ? value : undefined;
 
@@ -53,6 +53,63 @@ function finishedLabel(items: readonly TimelineItem[], start: number, end: numbe
   return parts.join(" · ");
 }
 
+// Fold only a complete prompt-to-answer span. Unlabelled prose can be part of the
+// answer, and independent agent rows and errors must remain reachable.
+export function groupReplyActivity(items: readonly TimelineItem[], open: Set<string>, revealKey?: string, preceding?: UserMessageItem) {
+  const rows: TimelineItem[] = [];
+  // The user index can already cover a prompt outside the first event page.
+  let start = preceding?.timestamp ? 0 : -1, failed = 0, commentary = false;
+  for (const item of items) {
+    const { event } = item;
+    if (item.isUserMessage) {
+      start = rows.length + 1;
+      failed = 0;
+      commentary = false;
+    } else if (start >= 0) {
+      const prompt = start ? rows[start - 1] : undefined;
+      const origin = prompt?.event ?? preceding!;
+      const first = rows[start];
+      if (event.sessionId !== origin.sessionId || event.generation !== origin.generation ||
+          event.data.agentId || event.data.parentToolCallId || item.agentTask || first && item.showAssistantHeader) {
+        start = -1;
+      } else if (item.replyGroup && first) {
+        // Prepending older work should extend the same disclosure, not produce
+        // a second tool list above the deferred tail.
+        rows.length = start;
+        rows.push({ ...item, showAssistantHeader: true, revision: `${item.revision}:prefix:${failed}`,
+          replyGroup: { ...item.replyGroup, failed: item.replyGroup.failed + failed } });
+        start = -1;
+        continue;
+      } else if (first && (prompt ? item.replyTo === prompt.key : item.messagePhase === "response")) {
+        const key = `work:${item.key}`;
+        const members = rows.splice(start);
+        if (revealKey && members.some(row => row.key === revealKey)) open.add(key);
+        const expanded = open.has(key);
+        const replyGroup = { expanded, failed, durationMs: Date.parse(event.timestamp) - Date.parse(origin.timestamp ?? "") };
+        rows.push({ key, revision: JSON.stringify([first.revision, replyGroup]), replyGroup,
+          sequence: first.sequence, event: first.event, speakerModel: first.speakerModel, showAssistantHeader: true,
+          sequences: expanded ? undefined : members.flatMap(row => row.sequences ?? [row.sequence]) });
+        if (expanded) {
+          // A tools-only turn needs just one disclosure. Mixed turns restore
+          // their original tool batches between progress messages.
+          for (const row of members) {
+            if (row === first || !commentary) rows.push({ ...row, showAssistantHeader: false,
+              toolGroupMember: !commentary, revision: `${row.revision}:work-member:${commentary}` });
+            else rows.push(row);
+          }
+        }
+        start = -1;
+      } else if (item.tool && item.tool.status !== "Running") {
+        if (item.tool.status === "Failed") failed++;
+      } else if (event.type === "assistant.message" && ["commentary", "progress"].includes(event.data.phase ?? "")) {
+        commentary = true;
+      } else start = -1;
+    }
+    rows.push(item);
+  }
+  return rows;
+}
+
 // Project disclosure and members as separate virtual rows: expanding even a very large burst
 // must not mount all its buttons or request any tool payloads.
 export function groupToolActivities(items: readonly TimelineItem[], open?: ReadonlySet<string>, priorWindow?: readonly TimelineItem[]) {
@@ -70,7 +127,7 @@ export function groupToolActivities(items: readonly TimelineItem[], open?: Reado
   const retained = new Set<string>();
   for (let i = 0; i < items.length;) {
     const first = items[i++];
-    if (!first.tool || first.agentTask) { rows.push(first); continue; }
+    if (!first.tool || first.agentTask || first.toolGroupMember) { rows.push(first); continue; }
     const start = i - 1;
     let failed = Number(first.tool.status === "Failed");
     let running = first.tool.status === "Running";

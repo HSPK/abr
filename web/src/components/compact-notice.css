@@ -1,7 +1,6 @@
 .compact-notice { min-width: 0; }
 .compact-notice summary { list-style: none; }
 .compact-notice summary::-webkit-details-marker { display: none; }
-.compact-notice:not([open]) .icon-chevron, .compact-notice[open] .icon-forward { display: none; }
 .automatic-input-label { flex: 0 0 auto; }
 .automatic-input-preview { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .compact-notice .event-content { margin-top: 8px; }

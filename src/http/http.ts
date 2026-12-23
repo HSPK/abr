@@ -19,6 +19,7 @@ import { AvatarError, GitHubAvatars, sessionAvatarLogin } from "./avatar.js";
 import { InventoryResponses } from "./inventory.js";
 import { HistorySourceError, historyBinding, historySession, type HistoryQuery, type HistoryRead } from "../history/history-source.js";
 import { validateHistoryReply } from "../history/history-rpc.js";
+import { deferReplyActivity } from "../history/reply-activity.js";
 import type { InteractionRead, InspectionRead } from "../sessions/session-read-rpc.js";
 import { interactionSnapshotSchema } from "../protocol/interaction-protocol.js";
 import { workspaceQuerySchema, workspaceReplySchema, type WorkspaceCall } from "../protocol/machine-workspace-protocol.js";
@@ -222,7 +223,17 @@ export function createHttpService(options: HttpOptions): Server {
     if (!current || historyBinding(current) !== historyBinding(session)) {
       throw new HistorySourceError("History binding changed; select the session again", 409, "history_changed");
     }
-    return { ...reply.data, historyEpoch: reply.historyEpoch };
+    const { data, historyEpoch: epoch } = reply;
+    if (url.searchParams.get("deferActivity") === "true" && "events" in data) {
+      if (query.operation === "sync" && query.options.tail && query.options.excludeSubagents && "users" in data) {
+        return { ...data, events: deferReplyActivity(data.events, data.users.messages), historyEpoch: epoch };
+      }
+      if (query.operation === "history" && query.options.before && query.options.compact && query.options.visible &&
+          query.options.excludeSubagents && query.options.view === "all" && !("users" in data)) {
+        return { ...deferReplyActivity(data), historyEpoch: epoch };
+      }
+    }
+    return { ...data, historyEpoch: epoch };
   }
 
   async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {

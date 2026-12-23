@@ -374,6 +374,7 @@ svg.copilot-avatar-icon.model-brand-icon { width: 18px; height: 18px; display: b
 .subagent-task[data-progress="running"] .subagent-icon { color: light-dark(#b8860b, #d6aa40); }
 @media (prefers-reduced-motion: no-preference) {
   .running-row { animation: runner-shimmer 1.8s ease-in-out infinite; }
+  .tool-toggle[aria-busy="true"] { animation: runner-shimmer .8s ease-in-out .12s infinite; }
   .subagent-task[data-progress="running"] .subagent-icon { animation: subagent-pulse 1.6s ease-in-out infinite; }
 }
 .subagent-task[data-progress="completed"] .subagent-icon { color: var(--connected); }
@@ -407,7 +408,7 @@ svg.copilot-avatar-icon.model-brand-icon { width: 18px; height: 18px; display: b
 :is(.activity-action, .subagent-row-button) { appearance: none; }
 :is(.activity-action, .subagent-row-button):is(:hover, :focus-visible) { background: transparent; }
 .activity-action:focus-visible .tool-name { text-decoration: underline; text-underline-offset: 3px; }
-.tool-caption { display: flex; min-width: 0; flex: 1; align-items: baseline; gap: var(--activity-field-gap, 6px); white-space: nowrap; }
+.tool-caption { display: flex; min-width: 0; flex: 1; align-items: center; gap: var(--activity-field-gap, 6px); white-space: nowrap; }
 .tool-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
 .tool-failure { flex: none; font-size: var(--text-caption); }
 .tool-failure, .tool-call[data-tool-status="Failed"] .tool-badge { color: light-dark(#a33a32, #e7a9a5); }

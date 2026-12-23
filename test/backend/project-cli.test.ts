@@ -214,6 +214,24 @@ test("milestones and issues share Web progress, activity and inherited links, wi
   assert.equal((await run("issue", "create", "Next")).issue.id, 3);
 });
 
+test("nested issues inherit the nearest milestone and keep it when their parent is deleted", async t => {
+  const { run } = await fixture(t);
+  const { milestone } = await run("milestone", "create", "Beta");
+  const override = (await run("milestone", "create", "Launch")).milestone;
+  await run("issue", "create", "Ship", "--milestone", milestone.id);
+  await run("issue", "create", "Build", "--parent", "1");
+  await run("issue", "create", "Verify", "--parent", "2", "--status", "Done");
+  assert.equal((await run("issue", "info", "3")).issue.effectiveMilestoneId, milestone.id);
+  assert.deepEqual((await run("milestone", "list")).milestones[0].progress, { done: 1, total: 1, percent: 100 });
+  await run("issue", "update", "2", "--milestone", override.id);
+  assert.equal((await run("issue", "list", "--milestone", override.id)).issues.length, 2);
+  await run("issue", "update", "2", "--milestone", "");
+  await run("issue", "delete", "2", "--yes");
+  const { issue } = await run("issue", "info", "3");
+  assert.equal(issue.parentId, undefined);
+  assert.equal(issue.milestoneId, milestone.id);
+});
+
 test("issue writes reject cross-project sessions, invalid dependencies and unknown targets without partial changes", async t => {
   const { run, target, other, client } = await fixture(t);
   await run("issue", "create", "First");

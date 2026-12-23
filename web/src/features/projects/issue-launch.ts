@@ -39,8 +39,9 @@ export function issueTask(project: Project, issue: ProjectIssue): IssueLaunch {
   const { machineId, cwd, plan } = project;
   const key = issueKey(project, issue.id);
   const title = `${key} ${issue.title}`;
-  const parent = issue.parentId && plan ? issueIndex(plan.issues).byId.get(issue.parentId) : undefined;
-  const milestoneId = effectiveMilestone(issue, parent);
+  const byId = plan && issueIndex(plan.issues).byId;
+  const parent = issue.parentId && byId?.get(issue.parentId);
+  const milestoneId = effectiveMilestone(issue, byId);
   const milestone = plan?.milestones.find(item => item.id === milestoneId);
   const context = [`Machine: ${machineId}`, `Project: ${cwd}`, `Issue: ${key}`];
   if (issueLead(issue)) context.push("Role: Collaborator");

@@ -6,6 +6,7 @@ import { createStore, reconcile } from "solid-js/store";
 import { Button, EmptyState, Icon } from "../../components/index.ts";
 import { HeaderTrail } from "../../components/header-trail.tsx";
 import { InventorySidebar, InventoryToolbar } from "../../components/inventory.tsx";
+import { toggleLazyDetails } from "../../components/disclosure.ts";
 import { PaneResize } from "../../components/pane-resize.tsx";
 import { view } from "../../app/state.ts";
 import { SidebarToggle } from "../../app/navigation.tsx";
@@ -249,7 +250,7 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions; ch
               const rowProgress = () => progress(row.status);
               const [expanded, setExpanded] = createSignal(false);
               return <details class="session-tool-row" data-tool-status={row.status} data-progress={rowProgress()} data-task-row={view.sessionPanel === "tasks" || undefined}
-                onToggle={event => setExpanded(event.currentTarget.open)}>
+                onToggle={event => toggleLazyDetails(event.currentTarget, setExpanded)}>
                 <summary><Show when={view.sessionPanel === "tasks"} fallback={<span class="session-tool-dot" role="img" aria-label={row.status.replaceAll("_", " ")} />}>
                     <TodoStatusIcon status={row.status} progress={rowProgress()} />
                   </Show>

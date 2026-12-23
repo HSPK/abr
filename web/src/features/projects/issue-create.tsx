@@ -2,7 +2,7 @@ import { Show, batch, createEffect, createMemo, createSignal, on, onCleanup, onM
 import { createStore, unwrap } from "solid-js/store";
 import { Dialog } from "@kobalte/core/dialog";
 import { projectKey } from "../../../../src/protocol/favorites.ts";
-import { emptyProjectPlan, issueKey, projectPlanSchema, type Project, type ProjectIssue, type ProjectTarget } from "../../../../src/protocol/projects.ts";
+import { effectiveMilestone, emptyProjectPlan, issueKey, projectPlanSchema, type Project, type ProjectIssue, type ProjectTarget } from "../../../../src/protocol/projects.ts";
 import { closeDialog, dialogOpen, guardHistory, openDialog, view } from "../../app/state.ts";
 import { Button, Icon, Modal } from "../../components/index.ts";
 import { Picker } from "../../components/select-control.tsx";
@@ -124,11 +124,9 @@ export function CreateIssue(props: {
           const [, section, token] = originRoute.split("/");
           const index = issueIndex(result.plan.issues).byId;
           const issue = section === "i" ? index.get(Number(token)) : undefined;
-          const parent = issue?.parentId ? index.get(issue.parentId) : issue;
           const context = {
-            parentId: parent?.id,
-            milestoneId: section === "m" && token ? resolveId(result.plan.milestones.map(item => item.id), token) :
-              issue?.parentId ? issue.milestoneId : undefined,
+            parentId: issue?.id,
+            milestoneId: section === "m" && token ? resolveId(result.plan.milestones.map(item => item.id), token) : undefined,
           };
           initial = { ...initial, ...context };
           setDraft(context);
@@ -309,7 +307,7 @@ export function CreateIssue(props: {
           value={parent()?.id.toString()} clearable disabled={inline || saving() || !project() || !issues().length}
           options={parents()} onOpenChange={setParentOpen} onChange={id => edit({ parentId: id ? Number(id) : undefined })} />
         <Show when={!inline || plan().milestones.length}>
-          <IssueMilestone subIssue={inline} plan={plan()} value={draft.milestoneId} parentMilestoneId={parent()?.milestoneId}
+          <IssueMilestone subIssue={inline} plan={plan()} value={draft.milestoneId} parentMilestoneId={effectiveMilestone(parent(), issueIndex(issues()).byId)}
             placeholder="Milestone" disabled={saving()} change={milestoneId => edit({ milestoneId })} />
         </Show>
         {inline && session()}

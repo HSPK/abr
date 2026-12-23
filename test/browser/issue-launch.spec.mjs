@@ -204,10 +204,13 @@ for (const phone of [false, true]) test.describe(`issue ownership on ${phone ? "
     expect(await heading.boundingBox()).toEqual(position);
     await activate(button("Start session"));
     await expect.poll(() => starts.length).toBe(1);
+    await expect(page.locator("#sessions-page")).toBeHidden();
     const helper = sessionId(starts[0]);
     await register(request, starts[0]);
     await expect.poll(() => commands(request)).toMatchObject([{ sessionId: helper, text: expect.stringContaining("Role: Collaborator") }]);
     await expect.poll(read).toMatchObject({ leadSessionId: PAYMENTS, sessionIds: [PAYMENTS, helper] });
+    await expect(page.locator("#sessions-page")).toBeHidden();
+    await activate(button("Open session Issue session"));
     const header = page.locator("#sessions-page .conversation-heading");
     await expect(header).toContainText("Issue session");
     await expect(header).not.toContainText(/linking|linked session|collaborator/i);
@@ -665,6 +668,27 @@ test("issue chat loads a saved default before launch and corrects a different re
   ]);
 });
 
+test("New stays on the issue and sends once after switching sessions during registration", async ({ page, request }) => {
+  const starts = await start(page, request, { openOnly: true });
+  await page.getByRole("button", { name: "Start session", exact: true }).click();
+  await expect.poll(() => starts.length).toBe(1);
+  await expect(page.locator("#sessions-page")).toBeHidden();
+  await page.locator(`#session-list [data-session-id="${PAYMENTS}"]`).click();
+  const message = page.locator("#message");
+  await expect(message).toHaveValue("Keep my other draft");
+  await message.fill("Still working here");
+  const launch = starts[0];
+  await register(request, launch);
+  await expect.poll(() => commands(request)).toMatchObject([{ sessionId: sessionId(launch), generation: "issue-launch",
+    kind: "prompt", text: initialDraft }]);
+  expect((await project(request)).plan.issues[0].sessionIds).toEqual([sessionId(launch)]);
+  await expect(message).toHaveValue("Still working here");
+  await expect(page.locator("#toast")).not.toContainText("Session started");
+  await page.locator(`#session-list [data-session-id="${sessionId(launch)}"]`).click();
+  await expect(message).toHaveValue("");
+  expect(await commands(request)).toHaveLength(1);
+});
+
 test("New starts once with the saved issue and leaves unsent edits in Edit before sending", async ({ page, request }, info) => {
   const starts = await start(page, request);
   await page.locator("#message").fill("Do not send this draft");
@@ -672,12 +696,11 @@ test("New starts once with the saved issue and leaves unsent edits in Edit befor
   await expect(page.locator("#sessions-page")).toBeHidden();
   const startButton = page.getByRole("button", { name: "Start session", exact: true });
   await startButton.click();
-  await expect(page.getByRole("status", { name: "Starting session" })).toContainText(title);
-  await expect(startButton).toBeDisabled();
+  await expect(page.locator("#sessions-page")).toBeHidden();
+  await expect(page.getByRole("button", { name: "View starting session" })).toBeVisible();
   await expect.poll(() => starts.length).toBe(1);
   expect(await commands(request)).toEqual([]);
   await page.screenshot({ path: info.outputPath("new-starting.png"), animations: "disabled", fullPage: true });
-  await page.getByRole("button", { name: "Close agent" }).click();
   await page.getByRole("button", { name: "View starting session" }).click();
   await expect(page.locator(".conversation-status")).toHaveText("Creating");
   await register(request, starts[0]);
@@ -694,10 +717,12 @@ test("New leaves invalid input editable and never submits a correction on reopen
   const starts = await start(page, request, { plan, openOnly: true });
   const startButton = page.getByRole("button", { name: "Start session", exact: true });
   await startButton.click();
+  await expect(page.locator("#sessions-page")).toBeHidden();
+  await page.getByRole("button", { name: "Review session launch" }).click();
   await expect(page.locator("#input-help")).toContainText("Native @");
   await page.locator("#message").fill("Review file");
   await page.getByRole("button", { name: "Close agent" }).click();
-  await startButton.click();
+  await page.getByRole("button", { name: "Review session launch" }).click();
   await expect(page.locator("#message")).toHaveValue("Review file");
   expect(starts).toEqual([]);
   expect(await commands(request)).toEqual([]);
@@ -723,7 +748,7 @@ test("closing and reopening an issue chat keeps the edited local draft without c
 });
 
 for (const fault of ["none", "lost workspace reply", "missed changes", "lost start reply", "lost link reply"]) {
-  test(`closing during Herdr startup keeps the issue linked: ${fault}`, async ({ page, request }, info) => {
+  test(`Herdr starts and links in place without opening chat: ${fault}`, async ({ page, request }, info) => {
     // Use the fixture's real workspace endpoint, launch receipt and registration, not start()'s synthetic receipt.
     const workspace = `/api/machines/${MACHINE}/workspace`;
     const control = (path, data) => request.post(`${CONTROL_URL}/${path}`, { headers, data });
@@ -736,10 +761,10 @@ for (const fault of ["none", "lost workspace reply", "missed changes", "lost sta
     const read = async () => (await request.get(projectUrl, { headers })).json();
     const plan = { nextIssue: 2, issues: [issue], milestones: [], updates: [], resources: [] };
     expect((await request.put("/api/project", { headers, data: { ...await read(), plan } })).ok()).toBe(true);
-    let closed = false, workspaceReads = 0;
+    let starting = false, workspaceReads = 0;
     if (fault === "missed changes") await page.routeWebSocket("**/bridge/browser", socket => {
       socket.connectToServer().onMessage(message => {
-        if (!closed || JSON.parse(message).type !== "changed") socket.send(message);
+        if (!starting || JSON.parse(message).type !== "changed") socket.send(message);
       });
     });
     const held = Promise.withResolvers(), launches = [], links = [];
@@ -773,12 +798,10 @@ for (const fault of ["none", "lost workspace reply", "missed changes", "lost sta
     await page.getByRole("button", { name: `Open issue ${title}`, exact: true }).click();
     try {
       await page.getByRole("button", { name: "Start session", exact: true }).click();
-      await expect(page.locator(".conversation-status")).toHaveText("Creating");
-      await page.getByRole("button", { name: "Close agent" }).click();
       await expect(page.locator("#sessions-page")).toBeHidden();
       await expect(page.getByRole("button", { name: "View starting session" })).toContainText("Creating");
       if (fault === "none") await page.screenshot({ path: info.outputPath("herdr-pending.png"), fullPage: true, animations: "disabled" });
-      closed = true;
+      starting = true;
     } finally { held.resolve(); }
     await expect.poll(() => launches.length).toBe(1);
     expect(launches[0]).toMatchObject({ launcher: "herdr", cwd: root });
@@ -807,7 +830,7 @@ test("an unconfirmed background launch stays reviewable without starting a secon
   try {
     await page.getByRole("button", { name: "Start session", exact: true }).click();
     await expect.poll(() => starts.length).toBe(1);
-    await page.getByRole("button", { name: "Close agent" }).click();
+    await expect(page.locator("#sessions-page")).toBeHidden();
   } finally { held.resolve(); }
   await page.getByRole("button", { name: "Review session launch" }).click();
   await expect(page.locator("#sessions-page").getByRole("alert")).toContainText("Check the session list");
@@ -843,7 +866,7 @@ test("closing the starting agent sends the edited message once after linking wit
 
 test.describe("touch issue launch", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
-  test("tapping New then closing immediately while capabilities load keeps the model and images", async ({ page, request }, info) => {
+  test("tapping New then switching sessions during preflight keeps the model and images", async ({ page, request }, info) => {
     const held = Promise.withResolvers();
     await page.route("**/api/machines/*/workspace", async route => {
       if (route.request().postDataJSON().operation !== "session-capabilities") return route.fallback();
@@ -860,11 +883,12 @@ test.describe("touch issue launch", () => {
       await page.screenshot({ path: info.outputPath("new-options-mobile.png"), animations: "disabled", fullPage: true });
       await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Start session", exact: true }).tap();
-      await expect(page.locator(".conversation-status")).toHaveText("Creating");
-      await page.getByRole("button", { name: "Close agent" }).tap();
       await expect(page.locator("#sessions-page")).toBeHidden();
       await expect(page.getByRole("button", { name: "View starting session" })).toBeInViewport({ ratio: 1 });
       await page.screenshot({ path: info.outputPath("pending-mobile.png"), fullPage: true, animations: "disabled" });
+      await openSidebar(page);
+      await page.locator(`#session-list [data-session-id="${PAYMENTS}"]`).tap();
+      await expect(page.locator("#message")).toHaveValue("Keep my other draft");
       expect(starts).toHaveLength(0);
     } finally { held.resolve(); }
     await expect.poll(() => starts.length).toBe(1);
@@ -873,9 +897,9 @@ test.describe("touch issue launch", () => {
       { sessionId: sessionId(starts[0]), kind: "slash", text: "/model other-model" },
       { sessionId: sessionId(starts[0]), kind: "prompt", text: expectedDraft, attachments: [attachment] },
     ]);
-    await expect(page.locator("#sessions-page")).toBeHidden();
-    await expect(page.getByRole("button", { name: "Open session Issue session" })).toBeVisible();
-    await page.screenshot({ path: info.outputPath("closed-after-send-mobile.png"), animations: "disabled", fullPage: true });
+    await expect(page.locator("#message")).toHaveValue("Keep my other draft");
+    await expect(page.locator("#toast")).not.toContainText("Session started");
+    await page.screenshot({ path: info.outputPath("switched-mobile.png"), animations: "disabled", fullPage: true });
   });
 });
 
@@ -1041,7 +1065,7 @@ test("an uncertain issue launch keeps the draft and requires another send after 
   await expect.poll(() => commands(request)).toMatchObject([{ sessionId: sessionId(launch), text: "Check before retrying" }]);
 });
 
-test("a rejected issue launch retries explicitly and late registration preserves pending edits and selection", async ({ page, request }) => {
+test("a rejected issue launch retries explicitly and delivers after switching sessions", async ({ page, request }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const starts = await start(page, request, { firstError: 400 });
   const message = page.locator("#message");
@@ -1057,12 +1081,13 @@ test("a rejected issue launch retries explicitly and late registration preserves
   await page.locator(`#session-list [data-session-id="${PAYMENTS}"]`).click();
   await register(request, starts[1]);
   await expect.poll(async () => (await project(request)).plan.issues[0].sessionIds).toEqual([sessionId(starts[1])]);
+  await expect.poll(() => commands(request)).toMatchObject([{ sessionId: sessionId(starts[1]), text: "Draft entered before registration" }]);
   await expect(message).toHaveValue("Keep my other draft");
   await openSidebar(page);
   await page.locator(`#session-list [data-session-id="${sessionId(starts[1])}"]`).click();
-  await expect(message).toHaveValue("Draft entered before registration");
+  await expect(message).toHaveValue("");
   expect(starts).toHaveLength(2);
-  expect(await commands(request)).toEqual([]);
+  expect(await commands(request)).toHaveLength(1);
 });
 
 for (const signOut of [false, true]) test(`issue launch ignores ${signOut ? "registration after sign-out" : "a registration in another directory"}`, async ({ page, request }) => {

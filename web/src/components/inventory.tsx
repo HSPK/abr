@@ -4,52 +4,8 @@ import { LoadingPlaceholder } from "./loading.tsx";
 import { SearchInput } from "./search-input.tsx";
 import { SessionIndicator } from "./session-indicator.tsx";
 import { textHint } from "../shared/text-hint.ts";
-
-const folds = new WeakMap<HTMLElement, Animation>();
-
-export function cancelDisclosure(body: HTMLElement) {
-  folds.get(body)?.cancel();
-  folds.delete(body);
-  body.removeAttribute("data-folding");
-}
-
-// In-flow sections resize between measurements. Floating surfaces only fade.
-export function animateDisclosure(body: HTMLElement, open: boolean, options: {
-  resize?: () => void; immediate?: boolean; settled?: () => void;
-}) {
-  const { resize, immediate, settled } = options;
-  if (immediate || matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    cancelDisclosure(body);
-    resize?.();
-    settled?.();
-    return false;
-  }
-
-  // Start a reversal from the current frame, not the previous destination.
-  const style = getComputedStyle(body);
-  const closed = resize ? { height: "0px", opacity: "0", marginTop: "0px", marginBottom: "0px" } : { opacity: "0" };
-  const frame = () => resize ? {
-    height: `${body.getBoundingClientRect().height}px`, opacity: style.opacity,
-    marginTop: style.marginTop, marginBottom: style.marginBottom,
-  } : { opacity: style.opacity };
-  const previous = folds.get(body);
-  const from = open && !previous ? closed : frame();
-  previous?.cancel();
-  if (resize) {
-    body.setAttribute("data-folding", "");
-    resize();
-  }
-  const animation = body.animate([from, open ? frame() : closed], {
-    duration: open ? 170 : 130, easing: "cubic-bezier(.2, .8, .2, 1)", fill: "both",
-  });
-  folds.set(body, animation);
-  animation.onfinish = () => {
-    if (folds.get(body) !== animation) return;
-    cancelDisclosure(body);
-    settled?.();
-  };
-  return true;
-}
+import { animateDisclosure } from "./disclosure.ts";
+export { animateDisclosure, cancelDisclosure } from "./disclosure.ts";
 
 export function toggleInventorySection(body: HTMLElement, event: MouseEvent, toggle: () => void, settled?: () => void) {
   animateDisclosure(body, body.inert, { resize: toggle, immediate: !event.detail, settled });

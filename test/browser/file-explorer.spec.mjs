@@ -436,6 +436,31 @@ test("file and folder menus copy the clicked item's paths and name without downl
   await expect(page.getByLabel("File source", { exact: true })).toContainText("Machine workspace fixture");
 });
 
+test("folder rows animate after loading and respect reduced motion", async ({ page }) => {
+  await login(page);
+  const folder = page.getByRole("treeitem", { name: "src", exact: true });
+  const file = page.getByRole("treeitem", { name: "note.txt", exact: true });
+  await page.evaluate(() => {
+    window.treeFolds = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function(frames, options) {
+      if (options?.id === "row-disclosure" && this.closest(".file-tree-extent")) window.treeFolds.push(frames[0].opacity);
+      return animate.call(this, frames, options);
+    };
+  });
+  await folder.click();
+  await expect(file).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.treeFolds)).toContain(0);
+  await folder.click();
+  await expect(file).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.treeFolds)).toContain(1);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.evaluate(() => { window.treeFolds = []; });
+  await folder.click();
+  await expect(file).toBeVisible();
+  expect(await page.evaluate(() => window.treeFolds)).toEqual([]);
+});
+
 test("one left click dismisses the file menu and activates the same or another row", async ({ page }) => {
   await login(page);
   const folder = page.getByRole("treeitem", { name: "src", exact: true });

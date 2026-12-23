@@ -58,7 +58,7 @@ export function Issues(props: PlanningProps & {
   const tree = createMemo(() => issueHierarchy(listIssues(), milestone(), filters(), hierarchyDisplay()));
   const byId = createMemo(() => tree().byId);
   // Only potential parents need to track the filtered hierarchy for fold controls.
-  const parents = createMemo(() => issueIndex(listIssues()).hasChildren);
+  const parents = createMemo(() => issueIndex(listIssues()).children);
   const editing = createSelector(() => props.issueId);
   // Without nested matches the board and list have identical buckets and row order.
   const sectionDisplay = createMemo(() => {
@@ -222,19 +222,24 @@ export function Issues(props: PlanningProps & {
     // Populate before restoring scroll. Retained IDs keep their nodes, so an
     // index rebuild for another group doesn't require reconciling this one.
     createRenderEffect((previous: HTMLDivElement[] = []) => {
-      const index = untrack(rowIndex), next: HTMLDivElement[] = [];
-      const current = ids();
-      let count = current.length;
-      for (const id of current) {
-        const item = index.get(id)!;
-        next.push(item.row);
-        const branch = item.branch();
-        if (!branch) continue;
-        const nodes = branch.children().map(child => index.get(child)!.row);
-        placeRows(branch.body, Array.from(branch.body.children) as HTMLElement[], nodes);
-        next.push(branch.body);
-        count += nodes.length;
+      const index = untrack(rowIndex);
+      let count = 0;
+      function collect(current: number[], depth: number) {
+        const next: HTMLDivElement[] = [];
+        count += current.length;
+        for (const id of current) {
+          const item = index.get(id)!;
+          next.push(item.row);
+          const branch = item.branch();
+          if (!branch) continue;
+          const nodes = collect(branch.children(), depth + 1);
+          branch.body.style.setProperty("--issue-depth", String(depth + 1));
+          placeRows(branch.body, Array.from(branch.body.children) as HTMLElement[], nodes);
+          next.push(branch.body);
+        }
+        return next;
       }
+      const next = collect(ids(), 0);
       host.style.setProperty("--issue-count", String(count));
       placeRows(host, previous, next);
       return next;

@@ -1,15 +1,16 @@
 import { batch, createEffect, createMemo, on, onCleanup } from "solid-js";
 import { createStore, produce, reconcile, unwrap } from "solid-js/store";
+import { promptSyntaxError } from "../../../../extensions/copilot/input.mjs";
 import { sessionKey, type AgentMode } from "../../../../src/protocol.ts";
 import { projectKey } from "../../../../src/protocol/favorites.ts";
 import { launchLabel, launchProject, pendingSessionTitle } from "../../../../src/protocol/session-names.ts";
 import type { HerdrTarget, SessionLauncherKind, SessionLaunchSettings } from "../../../../src/protocol/machine-workspace-protocol.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
-import { draftKey, MAX_PENDING_COMMANDS, type NamedSession, type RuntimeState, type SessionTarget } from "../../app/runtime-state.ts";
+import { draftKey, MAX_PENDING_COMMANDS, type NamedSession, type PendingCommand, type RuntimeState, type SessionTarget } from "../../app/runtime-state.ts";
 import { issueAgentOpen, notice, setView, view, type ModelOption } from "../../app/state.ts";
 import { postCommand, readCommandReceipt } from "../../app/command-response.ts";
 import { normalizeAbsolutePath } from "../../shared/absolute-path.ts";
-import { commandId } from "../../shared/command-id.ts";
+import { commandId, supportsSecureIds } from "../../shared/command-id.ts";
 import { RequestFailure, type Request } from "../../shared/request.ts";
 import { inputModes, type InputComposer } from "../composer/controller.ts";
 import { machineError } from "../machines/types.ts";
@@ -29,7 +30,6 @@ interface ConversationDraft extends Destination, SessionTarget {
   text: string;
   hasText: boolean;
   busy: boolean;
-  background?: boolean;
   error: string;
   uncertain: boolean;
 }
@@ -44,8 +44,7 @@ interface Context extends Pick<ApplicationActions, "images" | "aliases" | "machi
   openWorkspace(): boolean;
   closeSelection(target: SessionTarget): void;
   refresh(transferredId?: string): void;
-  send(target: SessionTarget): Promise<void>;
-  sendBackground(session: NamedSession, draft: ConversationDraft): boolean;
+  sendFirst(session: NamedSession, draft: ConversationDraft): PendingCommand | undefined;
 }
 
 const [drafts, setDrafts] = createStore<Record<string, ConversationDraft>>({});
@@ -105,7 +104,7 @@ function inWorkspace(draft: ConversationDraft) {
 export class ConversationDrafts {
   private sequence = 0;
   private prepared?: { draft: ConversationDraft; machineId: string; expires: number; result: ReturnType<Context["machineRequest"]> };
-  private waiting = new Map<string, { sessionId: string; cwd: string; revision: number; timer: number }>();
+  private waiting = new Map<string, { sessionId: string; cwd: string; timer: number }>();
 
   constructor(private context: Context) {
     const clear = () => {
@@ -200,20 +199,22 @@ export class ConversationDrafts {
       setDrafts(id, { id, generation: "local", machineId, cwd, issue: { issueId, title, direct: action === "send" },
         text: target.draft, hasText: Boolean(target.draft), busy: false, error: "", uncertain: false });
       images.restore(drafts[id]!, target.images);
+      if (action === "send") {
+        const draft = drafts[id]!;
+        const error = promptSyntaxError(draft.text) || (draft.text.length > 65536 && "The first message exceeds 65,536 characters.");
+        if (error) return this.fail(draft, error, false);
+        if (!state.online || state.socketStatus.state !== "connected" || !state.inventory.machineById.get(machineId)?.connected ||
+            state.authBusy || !supportsSecureIds() || state.pendingCommands.size >= MAX_PENDING_COMMANDS)
+          return this.fail(draft, "Unable to start the session. Check the connection and pending requests.", false);
+        void this.launch(draft);
+        return;
+      }
     }
     batch(() => {
       issueAgent.open(issueId, id, "");
       if (existing?.busy) setView("issueAgent", "status", "starting");
       this.select(id);
-      if (action === "send" && !existing && view.activeCreation === id) void this.submit();
     });
-  }
-
-  closeIssueWindow() {
-    const draft = activeDraft();
-    // Only explicit dismissal detaches a submitted launch, not navigation or sign-out.
-    if (draft?.issue && draft.busy && inWorkspace(draft)) setDrafts(draft.id, "background", true);
-    this.context.issueAgent.close();
   }
 
   select(id: string) {
@@ -257,9 +258,13 @@ export class ConversationDrafts {
 
   async submit() {
     const draft = activeDraft();
+    if (!draft || !inWorkspace(draft) || !this.context.state.canSend || draft.busy || draft.uncertain) return;
+    return this.launch(draft);
+  }
+
+  private async launch(draft: ConversationDraft) {
     const { state, machineRequest, aliases } = this.context;
-    if (!draft || !inWorkspace(draft) || !state.canSend || draft.busy || draft.uncertain) return;
-    const { id, machineId } = draft, revision = state.revision;
+    const { id, machineId } = draft;
     const current = () => drafts[id] === draft && state.authenticated;
     const prepared = this.prepared;
     const capabilities = prepared?.draft === draft && prepared.machineId === machineId && prepared.expires > performance.now()
@@ -276,9 +281,10 @@ export class ConversationDrafts {
     };
     let requested = false;
     batch(() => {
+      setDrafts(id, { busy: true, error: "" });
+      if (activeDraft() !== draft) return;
       setView("composerPanel", "");
       if (draft.issue) setView("issueAgent", "status", "starting");
-      setDrafts(id, { busy: true, background: false, error: "" });
       this.context.message.value = "";
       this.context.input.update();
       this.context.refresh();
@@ -310,15 +316,16 @@ export class ConversationDrafts {
         herdr = { session: "", tab: title ?? pendingSessionTitle(nativeId), space: matches.length === 1
           ? { mode: "existing", id: matches[0]!.id } : { mode: "new", name: project } };
       }
-      const foreground = inWorkspace(draft) && activeDraft() === draft && state.revision === revision && state.viewVisible;
-      if (!current() || state.signingOut || !(draft.background || foreground) ||
-          !state.online || !state.inventory.machineById.get(machineId)?.connected) throw new Error("Target changed. Nothing was started.");
+      if (!current() || state.signingOut || !state.online || !state.inventory.machineById.get(machineId)?.connected)
+        throw new Error("Target changed. Nothing was started.");
       const sessionId = sessionKey(machineId, "extension", nativeId);
       const key = projectKey(machineId, cwd);
       if (!draft.issue) {
-        setView("sidebarGroups", "sessions", true);
         setView("creations", rows => [{ id: sessionId, machineId, cwd, projectAlias, draftId: id }, ...rows]);
-        if (!view.expandedProjects.includes(key)) setView("expandedProjects", keys => [...keys, key].slice(-1000));
+        if (activeDraft() === draft) {
+          setView("sidebarGroups", "sessions", true);
+          if (!view.expandedProjects.includes(key)) setView("expandedProjects", keys => [...keys, key].slice(-1000));
+        }
       }
       requested = true;
       try {
@@ -335,7 +342,7 @@ export class ConversationDrafts {
         if (info?.operation !== "session-launch-info" || info.nativeSessionId !== nativeId || info.launch?.launcher !== launcher) throw error;
       }
       if (!current()) return;
-      this.waitForRegistration(draft, sessionId, cwd, revision);
+      this.waitForRegistration(draft, sessionId, cwd);
     } catch (error) {
       if (!current()) return;
       const rejected = error instanceof RequestFailure && error.kind === "http" && [400, 403, 404, 413, 429].includes(error.status);
@@ -343,8 +350,8 @@ export class ConversationDrafts {
     }
   }
 
-  private waitForRegistration(draft: ConversationDraft, sessionId: string, cwd: string, revision: number) {
-    const launch = { sessionId, cwd, revision, timer: 0 };
+  private waitForRegistration(draft: ConversationDraft, sessionId: string, cwd: string) {
+    const launch = { sessionId, cwd, timer: 0 };
     this.waiting.set(draft.id, launch);
     // Socket notifications normally win. Bound the catch-up reads if a registration change was missed.
     const deadline = performance.now() + 60000;
@@ -378,7 +385,7 @@ export class ConversationDrafts {
   }
 
   private register() {
-    const { state, images } = this.context;
+    const { state } = this.context;
     if (!state.authenticated || state.signingOut) return;
     for (const [id, launch] of this.waiting) {
       const session = state.sessions.find(s => s.connected && s.id === launch.sessionId);
@@ -392,25 +399,24 @@ export class ConversationDrafts {
         continue;
       }
       if (session.adapter !== "extension" || sessionKey(session.machineId, "extension", session.nativeSessionId) !== launch.sessionId ||
-          !sameProject || state.selection?.id === session.id || state.drafts.has(draftKey(session)) || images.has(session)) {
+          !sameProject) {
         this.fail(draft, "The registered session or draft changed.", true);
         continue;
       }
       this.waiting.delete(id);
-      void this.finish(draft, session, launch.revision);
+      void this.finish(draft, session);
     }
   }
 
-  private async finish(draft: ConversationDraft, session: NamedSession, revision: number) {
-    const { state, images, selectSession, send, notify, request } = this.context;
+  private async finish(draft: ConversationDraft, session: NamedSession) {
+    const { state, images, selectSession, sendFirst, notify, request } = this.context;
     const { id } = draft;
     const active = () => activeDraft() === draft && !state.selection && inWorkspace(draft);
     const registered = () => state.sessions.find(s => s.id === session.id && s.generation === session.generation &&
       s.machineId === session.machineId && s.cwd === session.cwd);
     const current = () => {
       const target = registered();
-      const eligible = active() ? (draft.background || state.revision === revision) && state.viewVisible && !state.sending : draft.background;
-      return eligible && drafts[id] === draft && state.authenticated && !state.signingOut &&
+      return drafts[id] === draft && state.authenticated && !state.signingOut &&
         !state.authBusy && state.online && state.socketStatus.state === "connected" &&
         state.pendingCommands.size < MAX_PENDING_COMMANDS && state.inventory.machineById.get(session.machineId)?.connected &&
         target?.connected && !target.restarting && target.capabilities.prompt ? target : undefined;
@@ -463,18 +469,16 @@ export class ConversationDrafts {
     if (drafts[id] !== draft || !state.authenticated) return;
     const target = current();
     if (draft.queued && target && !target.capabilities.input?.modes.includes("enqueue")) failure = "Queue is unavailable.";
-    const background = draft.background && !active();
-    if (background && target && !failure && this.context.sendBackground(target, draft)) {
-      discard(id);
-      this.context.refresh();
-      return;
+    // Submission belongs to the launch. Only the UI handoff depends on selection.
+    const sent = target && !failure ? sendFirst(target, draft) : undefined;
+    if (!sent) {
+      if (state.selection?.id === session.id || state.drafts.has(draftKey(session)) || images.has(session) || !registered()) {
+        this.fail(draft, "The registered session or draft changed.", true);
+        return;
+      }
+      state.drafts.set(draftKey(session), { text: draft.text, mode: draft.queued ? "enqueue" : undefined });
+      images.move(draft, session);
     }
-    if (state.selection?.id === session.id || state.drafts.has(draftKey(session)) || images.has(session) || !registered()) {
-      this.fail(draft, "The registered session or draft changed.", true);
-      return;
-    }
-    state.drafts.set(draftKey(session), { text: draft.text, mode: draft.queued ? "enqueue" : undefined });
-    images.move(draft, session);
     batch(() => {
       const selected = active() && !state.signingOut;
       setView("creations", rows => rows.filter(row => row.draftId !== id));
@@ -484,9 +488,12 @@ export class ConversationDrafts {
         setView("activeCreation", session.id);
         if (draft.issue) this.context.issueAgent.registered(id, session);
         else selectSession(session.id);
+        if (sent && state.selection?.id === session.id && state.selection.generation === session.generation) {
+          sent.clearedVersion = state.inputVersion;
+          this.context.timeline.showOutgoing();
+        }
       } else this.context.refresh(session.id);
     });
-    if (!background && target && !failure) void send(session);
-    else notify(`${failure || "Session started."} Review the draft in the new session before sending.`);
+    if (!sent) notify(`${failure || "The first message could not be sent."} Review the draft in the new session.`);
   }
 }

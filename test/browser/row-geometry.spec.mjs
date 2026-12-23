@@ -139,16 +139,16 @@ for (const width of [1440, 390]) {
   test(`sender headings retain the requested breathing room at ${width}px`, async ({ page, request }) => {
     await page.setViewportSize({ width, height: 1100 });
     await open(page, request, { messageRhythm: true });
-    const sections = await page.locator(".event:has(.event-header)").evaluateAll((items) => items.map((item) => {
+    const sections = await page.locator(".event:has(.event-header), .speaker-row:not(:has(.running-row, .reply-waiting))").evaluateAll((items) => items.map((item) => {
       const block = item.getBoundingClientRect();
       const heading = item.querySelector(".event-header").getBoundingClientRect();
-      const content = item.querySelector(".event-content, .markdown").getBoundingClientRect();
-      return { top: heading.top - block.top, bottom: block.bottom - content.bottom, assistant: item.classList.contains("assistant") };
+      const content = item.querySelector(".event-content, .markdown")?.getBoundingClientRect() ?? heading;
+      return { top: heading.top - block.top, bottom: block.bottom - content.bottom, user: item.classList.contains("user") };
     }));
     expect(sections.length).toBeGreaterThan(2);
     for (const section of sections) {
-      expect(section.top).toBe(section.assistant ? 12 : 4);
-      expect(section.bottom).toBe(section.assistant ? 8 : 12);
+      expect(section.top).toBe(section.user ? 4 : 12);
+      expect(section.bottom).toBe(section.user ? 12 : 0);
     }
   });
 }

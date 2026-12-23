@@ -67,7 +67,10 @@ export function IssueSessions(props: { planning: PlanningProps; issue: ProjectIs
   const hasOptions = createMemo(() => assigned() ? management.mounted() && view.projectSessions.some(canAssign) : view.projectSessions.length > 0);
   const options = () => sortByHistory(view.projectSessions.filter(canAssign)).map(sessionChoice);
   const agent = () => issueAgentOpen() ? view.issueAgent : null;
-  const background = createMemo(() => agent() ? undefined : issueLaunchDraft(p.project, props.issue.id));
+  const background = createMemo(() => {
+    const draft = issueLaunchDraft(p.project, props.issue.id);
+    return draft?.id === agent()?.id ? undefined : draft;
+  });
   const creating = () => background()?.busy;
   const failed = () => !!background()?.error;
   const pending = () => ["starting", "linking"].includes(agent()?.status ?? "");

@@ -2,7 +2,7 @@ import { Show, createEffect, createMemo, on, onCleanup, onMount } from "solid-js
 import { Button, EmptyState } from "../../components/index.ts";
 import { conversationAfter, conversationGap, messageText, type TimelineItem } from "../../domain/model.ts";
 import { VirtualList } from "../timeline/virtual-list.ts";
-import { toggleToolGroup } from "../timeline/presentation.ts";
+import { animateCompletedActivity, toggleToolGroup } from "../timeline/presentation.ts";
 import { historyEdgeDistance, needsHistoryHeadroom } from "../timeline/history-viewport.ts";
 import { groupToolActivities } from "../../domain/tool-groups.ts";
 import { subagentConversationHost } from "./subagent-store.ts";
@@ -46,9 +46,10 @@ export function SubagentConversation(props: {
       empty: emptyEl,
       origin: "end",
       render: (item, existing) => host.renderEvent(item, existing, key => {
-        if (!list) return;
-        const anchor = toggleToolGroup(list, key);
-        list.setItems(groupToolActivities(props.items, list.openItems), { anchor });
+        const current = list;
+        if (current) toggleToolGroup(current, key, anchor => {
+          current.setItems(groupToolActivities(props.items, current.openItems), { anchor });
+        });
       }),
       dispose: host.disposeEvent,
       estimate: (item) => item.agentTask ? 32 : item.speakerHeader ? item.runProgress ? 64 : 40 : item.tool ? 28
@@ -92,7 +93,10 @@ export function SubagentConversation(props: {
     const switched = agentKey !== lastAgentKey;
     lastAgentKey = agentKey;
     if (switched) list.clear();
-    list.setItems(groupToolActivities(items, list.openItems), { follow: switched || list.following });
+    const rows = groupToolActivities(items, list.openItems);
+    const fold = !switched && props.active ? animateCompletedActivity(list, rows) : undefined;
+    list.setItems(rows, { follow: switched || list.following });
+    fold?.();
   }, { defer: true }));
 
   return (

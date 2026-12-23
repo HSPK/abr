@@ -182,7 +182,7 @@
   margin-top: 3px;
   color: var(--muted);
   opacity: .45;
-  transition: transform var(--motion-fast) var(--ease-out), opacity var(--motion-fast) var(--ease-out);
+  transition: transform var(--motion-hover) var(--ease-out), opacity var(--motion-hover) var(--ease-out);
 }
 
 .todo-item-chevron .ui-icon {

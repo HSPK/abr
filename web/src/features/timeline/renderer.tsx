@@ -21,7 +21,7 @@ import { ActivityMarker, toolIcon } from "./activity-row.tsx";
 import { replyUsage, toolActivityLabel } from "../../domain/tool-groups.ts";
 import { SubagentRow } from "./subagent-row.tsx";
 import { Tabs } from "@kobalte/core/tabs";
-import { formatDuration, formatTimestamp } from "../../shared/format.ts";
+import { formatDuration, formatElapsedHMS, formatTimestamp } from "../../shared/format.ts";
 import { copyText } from "../../shared/clipboard.ts";
 import { renderCitations } from "./citations.ts";
 import { MessageAvatar } from "./message-avatar.tsx";
@@ -131,7 +131,7 @@ export function createRenderer({ onAgentOpen, onToolOpen, onToolRead, onToolClos
     return parts.map(part => typeof part === "string" ? part : math(part));
   }
   function prepareMarkdown(item: TimelineItem) {
-    if (item.speakerHeader || item.tool || item.agentTask || item.event.type !== "assistant.message") return false;
+    if (item.speakerHeader || item.tool || item.replyGroup || item.agentTask || item.event.type !== "assistant.message") return false;
     const text = item.messageText ?? messageText(item.event.data);
     // Keep speculative parsing small; larger replies are handled when mounted.
     if (text.length > 4096) return false;
@@ -320,15 +320,23 @@ export function createRenderer({ onAgentOpen, onToolOpen, onToolRead, onToolClos
       </button>
     </div>;
   }
-  function ToolGroup(props: EntryProps & { toggle?: (key: string) => void }) {
-    const group = () => props.entry.toolGroup!;
-    const label = createMemo(() => safe(group().label));
+  function ActivityGroup(props: EntryProps & { toggle?: (key: string) => void }) {
+    const group = () => props.entry.replyGroup ?? props.entry.toolGroup!;
+    const label = createMemo(() => {
+      const reply = props.entry.replyGroup;
+      if (!reply) return safe(props.entry.toolGroup!.label);
+      const elapsed = formatElapsedHMS(reply.durationMs);
+      return elapsed ? `Thought for ${reply.durationMs < 1000 ? "<1s" : elapsed}` : "Work details";
+    });
+    const description = () => [label(), props.entry.toolGroup && `${props.entry.toolGroup.count} tool calls`,
+      group().failed && `${group().failed} failed`].filter(Boolean).join(", ");
     return <div class="activity-entry tool-call-group" data-sequence={props.entry.sequence} data-entry-key={props.entry.key}
-      data-phase={group().running ? "running" : "finished"}>
+      data-phase={props.entry.toolGroup?.running ? "running" : "finished"}>
       <button class="activity-row activity-action tool-toggle" type="button" aria-expanded={group().expanded}
-        aria-label={`${label()}, ${group().count} tool calls${group().failed ? `, ${group().failed} failed` : ""}`}
+        aria-busy={props.entry.activityLoading}
+        aria-label={description()}
         onClick={() => props.toggle?.(props.entry.key)}>
-        <ActivityMarker icon={group().expanded ? "chevron" : "forward"} />
+        <ActivityMarker icon="forward" />
         <span class="tool-caption"><span class="tool-name">{label()}</span>
           <Show when={group().failed}><span class="tool-failure">{group().failed} failed</span></Show>
         </span>
@@ -371,7 +379,7 @@ export function createRenderer({ onAgentOpen, onToolOpen, onToolRead, onToolClos
                 if (onAgentOpen) onAgentOpen(enriched);
                 else openToolDialog(enriched, event.currentTarget, current.key);
               }} />
-            : entry.toolGroup ? <ToolGroup entry={item()} toggle={toggleGroup} /> : entry.tool
+            : entry.toolGroup || entry.replyGroup ? <ActivityGroup entry={item()} toggle={toggleGroup} /> : entry.tool
               ? <Task entry={item()} />
               : eventCategory(entry.event) === "activity"
                 ? <Activity entry={item()} />

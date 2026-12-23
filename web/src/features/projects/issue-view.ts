@@ -77,13 +77,13 @@ function sortIssues(visible: ProjectIssue[], { ordering, reverseOrder, recent }:
 }
 
 export function issueHierarchy(issues: ProjectIssue[], milestoneId: string | undefined, filters: IssueFilters, display: IssueDisplay) {
-  const { byId, hasChildren, orderedById } = issueIndex(issues);
-  const milestone = (issue: ProjectIssue) => effectiveMilestone(issue, issue.parentId ? byId.get(issue.parentId) : undefined);
+  const { byId, children: branches, orderedById } = issueIndex(issues);
+  const milestone = (issue: ProjectIssue) => effectiveMilestone(issue, byId);
   const { ordering, reverseOrder, recent, children, completed } = display;
   const { status, priority, label } = filters;
   const cached = orders.get(issues);
   const ordered = cached && cached.ordering === ordering && cached.reverseOrder === reverseOrder && cached.recent === recent;
-  const all = (children || !hasChildren.size) && !milestoneId && !status && !priority && !label && completed === "All";
+  const all = (children || !branches.size) && !milestoneId && !status && !priority && !label && completed === "All";
   if (all && ordered) return { byId, ...cached.hierarchy, milestone, milestoneId, filters };
   const needsSort = !ordered && !(orderedById && ordering === "Issue ID" && !reverseOrder && !recent);
   const visible = all ? (needsSort ? issues.slice() : issues) : [];

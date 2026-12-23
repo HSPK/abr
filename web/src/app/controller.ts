@@ -194,7 +194,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     },
     onExpired: () => disconnect("Your session expired. Sign in again."),
   });
-  const { updateCommand, refreshCommands, dismissCommand, retryCommand, sendCommand, sendBackground, submitModel, settleDeferredModel } = createCommands({
+  const { updateCommand, refreshCommands, dismissCommand, retryCommand, sendCommand, sendFirst, submitModel, settleDeferredModel } = createCommands({
     timeline, state, ui, input, images, layout, request, safe, notice, notify, confirmedTarget,
     controls, storeDraft, renderDraftIndicator, requestSync, disconnect, refreshBinding,
     onCommand: (record, result) => { sessionUserSwitch.command(record, result); sessionRestart.command(record, result); },
@@ -223,8 +223,8 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   });
   watchDraftModels(state, request);
   const conversations = new ConversationDrafts({ state, request, images, input, aliases, machineRequest, notify, selectSession, closeSelection,
-    projectRequest, issueAgent, timeline, updateReaders, sendBackground, syncSessions: () => requestSync({ sessions: true }, 0),
-    message: ui.message, openWorkspace: () => pageState!.openWorkspace("sessions"), send: target => sendCommand("prompt", target),
+    projectRequest, issueAgent, timeline, updateReaders, sendFirst, syncSessions: () => requestSync({ sessions: true }, 0),
+    message: ui.message, openWorkspace: () => pageState!.openWorkspace("sessions"),
     refresh: transferredId => { if (transferredId) renderDraftIndicator(transferredId); controls(); layout.resizeComposer(); } });
   pageState = new PageState({ state, ui, input, layout, timeline, sessionTools, notify, selectSession, setPage, setSidebar,
     closeSelection, connections: teamsConnection.panel,

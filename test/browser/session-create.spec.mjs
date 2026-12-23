@@ -297,7 +297,7 @@ test("first message is not retried when the launch is uncertain", async ({ page,
   expect(launches).toBe(1);
 });
 
-test("first message waits for the launch receipt and never follows navigation", async ({ page, request }) => {
+test("first message waits for the receipt and sends to the new session after navigation", async ({ page, request }) => {
   await setup(page, request);
   let release;
   const held = new Promise(resolve => { release = resolve; });
@@ -315,12 +315,16 @@ test("first message waits for the launch receipt and never follows navigation", 
   const card = page.locator(".session-card", { hasText: "New Copilot session" });
   await expect(card).toBeVisible();
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
-  release();
-  await expect(card).toHaveAttribute("data-draft-state", "draft");
-  await expect(page.locator("#message")).toHaveValue("");
-  await card.click();
-  await expect(page.locator("#message")).toHaveValue("Do not redirect");
+  await page.locator("#message").fill("Different draft");
   expect(commands).toEqual([]);
+  const sessionId = await card.getAttribute("data-session-id");
+  release();
+  await expect.poll(() => commands).toMatchObject([{ sessionId, generation: "created-session", text: "Do not redirect" }]);
+  await expect(page.locator("#message")).toHaveValue("Different draft");
+  await expect(page.locator("#toast")).not.toContainText("Session started");
+  await card.click();
+  await expect(page.locator("#message")).toHaveValue("");
+  expect(commands).toHaveLength(1);
 });
 
 test("session dialogs, dropdowns and context menus share a raised surface across themes", async ({ page, request }) => {

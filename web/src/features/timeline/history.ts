@@ -115,7 +115,8 @@ export function historyPath(this: TimelineController, direction: Direction | nul
   const boundary = sequence !== undefined ? `after=${Math.max(0, sequence - 1)}`
     : direction === "older" ? `before=${this.historyBefore?.oldest === this.window.oldest ? this.historyBefore.cursor : this.window.oldest}`
       : `after=${this.historyAfter?.newest === this.window.newest ? this.historyAfter.cursor : this.window.newest}`;
-  return this.path(`events?${boundary}&compact=true&visible=true&excludeSubagents=true&limit=${sequence === undefined ? pageSize(this) : JUMP_PAGE}${this.scope()}`);
+  const defer = direction === "older" && sequence === undefined ? "&deferActivity=true" : "";
+  return this.path(`events?${boundary}&compact=true&visible=true&excludeSubagents=true&limit=${sequence === undefined ? pageSize(this) : JUMP_PAGE}${defer}${this.scope()}`);
 }
 
 export async function loadHistory(this: TimelineController, direction: Direction | null, sequence?: number,
@@ -265,7 +266,7 @@ export function cachedHistory(this: TimelineController, path: string, sequence?:
   if (exact || sequence === undefined) return exact;
   const fromTarget = (page: Pick<TimelinePage, "highWatermark" | "hasEarlier" | "hasMore"> & { events: readonly TimelineEntry[] }): TimelinePage | undefined => {
     const index = sequenceIndex(page.events, sequence);
-    if (index < 0) return;
+    if (index < 0 || page.events[index].event.type === "assistant.activity") return;
     // At the live end, fill the rest of the jump page with preceding context.
     const start = page.hasMore ? index : Math.max(0, Math.min(index, page.events.length - JUMP_PAGE));
     const events = page.events.slice(start, start + JUMP_PAGE);

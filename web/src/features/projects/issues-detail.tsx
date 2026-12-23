@@ -1,9 +1,9 @@
 import { For, Show, batch, createMemo, createRenderEffect, createSignal, onCleanup, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
-import { issueKey, issueLead, issueRelations, recordIssueUpdate, type ProjectIssue } from "../../../../src/protocol/projects.ts";
+import { effectiveMilestone, issueKey, issueLead, issueRelations, recordIssueUpdate, type ProjectIssue } from "../../../../src/protocol/projects.ts";
 import { Button, Icon } from "../../components/index.ts";
-import { createInventoryFold } from "../../components/inventory.tsx";
+import { createInventoryFold, InventoryRow } from "../../components/inventory.tsx";
 import { closeDialog, dialogOpen, guardHistory, issueAgentOpen, openDialog, pendingIssueWindow, setView, view, type SessionRow } from "../../app/state.ts";
 import { projectFolderName } from "../../domain/project-groups.ts";
 import { projectAppearance } from "../sessions/project-colors.ts";
@@ -15,7 +15,7 @@ import { SessionDot } from "../sessions/session-choice.tsx";
 import { issueChoice, IssueDescription, IssueLabelChips, IssueLabelInput, IssueMenus, IssueMilestone, IssueStatusIcon, parentChoices, QuickIssueStatus } from "./issues-fields.tsx";
 import { IssueDiscussion, IssueSessions, watchIssueAgent } from "./issues-discussion.tsx";
 import { CreateIssue, IssueConfirmation } from "./issue-create.tsx";
-import { countSubIssue, dependents, issueIndex, recordActivity, removeIssue, updateIssue } from "./issues-model.ts";
+import { countSubIssue, dependents, issueIndex, issueSubtree, recordActivity, removeIssue, updateIssue } from "./issues-model.ts";
 import { TargetDate } from "./plan-facts.tsx";
 import { PlanConfirmation } from "./plan-section.tsx";
 import { ProjectMark } from "./identity.tsx";
@@ -246,33 +246,29 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
   });
   const key = (id: number) => issueKey(p.project, id);
   const parentId = createMemo(() => "parentId" in draft() ? draft().parentId : source().parentId);
+  const subtree = createMemo(() => issueSubtree(p.plan.issues, initial.id));
+  const children = createMemo(() => index().children.get(initial.id) ?? [], [], { equals: sameOrder });
   // Collect the family and reverse links in one pass when a save replaces the issue list.
   const related = createMemo(() => {
     const id = initial.id;
-    const hasChildren = index().hasChildren.has(id);
     const parent = parentId();
-    const children: ProjectIssue[] = [];
     const childProgress = { total: 0, done: 0 }, siblingProgress = { total: 0, done: 0 };
     const incoming = new Map<number, string>();
     for (const issue of p.plan.issues) {
-      if (hasChildren && issue.parentId === id) {
-        children.push(issue);
-        countSubIssue(childProgress, issue);
-      }
+      if (issue.parentId === id) countSubIssue(childProgress, issue);
       if (parent && (issue.id === id || issue.parentId === parent)) countSubIssue(siblingProgress, issue);
       if (!issue.relations.length) continue;
       const link = issue.relations.find(item => item.issueId === id);
       if (link) incoming.set(issue.id, link.type === "Blocked by" ? "Blocks" : link.type);
     }
-    return { children, childProgress, siblingProgress, incoming };
+    return { childProgress, siblingProgress, incoming };
   });
-  const children = createMemo(() => related().children, undefined, { equals: sameOrder });
   const childFold = createInventoryFold(() => props.childrenOpen, open => props.setChildrenOpen(open));
-  const childIds = createMemo(() => childFold.mounted() ? children().map(item => item.id) : [], undefined, { equals: sameOrder });
   const childSessionIds = createMemo(() => {
     const ids: string[] = [];
-    if (childFold.mounted()) for (const item of children()) {
-      const id = issueLead(item);
+    if (childFold.mounted()) for (const child of subtree()) {
+      if (child === initial.id) continue;
+      const id = issueLead(index().byId.get(child));
       if (id) ids.push(id);
     }
     return ids;
@@ -293,14 +289,14 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
     const id = parentId();
     return id ? index().byId.get(id) : undefined;
   });
-  const showParent = createMemo(() => !children().length &&
-    p.plan.issues.some(item => !item.parentId && item.id !== initial.id));
+  const parentMilestone = createMemo(() => effectiveMilestone(parent(), index().byId));
+  const showParent = createMemo(() => subtree().size < p.plan.issues.length);
   const [parentOpen, setParentOpen] = createSignal(false);
   const parents = createMemo(() => {
     if (!showParent()) return [];
     const current = parent();
     if (!parentOpen()) return current ? [issueChoice(p.project, current)] : [];
-    return parentChoices(p.project, p.plan.issues, initial.id);
+    return parentChoices(p.project, p.plan.issues, subtree());
   });
   const changeParent = (id?: string) => edit({ parentId: id ? Number(id) : undefined });
   const committedLabels = createMemo(() => draft().labels ?? source().labels, undefined, { equals: sameOrder });
@@ -431,10 +427,30 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
     if (ok) props.close();
   }
 
-  function changeRelatedStatus(id: number, status: ProjectIssue["status"], note: string) {
-    const item = index().byId.get(id);
-    if (!item || disabled() || confirming() || item.parentId !== initial.id) return;
-    changeIssueStatus(p, id, status, note);
+  function SubIssue(id: number, depth: number): JSX.Element {
+    const item = createMemo<ProjectIssue>(previous => index().byId.get(id) ?? previous!);
+    const nested = createMemo(() => index().children.get(id) ?? [], [], { equals: sameOrder });
+    const [expanded, setExpanded] = createSignal(false);
+    const fold = createInventoryFold(expanded, setExpanded);
+    return <div>
+      <InventoryRow shellProps={{ class: "issue-tree-row sub-issue-row" }} class="sub-issue-link"
+        title={item().title} aria-label={`Open issue ${item().title}`} onClick={() => open(id)}
+        leadingAction={<QuickIssueStatus issue={item()} disabled={disabled()} change={(status, note) => {
+          if (!disabled() && !confirming() && subtree().has(id)) changeIssueStatus(p, id, status, note);
+        }} />}
+        meta={<Show when={issueLead(item())} fallback={<Icon name="unassigned" />}>{sessionId =>
+          <SessionDot session={childSessions()?.get(sessionId())} />
+        }</Show>}
+        action={<Show when={nested().length}>
+          <Button class="row-fold" aria-expanded={expanded()} onClick={fold.toggle}
+            aria-label={`Sub-issues of ${item().title}`}><Icon name="caret" /></Button>
+        </Show>} />
+      <Show when={nested().length}>
+        <div ref={fold.ref} class="inventory-list issue-branch fold-body" inert={!expanded()} style={{ "--issue-depth": depth + 1 }}>
+          <For each={fold.mounted() ? nested() : []}>{child => SubIssue(child, depth + 1)}</For>
+        </div>
+      </Show>
+    </div>;
   }
 
   return <IssueSurface mount={props.mount} close={back} header={<IssueHeader planning={p} issue={menus} parent={parent()}
@@ -573,9 +589,9 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
               <h3>Project</h3>
               <IssueProject cwd={p.project.cwd} />
               <Show when={p.plan.milestones.length}>
-                <div class="issue-milestone" data-empty={!milestoneId() && !parent()?.milestoneId}>
+                <div class="issue-milestone" data-empty={!milestoneId() && !parentMilestone()}>
                   <IssueMilestone plan={p.plan} disabled={disabled()} placeholder="Set milestone"
-                    parentMilestoneId={parent()?.milestoneId} value={milestoneId()} change={milestoneId => edit({ milestoneId })} />
+                    parentMilestoneId={parentMilestone()} value={milestoneId()} change={milestoneId => edit({ milestoneId })} />
                 </div>
               </Show>
             </section>
@@ -595,44 +611,31 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
           </div>
           <IssueRelations planning={p} id={initial.id} relations={current.relations()} incoming={related().incoming} disabled={disabled()}
             open={open} change={edit} linking={linking()} />
-          <Show when={!parentId() || addingChild()}>
-            <div class="issue-children">
-              <Show when={children().length}>
-                <Button class="project-inline sub-issue-toggle" aria-expanded={props.childrenOpen} onClick={childFold.toggle}>
-                  Sub-issues<Icon name="caret" /><SubIssueProgress progress={related().childProgress} />
-                </Button>
-              </Show>
-              <Button ref={addChild} class="button chip sub-issue-add" classList={{ "icon-button": !!children().length }}
-                aria-label="Add sub-issue" aria-expanded={addingChild()}
-                disabled={disabled() || props.full || !saved() || !!saved()?.parentId}
-                onClick={() => {
-                  props.setChildrenOpen(true);
-                  if (addingChild()) document.getElementById("sub-issue-title")?.focus();
-                  else setAddingChild(true);
-                }}>
-                <Icon name="plus" /><Show when={!children().length}>Add sub-issues</Show>
+          <div class="issue-children">
+            <Show when={children().length}>
+              <Button class="project-inline sub-issue-toggle" aria-expanded={props.childrenOpen} onClick={childFold.toggle}>
+                Sub-issues<Icon name="caret" /><SubIssueProgress progress={related().childProgress} />
               </Button>
-              <div ref={childFold.ref} class="sub-issue-list fold-body" inert={!props.childrenOpen}>
-                <For each={childIds()}>{id => {
-                  const item = createMemo<ProjectIssue>(previous => index().byId.get(id) ?? previous!);
-                  return <div class="sub-issue-row">
-                    <QuickIssueStatus issue={item()} disabled={disabled()} change={(status, note) => changeRelatedStatus(id, status, note)} />
-                    <Button class="project-inline issue-link sub-issue-link" aria-label={`Open issue ${item().title}`} onClick={() => open(id)}>
-                      <span>{item().title}</span>
-                      <Show when={issueLead(item())} fallback={<Icon name="unassigned" />}>{sessionId =>
-                        <SessionDot session={childSessions()?.get(sessionId())} />
-                      }</Show>
-                    </Button>
-                  </div>;
-                }}</For>
-              </div>
-              <Show when={addingChild()}>
-                <CreateIssue planning={p} request={p.request} target={p.project} initial={{ parentId: initial.id }}
-                  inline={check => { canLeaveChild = check; }}
-                  close={() => { canLeaveChild = undefined; setAddingChild(false); addChild.focus({ preventScroll: true }); }} />
-              </Show>
+            </Show>
+            <Button ref={addChild} class="button chip sub-issue-add" classList={{ "icon-button": !!children().length }}
+              aria-label="Add sub-issue" aria-expanded={addingChild()}
+              disabled={disabled() || props.full || !saved()}
+              onClick={() => {
+                props.setChildrenOpen(true);
+                if (addingChild()) document.getElementById("sub-issue-title")?.focus();
+                else setAddingChild(true);
+              }}>
+              <Icon name="plus" /><Show when={!children().length}>Add sub-issues</Show>
+            </Button>
+            <div ref={childFold.ref} class="inventory-list sub-issue-list fold-body" inert={!props.childrenOpen}>
+              <For each={childFold.mounted() ? children() : []}>{id => SubIssue(id, 0)}</For>
             </div>
-          </Show>
+            <Show when={addingChild()}>
+              <CreateIssue planning={p} request={p.request} target={p.project} initial={{ parentId: initial.id }}
+                inline={check => { canLeaveChild = check; }}
+                close={() => { canLeaveChild = undefined; setAddingChild(false); addChild.focus({ preventScroll: true }); }} />
+            </Show>
+          </div>
           <Show when={saved()}>{item =>
             <IssueDiscussion planning={p} issue={item()} comment={comment()} setComment={setComment} />
           }</Show>

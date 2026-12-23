@@ -84,7 +84,7 @@
 /* Keep the painted surface centered inside the full mouse and touch target. */
 :is(
   .panel-header :is(.icon-button, .session-panel-choice, .select-control-trigger, :where(button).project-crumb, [role="tab"]),
-  .sidebar-issue .select-control-trigger,
+  .quick-issue-status .select-control-trigger,
   .group-action, .group-toggle, .plan-actions .icon-button:where(:not(.chip)),
   :is(.file-workspace-toolbar, .file-document-footer, .document-tools) .button,
   .composer-controls > .button, .draft-destination .select-control-trigger

@@ -16,7 +16,7 @@ export function CompactNotice(props: CompactNoticeProps) {
   return <details class="compact-notice automatic-input" data-input-kind={props.kind} open={props.open}
     onToggle={event => props.onToggle?.(event.currentTarget.open)}>
     <summary class="activity-row activity-action">
-      <span class="activity-marker automatic-input-chevron"><Icon name="forward" /><Icon name="chevron" /></span>
+      <span class="activity-marker automatic-input-chevron"><Icon name="forward" /></span>
       <span class="tool-caption"><span class="tool-name automatic-input-label">{props.label}</span>
         <Show when={props.title}><span class="automatic-input-preview">{props.title}</span></Show>
       </span>

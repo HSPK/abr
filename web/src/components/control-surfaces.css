@@ -1,4 +1,6 @@
 :root {
+  --fold-open: 220ms;
+  --fold-close: 180ms;
   --field-height: 36px;
   --field-padding: 10px;
   --field-edge: color-mix(in srgb, var(--text) 20%, var(--panel));
@@ -21,6 +23,28 @@
 }
 [data-folding] { overflow: clip; }
 .fold-body[inert]:not([data-folding]) { display: none; }
+.virtual-rows:has(> .fold-exit) { position: relative; }
+.fold-exit { position: absolute; inset: 0; overflow: clip; pointer-events: none; }
+.fold-exit > div { position: absolute; inset-inline: 0; }
+.fold-exit > div > * { transform: none !important; }
+:is(.tool-toggle[aria-expanded="true"], details[open] > summary) > .activity-marker > .icon-forward { rotate: 90deg; }
+@media (prefers-reduced-motion: no-preference) {
+  @supports (interpolate-size: allow-keywords) {
+    details::details-content {
+      interpolate-size: allow-keywords;
+      block-size: 0;
+      opacity: 0;
+      overflow: clip;
+      transition: block-size var(--fold-close) var(--ease-out), opacity var(--fold-close) var(--ease-out),
+        content-visibility var(--fold-close) allow-discrete;
+    }
+    details[open]::details-content { block-size: auto; opacity: 1; transition-duration: var(--fold-open); }
+  }
+  .activity-action .activity-marker > .icon-forward { transition: rotate var(--fold-close) var(--ease-out); }
+  :is(.tool-toggle[aria-expanded="true"], details[open] > summary) > .activity-marker > .icon-forward {
+    transition-duration: var(--fold-open);
+  }
+}
 :is(.panel-header, .file-workspace-toolbar, .file-search-query, .file-document-footer, .document-tools) .icon-button,
 .navigation-group > .group-action {
   width: var(--toolbar-button-size);
@@ -104,7 +128,7 @@ button.context-item { width: 100%; border-inline: 0; color: inherit; background-
 [data-select-surface] .select-control-trigger:is(:focus-visible, [data-expanded]) { background: var(--selected); }
 [data-select-surface="inline"] .select-control-trigger:is(:focus-visible, [data-expanded]) { background: var(--hover); }
 @media (hover: hover) and (pointer: fine) {
-  [data-select-surface] .select-control-trigger:hover:not(:disabled) { background: var(--hover); }
+  [data-select-surface]:where(:not(.quick-issue-status)) .select-control-trigger:hover:not(:disabled) { background: var(--hover); }
   [data-select-surface="row"] .select-control-trigger:hover:not(:disabled) { background: var(--selected); }
 }
 .form-field :is(.select-control-trigger, input[type="text"]) {

@@ -76,7 +76,7 @@ export function createCommands(context: CommandContext) {
     const restoreInput = status === "rejected" && !record.preserveDraft && record.clearedVersion === state.inputVersion && record.command.kind !== "interrupt" &&
       selected && !ui.message.value && !images.has({ id: record.command.sessionId, generation: record.command.generation });
     let keepRejected = status === "rejected" && record.origin !== "message-edit";
-    if (record.origin === "issue-launch" && record.command.kind === "prompt" && status === "rejected") {
+    if (record.origin === "session-launch" && record.command.kind === "prompt" && status === "rejected" && !selected) {
       const { sessionId: id, generation, text, mode, attachments } = record.command;
       const target = { id, generation }, key = draftKey(target);
       if (state.selection?.id !== id && !state.drafts.has(key) && !images.has(target) &&
@@ -215,7 +215,7 @@ export function createCommands(context: CommandContext) {
   }
 
   async function deliver(record: PendingCommand, epoch: number) {
-    const background = record.origin === "issue-launch";
+    const background = record.origin === "session-launch";
     try {
       const result = await postCommand(request, record.command);
       if (epoch !== state.epoch) return;
@@ -236,17 +236,17 @@ export function createCommands(context: CommandContext) {
   }
 
   // The composer may already contain a follow-up, even for this same session.
-  function sendBackground(session: NamedSession, draft: SessionTarget & { text: string; queued?: boolean }) {
-    if (modelChangePending(state, session) || !timeline.outbox.canAdd(draft.text)) return false;
+  function sendFirst(session: NamedSession, draft: SessionTarget & { text: string; queued?: boolean }) {
+    if (modelChangePending(state, session) || !timeline.outbox.canAdd(draft.text)) return;
     const attachments = images.attachments(draft, draft.text);
-    if (attachments?.length && !supportsImages(session)) return false;
+    if (attachments?.length && !supportsImages(session)) return;
     const modes = session.capabilities.input?.modes;
     const mode = draft.queued ? "enqueue" : modes?.includes("immediate") ? "immediate" : "auto";
-    if (modes && !modes.includes(mode)) return false;
+    if (modes && !modes.includes(mode)) return;
     const command: Command = { id: commandId(), sessionId: session.id, generation: session.generation, kind: "prompt",
       text: draft.text, ...(modes ? { mode } : {}), ...(attachments?.length ? { attachments } : {}) };
-    const record = pendingCommand(command, { origin: "issue-launch" });
-    if (pendingInputBytes(state.pendingCommands, record) > MAX_PENDING_INPUT_BYTES) return false;
+    const record = pendingCommand(command, { origin: "session-launch" });
+    if (pendingInputBytes(state.pendingCommands, record) > MAX_PENDING_INPUT_BYTES) return;
     const epoch = state.epoch;
     state.pendingCommands.set(command.id, record);
     if (timeline.session?.id === session.id && timeline.session.generation === session.generation) {
@@ -257,7 +257,7 @@ export function createCommands(context: CommandContext) {
     void deliver(record, epoch).finally(() => {
       if (epoch === state.epoch) requestSync({ sessions: true, commands: true }, 0);
     });
-    return true;
+    return record;
   }
 
   async function sendCommand(kind: ComposerCommand["kind"], expected?: SessionTarget, modelCommand?: string, retry?: Prompt) {
@@ -352,6 +352,6 @@ export function createCommands(context: CommandContext) {
     }
   }
 
-  return { updateCommand, refreshCommands, dismissCommand, retryCommand, sendCommand, sendBackground, settleDeferredModel,
+  return { updateCommand, refreshCommands, dismissCommand, retryCommand, sendCommand, sendFirst, settleDeferredModel,
     submitModel: (text: string, target: SessionTarget) => sendCommand("slash", target, text) };
 }

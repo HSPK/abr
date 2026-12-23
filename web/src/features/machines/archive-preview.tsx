@@ -1,5 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { Button, Icon } from "../../components/index.ts";
+import { toggleLazyDetails } from "../../components/disclosure.ts";
 import { fileName, fileSize } from "./file-model.ts";
 import { FileIcon } from "./file-icon.tsx";
 import { FilePaneNote } from "./file-pane-note.tsx";
@@ -68,7 +69,7 @@ function FolderContents(props: { folder: Folder; open(item: ArchiveItem): void }
   return <>
     <For each={[...props.folder.folders]}>{([name, folder]) => {
       const [expanded, setExpanded] = createSignal(false);
-      return <details onToggle={event => setExpanded(event.currentTarget.open)}>
+      return <details onToggle={event => toggleLazyDetails(event.currentTarget, setExpanded)}>
         <summary class="file-tree-row"><span class="file-tree-chevron" data-open={expanded()}><Icon name="chevron" /></span>
           <span class="file-tree-name">{name}</span>
         </summary>

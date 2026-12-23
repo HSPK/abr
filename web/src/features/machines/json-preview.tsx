@@ -1,5 +1,6 @@
 import { Index, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { Button, Icon } from "../../components/index.ts";
+import { toggleLazyDetails } from "../../components/disclosure.ts";
 import { FilePaneNote } from "./file-pane-note.tsx";
 import type { PreviewProps } from "./preview-provider.tsx";
 import { previewReader } from "./preview-bytes.ts";
@@ -25,7 +26,7 @@ function JsonNode(props: { name?: string; value: unknown; depth: number; comma?:
       <span>{label()}{props.value instanceof NumericLiteral ? props.value.text :
         children()?.length ? "… (depth limit)" : JSON.stringify(props.value)}{suffix()}</span>
     }>
-      <details open={open()} onToggle={event => setOpen(event.currentTarget.open)}>
+      <details open={open()} onToggle={event => toggleLazyDetails(event.currentTarget, setOpen)}>
         <summary>{label()}{brackets()[0]}{open() ? "" : ` … ${brackets()[1]}${suffix()} (${children()?.length})`}</summary>
         <Show when={open()}>
           <Index each={children()?.slice(0, limit())}>{(entry, index) =>

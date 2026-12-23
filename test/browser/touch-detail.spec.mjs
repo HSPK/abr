@@ -9,6 +9,7 @@ async function login(page) {
   await page.locator("#connect").click();
   await expandSessionProjects(page);
   await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await page.getByRole("button", { name: /^Thought for / }).click();
   await page.locator(".tool-badge").click();
   await page.getByRole("tab", { name: "Arguments & Output", exact: true }).click();
 }

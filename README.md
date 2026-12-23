@@ -377,15 +377,15 @@ abr session create <machine> --launcher herdr --herdr-session "" \
 
 Click the pencil beside **Projects** or inside a project to draft a conversation.
 Choose the machine, project and launcher below the message. **New project** lets
-you use another existing directory. Nothing starts until you send. If you leave
-during startup, review the draft in the new session before sending it. To launch
+you use another existing directory. Nothing starts until you send. Switching
+sessions during startup does not cancel or redirect the first message. To launch
 an empty session or configure a manager target, use **… → Start session**.
 Choose each machine's default launcher and model under **Settings → Sessions**.
 The model picker also sets reasoning effort and context length when supported.
 Those defaults apply to new sessions, not to resumes, forks or already open
 sessions. **Copilot default** leaves the choice to the local Copilot CLI.
 
-On an issue, **New** opens the chat and starts the agent immediately. The first
+On an issue, **New** starts the agent in the background without opening chat. The first
 message includes the title, machine ID, exact project directory, issue key, optional parent
 and effective milestone, description and any images. Images stay in place in
 the text, with one attachment per referenced image. Older attachments without
@@ -393,9 +393,9 @@ an inline position appear at the end. Issue keys are project-local; the abr
 skill uses the machine ID and directory to target reads and updates.
 Choose **Edit before sending** to open a draft instead. Nothing starts until
 you click **Send**. Unsent edits stay in that draft and are not sent by **New**.
-You can close the issue chat as soon as startup begins. Keep the browser tab
+You can switch sessions or close the issue chat as soon as startup begins. Keep the browser tab
 open: abr delivers the message once the session connects and the issue link is confirmed.
-Click **Creating…** on the issue to reopen the pending session, or **Review**
+Click **Creating…** on the issue to view the pending session, or **Review**
 to inspect a failed launch without starting another one.
 
 By default, Herdr Spaces and isolated tmux sessions use the project alias or

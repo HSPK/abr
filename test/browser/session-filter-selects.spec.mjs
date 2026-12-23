@@ -404,16 +404,22 @@ for (const width of [1440, 390]) test.describe(`issue sidebar at ${width}px`, ()
     await activate(rows.getByRole("button", { name: "Expand sub-issues of Checkout" }));
     await activate(rows.getByRole("button", { name: "Smoke test", exact: true }));
     await open();
-    await expect(parentField).toHaveText("Checkout");
+    await expect(parentField).toHaveText("Smoke test");
     await expect(milestone).toHaveText("Follow-up");
     await dialog.getByLabel("Issue title").fill("Second smoke test");
     await activate(dialog.getByRole("button", { name: "Create issue", exact: true }));
     await expect.poll(async () => (await (await request.get(projectUrl, { headers })).json()).plan.issues.at(-1)).toMatchObject({
-      title: "Second smoke test", parentId: 1, milestoneId: followUp.id,
+      title: "Second smoke test", parentId: 2,
     });
 
+    await openSidebar(page);
+    await activate(rows.getByRole("button", { name: "Expand sub-issues of Smoke test" }));
+    await expect(rows.getByRole("button", { name: "Second smoke test", exact: true })).toBeVisible();
+    await page.locator("#session-search").fill("Second smoke");
+    await expect(rows.locator("[data-issue-key]")).toHaveText(["Checkout", "Smoke test", "Second smoke test"]);
+    await page.locator("#session-search").fill("");
     await open();
-    await expect(parentField).toHaveText("Checkout");
+    await expect(parentField).toHaveText("Smoke test");
     await activate(dialog.getByRole("button", { name: "Issue project" }));
     await activate(dialog.getByRole("option", { name: /^docs$/i }));
     await expect(parentField).toHaveText("Parent issue");

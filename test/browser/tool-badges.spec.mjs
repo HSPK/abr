@@ -28,6 +28,36 @@ test.beforeEach(async ({ request }) => { await control(request, "reset", { toolB
 for (const width of [1440, 390]) test.describe(`tool list at ${width}px`, () => {
   const touch = width === 390;
   test.use({ viewport: { width, height: 844 }, isMobile: touch, hasTouch: touch });
+  test("tool disclosures animate both directions, reverse immediately and respect reduced motion", async ({ page, request }, info) => {
+    await control(request, "reset", { denseTools: 4, toolTail: true });
+    await login(page, 0);
+    const toggle = page.locator("#events .tool-toggle");
+    const activate = () => touch ? toggle.tap() : toggle.click();
+    const capture = () => page.evaluate(() => {
+      window.addEventListener("click", () => {
+        const effects = document.querySelector("#events").getAnimations({ subtree: true })
+          .filter(animation => animation.id === "row-disclosure");
+        window.foldFrames = effects.map(animation => animation.effect.getKeyframes().map(frame => frame.opacity));
+      }, { once: true });
+    });
+    for (const open of [true, false]) {
+      await capture();
+      await activate();
+      await expect(toggle).toHaveAttribute("aria-expanded", String(open));
+      expect(await page.evaluate(() => window.foldFrames)).toContainEqual(open ? ["0", "1"] : ["1", "0"]);
+    }
+    await toggle.evaluate(button => { button.click(); button.click(); button.click(); });
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator("#events .fold-exit")).toHaveCount(0);
+    await expect(page.locator("#events .tool-badge")).toHaveCount(4);
+    await page.screenshot({ path: info.outputPath("expanded-tools.png"), fullPage: true, animations: "disabled" });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await capture();
+    await activate();
+    expect(await page.evaluate(() => window.foldFrames)).toEqual([]);
+    await expect(page.locator("#events .tool-badge")).toHaveCount(0);
+  });
+
   test("the blank space beside a tool summary is not interactive", async ({ page, request }) => {
     await control(request, "reset", { denseTools: 6, toolTail: true });
     await login(page, 0);

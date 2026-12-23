@@ -37,7 +37,7 @@ export const responseRevision = (session: Session) => JSON.stringify([session.la
 
 export async function readBootstrap(request: TimelineRequest, session: Session, signal: AbortSignal) {
   let legacy = false;
-  const source = await request<SyncPage>(`/api/sessions/${encodeURIComponent(session.id)}/bootstrap?limit=${JUMP_PAGE}&excludeSubagents=true`,
+  const source = await request<SyncPage>(`/api/sessions/${encodeURIComponent(session.id)}/bootstrap?limit=${JUMP_PAGE}&excludeSubagents=true&deferActivity=true`,
     { signal }).catch(error => {
     if (validObject(error) && error.kind === "http" && error.status === 404) { legacy = true; return null; }
     throw error;

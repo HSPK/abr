@@ -438,7 +438,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
       items = immediate;
     }
     let { anchor = this.layoutAnchor() } = options;
-    const oldIndex = prepend && anchor ? this.positions.get(anchor.key) : undefined;
+    const oldIndex = !follow && anchor ? this.positions.get(anchor.key) : undefined;
     const oldSequence = oldIndex === undefined ? undefined : this.items[oldIndex].sequence;
     const remeasure = Boolean(this.measureFrame);
     cancelAnimationFrame(this.measureFrame);
@@ -455,7 +455,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     if (prepend) anchor = visiblePrependAnchor(this) ?? anchor;
     if (anchor?.alignStart) anchor = { ...anchor, alignStart: false, offset: anchor.offset - this.startPadding };
     if (anchor && oldSequence !== undefined && !this.positions.has(anchor.key)) {
-      // Earlier calls can rename a collapsed group; anchor to the row that still represents this call.
+      // Prepending calls or folding a finished reply can replace the reading row with a disclosure.
       const group = items.find(item => item.sequences?.includes(oldSequence));
       if (group) anchor = { ...anchor, key: group.key };
     }

@@ -60,7 +60,7 @@ export class MessageRecovery {
     }, Math.max(0, at - Date.now()));
   }
   visible(item: TimelineItem, scan: { viewport?: DOMRect } = {}) {
-    if (this.timeline.sourcePending || item.tool || item.speakerHeader || !item.event.data.contentTruncated) return;
+    if (this.timeline.sourcePending || item.tool || item.replyGroup || item.speakerHeader || !item.event.data.contentTruncated) return;
     const cached = this.timeline.fullEvents.get(item.event.id);
     if (cached?.event || cached?.loading || cached?.error && cached.retryAt === undefined) return;
     const wrapper = this.timeline.list.cache.get(item.key)?.wrapper;
@@ -72,7 +72,7 @@ export class MessageRecovery {
     else this.load(item);
   }
   ensureItem(item: TimelineItem) {
-    if (this.timeline.sourcePending || item.tool || item.speakerHeader || !item.event.data.contentTruncated) return;
+    if (this.timeline.sourcePending || item.tool || item.replyGroup || item.speakerHeader || !item.event.data.contentTruncated) return;
     const cached = this.timeline.fullEvents.get(item.event.id);
     if (cached?.event || cached?.loading || cached?.error && cached.retryAt === undefined) return;
     if (cached?.retryAt && cached.retryAt > Date.now()) this.wake(cached.retryAt);

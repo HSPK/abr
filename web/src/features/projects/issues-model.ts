@@ -11,7 +11,7 @@ export function countSubIssue(progress: { total: number; done: number }, issue: 
 // Overview, Insights and the issue list share an immutable issue snapshot.
 type IssueIndex = {
   byId: Map<number, ProjectIssue>;
-  hasChildren: Set<number>;
+  children: Map<number, number[]>;
   orderedById: boolean;
   progress?: ReturnType<typeof indexProgress>;
 };
@@ -21,7 +21,7 @@ export function issueIndex(issues: ProjectIssue[]): IssueIndex {
   const cached = indexes.get(issues);
   if (cached) return cached;
   const byId = new Map<number, ProjectIssue>();
-  const hasChildren = new Set<number>();
+  const children = new Map<number, number[]>();
   let orderedById = true;
   let previousId = 0;
   for (const issue of issues) {
@@ -30,14 +30,27 @@ export function issueIndex(issues: ProjectIssue[]): IssueIndex {
     previousId = id;
     byId.set(id, issue);
     // Even canceled children make their parent a non-leaf, as in issueScope.
-    if (parentId !== undefined) hasChildren.add(parentId);
+    if (parentId !== undefined) {
+      const siblings = children.get(parentId);
+      if (siblings) siblings.push(id);
+      else children.set(parentId, [id]);
+    }
   }
-  const index = { byId, hasChildren, orderedById };
+  const index = { byId, children, orderedById };
   indexes.set(issues, index);
   return index;
 }
 
-function indexProgress(byId: Map<number, ProjectIssue>, hasChildren: Set<number>) {
+export function issueSubtree(issues: ProjectIssue[], id: number) {
+  const { children } = issueIndex(issues);
+  const result = new Set([id]);
+  for (const parent of result) {
+    for (const child of children.get(parent) ?? []) result.add(child);
+  }
+  return result;
+}
+
+function indexProgress({ byId, children }: IssueIndex) {
   const progress = new Map<string | undefined, typeof emptyProgress>();
   const overall = { ...emptyProgress };
   function count(stats: typeof emptyProgress, status: ProjectIssue["status"]) {
@@ -46,12 +59,11 @@ function indexProgress(byId: Map<number, ProjectIssue>, hasChildren: Set<number>
     else if (status === "In progress" || status === "In review") stats.started++;
   }
   for (const issue of byId.values()) {
-    if (hasChildren.has(issue.id)) continue;
+    if (children.has(issue.id)) continue;
     const status = issue.status;
     if (status === "Canceled") continue;
     count(overall, status);
-    const parentId = issue.parentId;
-    const id = effectiveMilestone(issue, parentId ? byId.get(parentId) : undefined);
+    const id = effectiveMilestone(issue, byId);
     if (!id) continue;
     let stats = progress.get(id);
     if (!stats) {
@@ -67,7 +79,7 @@ function indexProgress(byId: Map<number, ProjectIssue>, hasChildren: Set<number>
 
 export function issueProgress(plan: ProjectPlan, milestoneId?: string): Readonly<typeof emptyProgress> {
   const index = issueIndex(plan.issues);
-  const progress = index.progress ??= indexProgress(index.byId, index.hasChildren);
+  const progress = index.progress ??= indexProgress(index);
   return progress.get(milestoneId) ?? emptyProgress;
 }
 

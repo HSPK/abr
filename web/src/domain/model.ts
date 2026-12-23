@@ -219,13 +219,13 @@ const TOOL_TEXT_GAP = 8;
 
 export function conversationGap(item: ConversationItem, previous?: ConversationItem) {
   if (item.isUserMessage) return USER_MESSAGE_GAP;
-  if (!(item.tool || item.agentTask)) return 0;
+  if (!(item.tool || item.agentTask || item.replyGroup)) return 0;
   if (previous?.speakerHeader && !previous.runProgress) return TOOL_TEXT_GAP;
-  return previous?.tool || previous?.agentTask || previous?.speakerHeader ? 2 : 0;
+  return previous?.tool || previous?.agentTask || previous?.speakerHeader || previous?.replyGroup ? 2 : 0;
 }
 
 export function conversationAfter(item: ConversationItem, next?: ConversationItem) {
-  if (!(item.tool || item.agentTask)) return 0;
+  if (!(item.tool || item.agentTask || item.replyGroup)) return 0;
   if (!next) return 4;
   if (next.tool || next.agentTask) return 0;
   const continuation = !next.speakerHeader && next.event?.type === "assistant.message" && next.showAssistantHeader === false;
@@ -322,10 +322,11 @@ export function presentTimeline(items: readonly TimelineItem[], session?: Sessio
   const rows: TimelineItem[] = [];
   let header: TimelineItem | undefined;
   for (const item of items) {
-    if (item.showAssistantHeader && (item.tool || item.agentTask)) {
+    if (item.showAssistantHeader && (item.tool || item.agentTask || item.replyGroup)) {
       header = assistantSpeakerHeader(item, session, options);
       rows.push(header);
     }
+    if (item.replyGroup) { rows.push(item); continue; }
     if (item.event.type === "user.message" || (item.event.type === "assistant.message" && item.showAssistantHeader)) {
       const speaker = messageSpeaker(item, session, options);
       header = { ...item, speaker, revision: `${item.revision}:${JSON.stringify(speaker)}` };
@@ -595,7 +596,7 @@ export function projectTimeline(entries: readonly TimelineEntry[], { mergeConnec
     if (!item.agentTask) continue;
     item.launchTool = launchTools.get(item.agentTask.key);
   }
-  type TurnGroup = { agentId?: string; owner?: AgentRecord; lastMessage: number; lastWork: number; completed: boolean };
+  type TurnGroup = { agentId?: string; owner?: AgentRecord; prompt?: string; lastMessage: number; lastWork: number; completed: boolean; idle?: boolean };
   const groups: TurnGroup[] = [];
   const memberships: TurnGroup[] = [];
   const currentGroups = new Map<string | undefined, TurnGroup>();
@@ -612,10 +613,16 @@ export function projectTimeline(entries: readonly TimelineEntry[], { mergeConnec
       currentGroups.set(event.data.agentId, group);
       groups.push(group);
     }
+    if (event.type === "user.message") group.prompt = item.key;
     if (item.tool || event.type === "tool.group_summary") group.lastWork = index;
     if (event.type === "session.idle") {
       if (event.data.agentId) group.completed = true;
-      else for (const value of currentGroups.values()) if (!value.agentId) value.completed = true;
+      else if (!event.data.parentToolCallId) {
+        group.completed = true;
+        group.idle = true;
+        if (event.data.aborted) group.prompt = undefined;
+        currentGroups.delete(event.data.agentId);
+      }
     }
     if (event.type === "assistant.message") { group.lastMessage = index; memberships[index] = group; }
   }
@@ -652,7 +659,8 @@ export function projectTimeline(entries: readonly TimelineEntry[], { mergeConnec
       continue;
     }
     if (event.type === "tool.group_summary") continue;
-    const work = item.tool || item.agentTask || event.type === "assistant.message";
+    const activity = event.type === "assistant.activity" && event.data.activity;
+    const work = activity || item.tool || item.agentTask || event.type === "assistant.message";
     if (work) {
       const source = item.agentTask ? item.launchTool : item;
       const ownerId = source?.event.data.agentId ?? source?.ownerAgent?.id;
@@ -682,15 +690,25 @@ export function projectTimeline(entries: readonly TimelineEntry[], { mergeConnec
       const showAssistantHeader = !hasSpeaker || previousSpeaker !== speaker;
       previousSpeaker = speaker;
       hasSpeaker = true;
-      if (item.tool || item.agentTask) {
+      if (activity) {
+        item.key = `work:event:${activity.answerId}`;
+        item.replyGroup = { expanded: false, failed: activity.failed,
+          durationMs: Date.parse(activity.endedAt) - Date.parse(activity.startedAt) };
+        item.revision = JSON.stringify([event.id, item.replyGroup]);
+      }
+      if (activity || item.tool || item.agentTask) {
         result.push({ ...item, showAssistantHeader, ...(speakerModel && !explicitModel ? { speakerModel } : {}) });
         continue;
       }
       const group = memberships[index]!;
       const explicit = event.data.phase ?? "";
-      item.messagePhase = ["final", "response"].includes(explicit) ? "response"
+      const final = ["final", "final_answer", "response"].includes(explicit);
+      item.messagePhase = final ? "response"
         : ["commentary", "progress"].includes(explicit) ? "progress"
         : group.lastMessage === index && group.completed && group.lastWork < index ? "response" : "progress";
+      // A queued prompt can end a display group before the previous reply finishes.
+      if (item.messagePhase === "response" && (final || group.idle || sessionIdle) &&
+          group.prompt && !event.data.parentToolCallId) item.replyTo = group.prompt;
       item.showAssistantHeader = showAssistantHeader;
       if (speakerModel && !explicitModel) item.speakerModel = speakerModel;
       item.revision = `${item.revision}:${showAssistantHeader}`;

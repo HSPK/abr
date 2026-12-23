@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { currentTurnToolProgress, projectTimeline, subagentTurnProgress } from "../../web/src/domain/model.ts";
-import { groupToolActivities, replyUsage, toolActivityLabel } from "../../web/src/domain/tool-groups.ts";
+import { currentTurnToolProgress, presentTimeline, projectTimeline, subagentTurnProgress } from "../../web/src/domain/model.ts";
+import { groupReplyActivity, groupToolActivities, replyUsage, toolActivityLabel } from "../../web/src/domain/tool-groups.ts";
 
 const makeEvent = (sequence, type, data = {}, offsetSec = sequence) => ({
   sequence,
@@ -13,6 +13,47 @@ const makeEvent = (sequence, type, data = {}, offsetSec = sequence) => ({
     timestamp: new Date(Date.parse("2026-04-20T10:00:00.000Z") + offsetSec * 1000).toISOString(),
     data,
   },
+});
+
+test("completed reply activity folds public progress without hiding the answer or hydrating hidden previews", () => {
+  const events = [
+    makeEvent(1, "user.message", { content: "Check" }),
+    makeEvent(2, "assistant.message", { phase: "commentary", content: "Checking", contentTruncated: true }),
+    makeEvent(3, "tool.execution_start", { toolCallId: "check", toolName: "bash" }),
+    makeEvent(4, "tool.execution_complete", { toolCallId: "check", success: false }),
+    makeEvent(5, "assistant.message", { phase: "reasoning", content: "excluded" }),
+    makeEvent(6, "assistant.message", { phase: "final_answer", content: "Result" }, 68),
+  ];
+  const rows = (entries, open = new Set()) => presentTimeline(groupReplyActivity(projectTimeline(entries), open));
+  const closed = rows(events);
+  assert.deepEqual(closed.map(row => row.sequence), [1, 2, 2, 6]);
+  assert.ok(closed[1].speakerHeader && !closed[1].messageLoading);
+  assert.deepEqual(closed[2].replyGroup, { expanded: false, failed: 1, durationMs: 67000 });
+  assert.deepEqual(closed[2].sequences, [2, 3, 4]);
+  const opened = rows([...events, makeEvent(7, "session.idle")], new Set([closed[2].key]));
+  assert.equal(opened[2].replyGroup.expanded, true);
+  assert.ok(opened[1].messageLoading);
+  assert.deepEqual(opened.filter(row => row.messageText).map(row => row.messageText), ["Check", "Checking", "Result"]);
+  assert.equal(opened.filter(row => row.showAssistantHeader).length, 1);
+  assert.equal(opened.at(-1).key, closed.at(-1).key);
+});
+
+test("folding requires a matching completed root turn, not a child, interruption or partial window", () => {
+  const prompt = makeEvent(1, "user.message", { content: "Check" });
+  const progress = makeEvent(2, "assistant.message", { phase: "progress", content: "Looking" });
+  const answer = makeEvent(4, "assistant.message", { content: "Answer" });
+  const idle = makeEvent(5, "session.idle");
+  const folded = (...events) => groupReplyActivity(projectTimeline(events), new Set()).some(row => row.replyGroup);
+  assert.equal(folded(prompt, progress, answer), false);
+  assert.equal(folded(prompt, progress, answer, idle), true);
+  assert.equal(folded(progress, answer, idle), false);
+  assert.equal(folded(prompt, answer, idle), false);
+  assert.equal(folded(prompt, progress, answer, makeEvent(5, "session.idle", { aborted: true })), false);
+  assert.equal(folded(prompt, progress, makeEvent(3, "session.idle"), answer, idle), false);
+  assert.equal(folded(prompt, progress, makeEvent(3, "user.message", { content: "New prompt" }), answer, idle), false);
+  assert.equal(folded(prompt, progress, makeEvent(3, "assistant.message", { content: "Child", phase: "final", agentId: "child" })), false);
+  assert.equal(folded(prompt, progress, makeEvent(3, "session.error"), answer, idle), false);
+  assert.equal(folded(prompt, progress, makeEvent(3, "tool.execution_start", { toolCallId: "busy" }), answer, idle), false);
 });
 
 test("folded tools feed live progress without leaving settled rows or swallowing the reply speaker", () => {
