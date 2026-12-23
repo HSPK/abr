@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>erga — Get Your Work Done.</title>
+  <meta name="description" content="Assign issues to GitHub Copilot CLI sessions, follow work across machines and review results from your phone or desktop. Self-hosted, on your hardware.">
+  <link rel="canonical" href="https://hspk.github.io/erga/">
+  <meta property="og:title" content="erga — Get Your Work Done.">
+  <meta property="og:description" content="One self-hosted workspace for your projects and GitHub Copilot CLI sessions.">
+  <meta property="og:image" content="https://hspk.github.io/erga/assets/issues.png">
+  <meta property="og:url" content="https://hspk.github.io/erga/">
+  <link rel="icon" href="assets/erga.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="site.css">
+  <script src="site.js" defer></script>
+</head>
+<body>
+  <header class="wrap">
+    <a class="brand" href="./"><span></span>erga</a>
+    <nav aria-label="Main">
+      <a href="#tour">Tour</a>
+      <a href="#start">Quick start</a>
+      <a href="https://github.com/HSPK/erga/blob/main/docs/guide.md">Docs <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+  <main>
+    <div class="showcase">
+      <section class="intro wrap" aria-labelledby="title">
+        <h1 id="title">Get Your <span>Work <em>Done.</em></span></h1>
+        <p>Assign an issue to GitHub Copilot CLI. Follow the work across machines and review the result from your phone or desktop.</p>
+        <div class="actions">
+          <a class="primary" href="#start">Get started <span aria-hidden="true">↓</span></a>
+          <a href="https://github.com/HSPK/erga">View on GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </section>
+
+      <section id="tour" class="wrap" aria-label="Product tour">
+        <div class="switch" role="group" aria-label="Workspace preview">
+          <label><input type="radio" name="view" value="issues" checked>Issues</label>
+          <label><input type="radio" name="view" value="session">Sessions</label>
+          <label><input type="radio" name="view" value="review">Review</label>
+        </div>
+        <div class="previews" aria-live="polite">
+          <figure id="issues">
+            <picture>
+              <source media="(max-width: 640px)" srcset="assets/issues-phone.png">
+              <img src="assets/issues.png" width="1728" height="972" fetchpriority="high" alt="Payments API project with issues grouped by status, from Todo to Done.">
+            </picture>
+            <figcaption>See which issues are moving, which need review and which are done.</figcaption>
+          </figure>
+          <figure id="session">
+            <picture>
+              <source media="(max-width: 640px)" srcset="assets/session-phone.png">
+              <img src="assets/session.png" width="1728" height="972" loading="lazy" alt="Copilot explains the retry policy and reports results from 24 tests.">
+            </picture>
+            <figcaption>Open a running session and send a follow-up without leaving the project.</figcaption>
+          </figure>
+          <figure id="review">
+            <picture>
+              <source media="(max-width: 640px)" srcset="assets/review-phone.png">
+              <img src="assets/review.png" width="1728" height="972" loading="lazy" alt="An issue in review with its linked session, acceptance criteria and test results.">
+            </picture>
+            <figcaption>Compare the result with the acceptance criteria. You decide when to mark it done.</figcaption>
+          </figure>
+        </div>
+      </section>
+    </div>
+
+    <section id="start" class="wrap" aria-labelledby="start-title">
+      <div class="setup">
+        <h2 id="start-title">Run it on your machine.</h2>
+        <p>Start with Node.js 22.13+ and GitHub Copilot CLI with extension support. Your sessions stay on the machines where you started them.</p>
+        <a href="https://github.com/HSPK/erga/blob/main/docs/guide.md#1-install-and-initialize">Other ways to install <span aria-hidden="true">↗</span></a>
+      </div>
+      <ol>
+        <li>
+          <h3>Install erga and its extension</h3>
+          <pre><code>npm install -g erga-cli
+erga init
+erga ext install</code></pre>
+          <p>Start a new Copilot session or reload extensions in an existing one.</p>
+        </li>
+        <li>
+          <h3>Start the server and daemon</h3>
+          <p>Run each command in a separate terminal.</p>
+          <pre><code>erga server run</code></pre>
+          <pre><code>erga daemon run</code></pre>
+        </li>
+        <li>
+          <h3>Sign in locally</h3>
+          <pre><code>erga token server</code></pre>
+          <p>Enter the token at <a href="http://127.0.0.1:7789/">127.0.0.1:7789</a>. Keep it private.
+            To connect another machine, follow the <a href="https://github.com/HSPK/erga/blob/main/docs/guide.md#multi-machine--remote-setup">HTTPS setup guide</a>.</p>
+        </li>
+      </ol>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="./"><span></span>erga</a>
+    <nav aria-label="Resources">
+      <a href="https://github.com/HSPK/erga/blob/main/docs/guide.md#cli-reference">CLI</a>
+      <a href="https://github.com/HSPK/erga/releases">Releases</a>
+      <a href="https://github.com/HSPK/erga">GitHub</a>
+    </nav>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 650" preserveAspectRatio="none" fill="none">
+  <defs>
+    <linearGradient id="ink" x2="1" y2="0">
+      <stop stop-color="#667bfa" stop-opacity=".5"/>
+      <stop offset=".8" stop-color="#667bfa" stop-opacity=".15"/>
+      <stop offset="1" stop-color="#667bfa" stop-opacity="0"/>
+    </linearGradient>
+    <path id="line" d="M-20 6C136 8 61 267 280 253S479 182 585 196"/>
+    <g id="set">
+      <use href="#line"/>
+      <use href="#line" transform="translate(0 13) skewY(-1)"/>
+      <use href="#line" transform="translate(0 26) skewY(-2)"/>
+      <use href="#line" transform="translate(0 39) skewY(-3)"/>
+    </g>
+    <g id="wave" stroke="url(#ink)" stroke-width=".9">
+      <use href="#set"/>
+      <use href="#set" transform="translate(0 52) skewY(-4)"/>
+      <use href="#set" transform="translate(0 104) skewY(-8)"/>
+      <use href="#set" transform="translate(0 156) skewY(-12)"/>
+      <use href="#set" transform="translate(0 208) skewY(-16)"/>
+      <use href="#set" transform="translate(0 260) skewY(-20)"/>
+      <use href="#set" transform="translate(0 312) skewY(-24)"/>
+    </g>
+  </defs>
+  <use href="#wave" transform="translate(-16 87) rotate(8)"/>
+  <use href="#wave" transform="translate(1440 12) scale(-1 1) rotate(13)"/>
+</svg>
