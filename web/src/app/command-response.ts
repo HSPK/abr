@@ -19,10 +19,11 @@ function validResult(value: unknown, command: Command): value is CommandResult {
     result.data.sessionId === command.sessionId && result.data.generation === command.generation;
 }
 
-export async function postCommand(request: Request, command: Command) {
+export async function postCommand(request: Request, command: Command, options: { waitForReceipt?: boolean } = {}) {
   try {
     const large = isLargeCommand(command);
-    const data = await request("/api/commands", { method: "POST", body: command, timeoutMs: large ? 30000 : 20000 });
+    const data = await request("/api/commands", { method: "POST", body: command, timeoutMs: large ? 30000 : 20000,
+      ...(options.waitForReceipt && { headers: { "X-Abr-Wait-Receipt": "1" } }) });
     if (!isRecord(data) || !validResult(data.result, command)) throw new RequestFailure("protocol");
     return data.result;
   } catch (error) {

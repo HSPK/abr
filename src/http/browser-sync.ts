@@ -133,9 +133,8 @@ export class BrowserSync {
     if (this.dirty.size && !this.timer) {
       // Count time since the last flush toward the burst window, not a fresh
       // 50 ms after each arriving edit. Still batch adjacent commits when idle.
-      const delay = change.type === "events" || change.type === "projects"
-        ? Math.max(FIRST_CHANGE_MS, Math.ceil(COALESCE_MS - (performance.now() - this.lastFlush)))
-        : COALESCE_MS;
+      const delay = change.type === "commands" ? COALESCE_MS
+        : Math.max(FIRST_CHANGE_MS, Math.ceil(COALESCE_MS - (performance.now() - this.lastFlush)));
       this.timer = setTimeout(() => this.flush(), delay);
       this.timer.unref();
     }

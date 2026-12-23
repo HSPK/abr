@@ -13,6 +13,13 @@ export const issuePriorities = ["None", "Urgent", "High", "Medium", "Low"] as co
 export const issueRelations = ["Blocked by", "Related", "Duplicate"] as const;
 const title = z.string().trim().min(1).max(160).regex(/^[^\u0000-\u001f\u007f]+$/);
 const issueId = z.number().int().positive().max(999999999);
+export const issueSessionLinkSchema = projectTargetSchema.extend({
+  issueId, sessionId: z.string().min(1).max(512), generation: z.string().min(1).max(128),
+});
+export type IssueSessionLink = z.infer<typeof issueSessionLinkSchema>;
+export const issueSessionReceiptSchema = issueSessionLinkSchema.extend({
+  revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER - 1),
+});
 const health = z.enum(projectHealth).optional();
 const resourceUrl = z.url({ protocol: /^https?$/ }).max(2048).refine(value => {
   if (!URL.canParse(value)) return false;
@@ -105,7 +112,7 @@ export function recordActivity(issue: ProjectIssue, text: string, kind: "comment
 
 export function recordIssueUpdate(issue: ProjectIssue, changed: readonly (keyof ProjectIssue)[],
   labels: Partial<Record<keyof ProjectIssue, string>> = {}): ProjectIssue {
-  const note = changed.filter(key => key !== "description" && key !== "images")
+  const note = changed.filter(key => key !== "title" && key !== "description" && key !== "images")
     .map(key => key === "status" || key === "priority" ? `${key} to ${issue[key]}` : labels[key] ?? key)
     .join(", ");
   return note ? recordActivity(issue, `Updated ${note}`) : issue;

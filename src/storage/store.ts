@@ -18,7 +18,7 @@ import { favoriteKey, favoriteTargetSchema, favoritesSchema, projectKey, type Fa
 import { inventoryAliasKey, inventoryAliasSchema, inventoryAliasesSchema, type InventoryAlias } from "../protocol/inventory-aliases.js";
 import { projectColorMutationSchema, projectColorSchema, projectColorsSchema, type ProjectColorMutation } from "../protocol/project-colors.js";
 import { readMarkerSchema, type ReadMarkerMutation } from "../protocol/read-markers.js";
-import { projectSchema, projectTargetSchema, type Project, type ProjectTarget } from "../protocol/projects.js";
+import { issueSessionLinkSchema, projectSchema, projectTargetSchema, recordActivity, type IssueSessionLink, type Project, type ProjectTarget } from "../protocol/projects.js";
 
 const LIFECYCLE_REPROJECT_TYPES = new Set(["session.shutdown", "bridge.detached", "session.title_changed"]);
 const LIFECYCLE_REPROJECT_SQL = [...LIFECYCLE_REPROJECT_TYPES].map((type) => `'${type}'`).join(",");
@@ -447,10 +447,28 @@ export class BridgeStore {
       : { machineId, cwd, revision: 0, status: "Planned", progress: 0, documents: [] };
   }
 
+  linkIssueSession(input: IssueSessionLink) {
+    const { machineId, cwd, issueId, sessionId, generation } = issueSessionLinkSchema.parse(input);
+    const session = this.getSession(sessionId);
+    if (!session?.connected || session.generation !== generation || session.adapter !== "extension" ||
+        projectKey(session.machineId, session.cwd) !== projectKey(machineId, cwd)) return undefined;
+    const project = this.getProject({ machineId, cwd });
+    const plan = project.plan, issue = plan?.issues.find(item => item.id === issueId);
+    if (!plan || !issue) return undefined;
+    if (issue.sessionIds.includes(sessionId)) return { revision: project.revision, changed: false };
+    if (issue.sessionIds.length >= 64) return undefined;
+    const linked = recordActivity({ ...issue, sessionIds: [...issue.sessionIds, sessionId] }, "Started linked session");
+    const saved = this.saveProject({ ...project, plan: { ...plan, issues: plan.issues.map(item => item === issue ? linked : item) } }, project);
+    return saved && { revision: saved.revision, changed: true };
+  }
+
   setProject(input: Project): Project | undefined {
+    return this.saveProject(input, this.getProject({ machineId: input.machineId, cwd: input.cwd }));
+  }
+
+  private saveProject(input: Project, previous: Project): Project | undefined {
     const next = projectSchema.parse({ ...input, revision: input.revision + 1 });
     const key = projectKey(next.machineId, next.cwd);
-    const previous = this.getProject({ machineId: next.machineId, cwd: next.cwd });
     if (previous.revision !== input.revision) return undefined;
     // A delayed launch must never attach to a recycled issue number.
     const cursor = previous.plan?.nextIssue ?? 1;

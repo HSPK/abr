@@ -860,7 +860,7 @@ test("issue property highlights hug their values without moving adjacent control
   await expect(start).toHaveCSS("background-color", expanded);
   await page.mouse.move(column.x + column.width - 5, before.y);
   await page.mouse.up();
-  expect((await assign.boundingBox()).x).toBe(before.x);
+  expect((await assign.boundingBox()).x).toBeGreaterThan(before.x);
   await expect(assign).toHaveCSS("background-color", idle);
   await assign.hover();
   await expect(assign).toHaveCSS("background-color", hover);
@@ -899,7 +899,7 @@ test("issue autosave keeps fields interactive, queues newer edits and retries fa
     expect((await read()).title).toBe("Build");
   } finally { held.resolve(); }
   await expect.poll(read).toMatchObject({ title: "Latest draft", priority: "High", description: "Still typing" });
-  expect((await read()).activity.map(entry => entry.text)).toEqual(["Updated title", "Updated title, priority to High"]);
+  expect((await read()).activity.map(entry => entry.text)).toEqual(["Updated priority to High"]);
   await expect(body).toBeFocused();
   await page.route("**/api/project", route => route.fulfill({ status: 503, json: { error: "Unavailable" } }), { times: 1 });
   await title.fill("Keep me");
@@ -908,6 +908,7 @@ test("issue autosave keeps fields interactive, queues newer edits and retries fa
   await title.fill("Recovered");
   await dialog.getByRole("button", { name: "Retry" }).click();
   await expect.poll(read).toMatchObject({ title: "Recovered" });
+  await expect(dialog.locator(".issue-activity li span")).toHaveText(["Updated priority to High"]);
   await dialog.getByLabel("Issue labels").fill("api, ux");
   await dialog.getByLabel("Issue labels").press("Escape");
   await expect(dialog).toBeHidden();
@@ -1916,9 +1917,20 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     expect(await heading.locator(".project-crumb > span").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     const description = await dialog.getByLabel("Issue description").locator("p").boundingBox();
     const status = await dialog.locator("#issue-status").boundingBox();
+    const title = await dialog.locator("#issue-title").boundingBox();
+    const agent = dialog.getByRole("region", { name: "Issue agent" });
+    await expect(agent.getByText("Agent", { exact: true })).toBeVisible();
+    await expect(agent.getByLabel("Assign session")).toBeInViewport({ ratio: 1 });
+    await expect(agent.getByLabel("Start session")).toBeInViewport({ ratio: 1 });
+    const row = await agent.boundingBox();
+    expect(row.y + row.height).toBeLessThan(status.y);
     await expect(dialog.getByRole("button", { name: "Properties", exact: true })).toHaveCount(0);
-    if (phone) expect(status.y).toBeLessThan(description.y);
-    else {
+    if (phone) {
+      expect(row.y).toBeGreaterThanOrEqual(title.y + title.height);
+      expect(status.y).toBeLessThan(description.y);
+    } else {
+      expect(row.x).toBeGreaterThan(title.x + title.width);
+      expect(row.y + row.height / 2).toBeCloseTo(title.y + title.height / 2, 0);
       expect(status.x).toBeGreaterThan(description.x + description.width);
       expect((await dialog.locator(".issue-activity").boundingBox()).x).toBeCloseTo(description.x, 0);
     }

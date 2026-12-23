@@ -66,7 +66,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   const projectColors = createProjectColors({ state, request, notify, disconnect });
   const projectRequest = createProjectRequest(request, disconnect);
   const readMarkers = createReadMarkers({ state, request, notify, disconnect, sync: () => requestSync({ sessions: true }, 0),
-    render: () => { rebuildInventory(); renderSessions(); renderMachines(); renderTarget(); } });
+    render: session => registry.readStatus(session) });
   const aliases = new InventoryAliases({ state, request, disconnect, refresh: () => { rebuildInventory(); renderSessions(); renderMachines(); renderTarget(); } });
   const messageImages = new MessageImageReader(request);
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -192,7 +192,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     },
     onExpired: () => disconnect("Your session expired. Sign in again."),
   });
-  const { updateCommand, refreshCommands, dismissCommand, sendCommand, submitModel, settleDeferredModel } = createCommands({
+  const { updateCommand, refreshCommands, dismissCommand, sendCommand, sendBackground, submitModel, settleDeferredModel } = createCommands({
     timeline, state, ui, input, images, layout, request, safe, notice, notify, confirmedTarget,
     controls, storeDraft, renderDraftIndicator, requestSync, disconnect, refreshBinding,
     onCommand: (record, result) => { sessionUserSwitch.command(record, result); sessionRestart.command(record, result); },
@@ -220,9 +220,9 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   });
   watchDraftModels(state, request);
   const conversations = new ConversationDrafts({ state, request, images, input, aliases, machineRequest, notify, selectSession, closeSelection,
-    projectRequest, issueAgent, timeline, updateReaders,
+    projectRequest, issueAgent, timeline, updateReaders, sendBackground,
     message: ui.message, openWorkspace: () => pageState!.openWorkspace("sessions"), send: target => sendCommand("prompt", target),
-    refresh: () => { renderSessions(); controls(); layout.resizeComposer(); } });
+    refresh: transferredId => { if (transferredId) renderDraftIndicator(transferredId); controls(); layout.resizeComposer(); } });
   pageState = new PageState({ state, ui, input, layout, timeline, sessionTools, notify, selectSession, setPage, setSidebar,
     closeSelection, connections: teamsConnection.panel,
     savedDraftText: (target, text) => images.storageText(target, text),
@@ -420,13 +420,14 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     const changingModel = modelChangePending(state, target), selectedModel = target && state.promptModels.get(draftKey(target));
     const draft = activeDraft(), writing = !!draft && !draft.busy && isConversationPage(state.page) && !state.authBusy && !state.sending && uuidAvailable;
     images.configure(target, writing || Boolean(isConversationPage(state.page) && target?.connected && !target.restarting && !state.sending && !changingModel && session?.capabilities.prompt && uuidAvailable), draft?.busy ? undefined : draft, selectedModel?.model.id ?? target?.model);
-    if (!session || session !== binding?.session || responseReady !== binding.ready || draft) {
+    if (!session || session.capabilities !== binding?.session.capabilities || responseReady !== binding.ready || draft) {
       binding = !session || draft ? undefined : { session, ready: responseReady };
       interactions.setSession(session ?? null, responseReady);
       sessionTools.setSession(session ?? null, responseReady);
-      setView("usage", reconcile(session?.usage ?? null));
+      // Reconciliation mutates its previous inputs. Keep reusable wire rows isolated.
+      setView("usage", reconcile(session?.usage ? structuredClone(session.usage) : null));
       const draftModel = draft?.selection ?? draft?.inherited;
-      updateRows("controls", "models", draftModel ? [draftModel.option] : session?.models ?? []);
+      updateRows("controls", "models", draftModel ? [structuredClone(unwrap(draftModel.option))] : session?.models ? structuredClone(session.models) : []);
     }
     input.setEnabled(writing || Boolean(ready && !changingModel && session?.capabilities.prompt));
     draftControls(ui.message.value);
@@ -502,7 +503,8 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     setView("selected", Boolean(state.selection));
     setView("selectedId", state.selection?.id ?? "");
     if (!state.selection) { controls(); updateReaders(); return; }
-    if (!inputConfigured) input.configure(draftKey(state.selection), inputOptions(session));
+    if (!inputConfigured && (!session || session.capabilities !== binding?.session.capabilities))
+      input.configure(draftKey(state.selection), inputOptions(session));
     const status = session ? sessionStatus(session) : { label: "Unavailable", tone: "offline" };
     setView("target", {
       title: safe(session?.title || state.selection.id),
@@ -597,13 +599,13 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     try {
       if (refreshInventory) {
         const data = await inventoryRequest.read(epoch, signal);
+        if (epoch === state.epoch && signal.aborted) inventoryRequest.clear();
         if (epoch !== state.epoch || signal.aborted) return;
         if (!(object(data) && data.unchanged === true && !state.authenticating)) {
-          if (!object(data) || !Array.isArray(data.sessions) || !data.sessions.every(validSession) ||
-              new Set(data.sessions.map((session) => session.id)).size !== data.sessions.length ||
-              !Array.isArray(data.machines) || !data.machines.every(validMachine)) throw new RequestFailure("protocol");
+          if (!object(data) || !Array.isArray(data.machines) || !data.machines.every(validMachine)) throw new RequestFailure("protocol");
+          const sessions = inventoryRequest.sessions(data, validSession);
           const machineIds = new Set(data.machines.map((machine) => machine.id));
-          if (machineIds.size !== data.machines.length || data.sessions.some((session) => !machineIds.has(session.machineId))) throw new RequestFailure("protocol");
+          if (machineIds.size !== data.machines.length || sessions.some(session => !machineIds.has(session.machineId))) throw new RequestFailure("protocol");
           const firstConnection = state.authenticating;
           favorites.receive(data.favorites);
           readMarkers.receive(data.readMarkers);
@@ -616,7 +618,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
             if (!validAnnotations(annotation)) throw new RequestFailure("protocol");
             parsedAnnotations[id] = annotation;
           }
-          state.nativeSessions = data.sessions.filter(session => session.adapter === "extension");
+          state.nativeSessions = sessions.filter(session => session.adapter === "extension");
           state.machineRegistry = data.machines;
           state.annotations = parsedAnnotations;
           rebuildInventory();
@@ -651,6 +653,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     } catch (error) {
       if (epoch !== state.epoch || (error instanceof RequestFailure && error.kind === "cancelled")) return;
       if (error instanceof RequestFailure && error.kind === "auth") { disconnect(failureMessage(error)); return; }
+      if (refreshInventory && error instanceof RequestFailure && error.kind === "protocol") inventoryRequest.clear();
       state.online = false;
       state.forceSessions ||= refreshInventory;
       state.syncCommands ||= refreshPending;

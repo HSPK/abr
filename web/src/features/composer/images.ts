@@ -123,6 +123,10 @@ function previewBlobs(attachment: ImageAttachment) {
 }
 let imageSequence = 0;
 
+export function supportsImages(session: Session, modelId = session.model) {
+  return Boolean(session.capabilities.input?.images && session.models?.find(model => model.id === modelId)?.supportsImages !== false);
+}
+
 export class ImageDrafts {
   private drafts = new Map<string, DraftImage[]>();
   private publishedItems: DraftImage[] | undefined;
@@ -141,8 +145,7 @@ export class ImageDrafts {
   }
   configure(session: Session | null, ready: boolean, local?: SessionTarget, modelId = session?.model) {
     const key = session ? draftKey(session) : local ? draftKey(local) : "";
-    const supported = Boolean(local || session?.capabilities.input?.images &&
-      session.models?.find(model => model.id === modelId)?.supportsImages !== false);
+    const supported = Boolean(local || session && supportsImages(session, modelId));
     if (key === this.key && ready === this.ready && supported === this.supported && this.drafts.get(key) === this.publishedItems) return;
     if (key !== this.key) {
       this.epoch++;

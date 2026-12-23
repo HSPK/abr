@@ -84,13 +84,15 @@ test("image-heavy plans larger than the writer queue round-trip and still reject
   assert.deepEqual(reopened.plan, plan);
 });
 
-test("issue description edits save silently and mixed edits record only other changes", async t => {
+test("issue title and description edits save silently and mixed edits record only other changes", async t => {
   const { run } = await fixture(t);
   const { issue } = await run("issue", "create", "Build");
-  const edited = await run("issue", "update", issue.key, "--description", "Draft");
+  const edited = await run("issue", "update", issue.key, "--title", "Build preview", "--description", "Draft");
+  assert.equal(edited.issue.title, "Build preview");
   assert.equal(edited.issue.description, "Draft");
   assert.deepEqual(edited.issue.activity, issue.activity);
-  const mixed = await run("issue", "update", issue.key, "--description", "", "--status", "In review");
+  const mixed = await run("issue", "update", issue.key, "--title", "Preview", "--description", "", "--status", "In review");
+  assert.equal(mixed.issue.title, "Preview");
   assert.equal(mixed.issue.description, "");
   assert.equal(mixed.issue.activity.length, issue.activity.length + 1);
   assert.equal(mixed.issue.activity.at(-1).text, "Updated status to In review");

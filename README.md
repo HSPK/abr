@@ -341,8 +341,9 @@ the text, with one attachment per referenced image. Older attachments without
 an inline position appear at the end. Issue keys are project-local; the abr
 skill uses the machine ID and directory to target reads and updates.
 Edit or clear the draft as needed. Only the first **Send** starts a session.
-abr waits for it to connect and confirms the issue link before delivering the
-edited message.
+You can close the issue chat immediately after **Send**. Keep the browser tab
+open: abr continues starting the session in the background and delivers the
+edited message once the session connects and the issue link is confirmed.
 
 By default, Herdr Spaces and isolated tmux sessions use the project alias or
 directory name. New tabs and windows start with a short ID and adopt the first

@@ -57,6 +57,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
   const machineWorkspace = new MachineWorkspaceProxy(id => daemons.get(id), socket => workspaceDaemons.has(socket));
   const sessionsBySocket = new Map<WebSocket, string>();
   const deliveryTimers = new Set<NodeJS.Timeout>();
+  const launchReceipts = new Map<string, (result: CommandResult) => void>();
   const historyProxy = new HistoryProxy((id) => store.getSession(id), (machine) => daemons.get(machine), options.historyTimeoutMs);
   const interactionProxy = new InteractionProxy(id => store.getSession(id), session => daemons.get(session.machineId));
   const inspectionProxy = new InspectionProxy(id => store.getSession(id), session => daemons.get(session.machineId));
@@ -126,7 +127,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
     }), name: "abr-server", web: true,
   });
 
-  async function submit(command: Command): Promise<CommandResult> {
+  async function submit(command: Command, waitForReceipt = false): Promise<CommandResult> {
     const duplicate = await existingCommand(store, command);
     if (duplicate) return duplicate;
     const session = validateTarget(store, command);
@@ -156,6 +157,19 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
       const unknown = commandResult(command, "delivery_unknown", "Machine disconnected during submission; command was not retried");
       await store.setResult(unknown);
       return unknown;
+    }
+    // Launch settings gate the first prompt. Return a fast committed result on
+    // this request; slow or deferred commands still use normal receipt reads.
+    if (waitForReceipt && command.kind === "slash" && /^\/(?:model|mode) /.test(command.text) && launchReceipts.size < 64) {
+      return new Promise(resolve => {
+        const finish = (receipt: CommandResult) => {
+          clearTimeout(timeout);
+          launchReceipts.delete(command.id);
+          resolve(receipt);
+        };
+        const timeout = setTimeout(() => finish(result), 250);
+        launchReceipts.set(command.id, finish);
+      });
     }
     return result;
   }
@@ -296,7 +310,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
           if (session?.machineId !== machineId ||
               saved.command.sessionId !== message.result.sessionId ||
               saved.command.generation !== message.result.generation) throw new Error("Command result target mismatch");
-          await store.setResult(message.result);
+          const committed = await store.setResult(message.result);
+          if (committed && message.result.status !== "queued") launchReceipts.get(message.result.commandId)?.(message.result);
           if (receiptDaemons.has(socket) && daemons.get(machineId) === socket) sendWire(socket, { type: "result-ack", commandIds: [message.result.commandId] });
         } else if (message.type === "heartbeat") {
           sendWire(socket, message);

@@ -142,7 +142,7 @@ export function App() {
     (sessionToolsView.singlePanel || sessionToolsView.collapsedConversation || view.sessionPanelSide === "right");
   function closeWindow() {
     const trigger = document.querySelector<HTMLElement>('.issue-session-pill[aria-expanded="true"]');
-    actions.issueAgent.close();
+    actions.conversations.closeIssueWindow();
     trigger?.focus({ preventScroll: true });
   }
   function WindowControls() {

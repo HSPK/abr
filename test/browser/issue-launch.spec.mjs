@@ -511,7 +511,12 @@ test("the issue chat launches on first send and delivers the edited message only
   expect(await commands(request)).toEqual([]);
   const launch = await submit(page, starts);
   const held = Promise.withResolvers();
-  await page.route("**/api/project", async route => { await held.promise; await route.continue(); }, { times: 1 });
+  await page.route("**/api/project/issue-session", async route => {
+    expect(route.request().postDataJSON()).toEqual({ machineId: MACHINE, cwd, issueId: 1,
+      sessionId: sessionId(launch), generation: "issue-launch" });
+    await held.promise;
+    await route.continue();
+  }, { times: 1 });
   try {
     await register(request, launch);
     await expect(page.locator(".issue-agent-status")).toHaveText("linking");
@@ -583,8 +588,10 @@ for (const override of [false, true]) test(`issue agent draft includes the paren
 });
 
 test("issue chat loads a saved default before launch and corrects a different registered model before sending", async ({ page, request }) => {
+  let reads = 0;
   await page.route("**/api/machines/*/workspace", async route => {
     if (route.request().postDataJSON().operation !== "session-capabilities") return route.fallback();
+    reads++;
     const response = await route.fetch(), reply = await response.json();
     Object.assign(reply.settings, { defaultModel: "other-model", defaultReasoningEffort: "high", defaultContextTier: "long_context" });
     await route.fulfill({ response, json: reply });
@@ -593,6 +600,7 @@ test("issue chat loads a saved default before launch and corrects a different re
   await expect(page.locator("#composer-model")).toHaveText("other-model");
   expect(starts).toHaveLength(0);
   const launch = await submit(page, starts);
+  expect(reads).toBe(1);
   await register(request, launch);
   await expect.poll(() => commands(request)).toMatchObject([
     { sessionId: sessionId(launch), kind: "slash", text: "/model other-model --reasoning high --context long_context" },
@@ -619,17 +627,96 @@ test("closing and reopening an issue chat keeps the edited local draft without c
   await expect.poll(() => commands(request)).toMatchObject([{ text: "Not ready" }]);
 });
 
-test("closing the starting agent preserves the edited draft and still links the session", async ({ page, request }) => {
+test("closing the starting agent sends the edited message once after linking without stealing focus", async ({ page, request }, info) => {
   const starts = await start(page, request);
-  await page.locator("#message").fill("Keep this for later");
+  await page.locator("#message").fill("Send this in the background");
+  await page.locator("#input-mode").click();
+  const launch = await submit(page, starts);
+  await page.getByRole("button", { name: "Close agent" }).click();
+  const link = Promise.withResolvers();
+  await page.route("**/api/project/issue-session", route => link.resolve(route), { times: 1 });
+  await register(request, launch);
+  const route = await link.promise;
+  expect(await commands(request)).toEqual([]);
+  await route.continue();
+  await expect.poll(() => commands(request)).toMatchObject([{ sessionId: sessionId(launch), generation: "issue-launch",
+    kind: "prompt", text: "Send this in the background", mode: "enqueue" }]);
+  expect((await project(request)).plan.issues[0].sessionIds).toEqual([sessionId(launch)]);
+  await expect(page.locator("#sessions-page")).toBeHidden();
+  await expect(page.locator("#message")).toHaveValue("Keep my other draft");
+  await page.screenshot({ path: info.outputPath("closed-after-send.png"), animations: "disabled", fullPage: true });
+  await page.getByRole("button", { name: "Open session Issue session" }).click();
+  await expect(page.locator("#message")).toHaveValue("");
+  expect(starts).toHaveLength(1);
+  expect(await commands(request)).toHaveLength(1);
+});
+
+test.describe("touch issue launch", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test("closing immediately while capabilities load keeps the model and images", async ({ page, request }, info) => {
+    const held = Promise.withResolvers();
+    await page.route("**/api/machines/*/workspace", async route => {
+      if (route.request().postDataJSON().operation !== "session-capabilities") return route.fallback();
+      const response = await route.fetch(), reply = await response.json();
+      reply.settings.defaultModel = "other-model";
+      await held.promise;
+      await route.fulfill({ response, json: reply });
+    });
+    const expectedDraft = `${initialDraft}\n\n[Image](abr-image:issue.png)`;
+    const starts = await start(page, request, { images: [attachment], expectedDraft });
+    try {
+      await page.getByRole("button", { name: "Send message" }).tap();
+      await page.getByRole("button", { name: "Close agent" }).tap();
+      await expect(page.locator("#sessions-page")).toBeHidden();
+      expect(starts).toHaveLength(0);
+    } finally { held.resolve(); }
+    await expect.poll(() => starts.length).toBe(1);
+    await register(request, starts[0]);
+    await expect.poll(() => commands(request)).toMatchObject([
+      { sessionId: sessionId(starts[0]), kind: "slash", text: "/model other-model" },
+      { sessionId: sessionId(starts[0]), kind: "prompt", text: expectedDraft, attachments: [attachment] },
+    ]);
+    await expect(page.locator("#sessions-page")).toBeHidden();
+    await expect(page.getByRole("button", { name: "Open session Issue session" })).toBeVisible();
+    await page.screenshot({ path: info.outputPath("closed-after-send-mobile.png"), animations: "disabled", fullPage: true });
+  });
+});
+
+test("reopening the linked session before confirmation keeps a follow-up separate from the first message", async ({ page, request }) => {
+  const launch = await submit(page, await start(page, request));
+  const held = Promise.withResolvers();
+  await page.route("**/api/project/issue-session", async route => {
+    const response = await route.fetch();
+    await held.promise;
+    await route.fulfill({ response });
+  });
+  try {
+    await register(request, launch);
+    await expect(page.locator(".issue-agent-status")).toHaveText("linking");
+    await page.getByRole("button", { name: "Close agent" }).click();
+    await page.getByRole("button", { name: "Open session Issue session" }).click();
+    await page.locator("#message").fill("My next question");
+    expect(await commands(request)).toEqual([]);
+  } finally { held.resolve(); }
+  await expect.poll(() => commands(request)).toMatchObject([{ sessionId: sessionId(launch), text: initialDraft }]);
+  await expect(page.locator("#message")).toHaveValue("My next question");
+});
+
+test("a rejected background message returns to its own session without retrying", async ({ page, request }) => {
+  const starts = await start(page, request);
+  let attempts = 0;
+  await page.route("**/api/commands", route => {
+    attempts++;
+    return route.fulfill({ status: 400, json: { error: "Not delivered" } });
+  });
   const launch = await submit(page, starts);
   await page.getByRole("button", { name: "Close agent" }).click();
   await register(request, launch);
-  await expect.poll(async () => (await project(request)).plan.issues[0].sessionIds).toEqual([sessionId(launch)]);
-  await expect(page.locator("#sessions-page")).toBeHidden();
+  await expect(page.locator("#toast")).toContainText("rejected");
+  await expect(page.locator("#message")).toHaveValue("Keep my other draft");
   await page.getByRole("button", { name: "Open session Issue session" }).click();
-  await expect(page.locator("#message")).toHaveValue("Keep this for later");
-  expect(await commands(request)).toEqual([]);
+  await expect(page.locator("#message")).toHaveValue(initialDraft);
+  expect(attempts).toBe(1);
 });
 
 test("an issue changed while starting does not replace the submitted message", async ({ page, request }) => {
@@ -691,7 +778,7 @@ async function register(request, launch, directory = cwd) {
   expect((await request.post(`${CONTROL_URL}/session`, { headers, data: { id: PAYMENTS, patch } })).ok()).toBe(true);
 }
 
-test("issue launch waits for the receipt and merges only its link after a conflict", async ({ page, request }, info) => {
+test("issue launch waits for the receipt and appends only its link after concurrent edits", async ({ page, request }, info) => {
   const held = Promise.withResolvers();
   let launch;
   try {
@@ -702,7 +789,7 @@ test("issue launch waits for the receipt and merges only its link after a confli
     await expect(page.getByRole("status", { name: "Starting session" })).toContainText(title);
     expect(await commands(request)).toEqual([]);
     expect((await project(request)).plan.issues[0].sessionIds).toEqual([]);
-    await page.route("**/api/project", async route => {
+    await page.route("**/api/project/issue-session", async route => {
       const latest = await project(request);
       latest.summary = "Changed elsewhere";
       latest.plan.issues[0].title = "Edited while launching";
@@ -724,6 +811,17 @@ test("issue launch waits for the receipt and merges only its link after a confli
   await expect(message).toHaveValue("My revised draft");
   const recorded = await request.post(`${CONTROL_URL}/commands`, { headers });
   expect((await recorded.json()).commands).toHaveLength(1);
+});
+
+test("a mismatched issue link receipt keeps the draft and never dispatches", async ({ page, request }) => {
+  const launch = await submit(page, await start(page, request));
+  await page.route("**/api/project/issue-session", route => route.fulfill({
+    json: { ...route.request().postDataJSON(), revision: 2, generation: "different" },
+  }));
+  await register(request, launch);
+  await expect(page.locator("#sessions-page").getByRole("alert")).toContainText("link could not be confirmed");
+  await expect(page.locator("#message")).toHaveValue(initialDraft);
+  expect(await commands(request)).toEqual([]);
 });
 
 test("an uncertain issue launch keeps the draft and requires another send after confirmation", async ({ page, request }) => {

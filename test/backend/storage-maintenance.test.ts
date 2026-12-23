@@ -79,6 +79,30 @@ function task(id: number, changes: Partial<ProjectIssue> = {}): ProjectIssue {
     relations: [], sessionIds: [], activity: [], ...changes };
 }
 
+test("launch links require a connected generation in the project and add one activity even on replay", t => {
+  const store = new BridgeStore(":memory:", { history: false });
+  t.after(() => store.close());
+  const session = { ...makeSession(), connected: true };
+  const target = { machineId: session.machineId, cwd: session.cwd };
+  const link = { ...target, issueId: 1, sessionId: session.id, generation: session.generation };
+  const plan = { ...emptyProjectPlan(), nextIssue: 2, issues: [task(1)] };
+  const original = store.setProject({ ...store.getProject(target), plan })!;
+  store.putSession(session);
+  assert.equal(store.linkIssueSession({ ...link, generation: "replaced" }), undefined);
+  assert.equal(store.linkIssueSession({ ...link, issueId: 2 }), undefined);
+  store.putSession({ ...session, cwd: "/elsewhere" });
+  assert.equal(store.linkIssueSession(link), undefined);
+  store.putSession({ ...session, connected: false });
+  assert.equal(store.linkIssueSession(link), undefined);
+  assert.deepEqual(store.getProject(target), original);
+  store.putSession(session);
+  assert.deepEqual(store.linkIssueSession(link), { revision: 2, changed: true });
+  assert.deepEqual(store.linkIssueSession(link), { revision: 2, changed: false });
+  const issue = store.getProject(target).plan!.issues[0]!;
+  assert.deepEqual(issue.sessionIds, [session.id]);
+  assert.deepEqual(issue.activity.map(entry => entry.text), ["Started linked session"]);
+});
+
 test("planning counts only active leaf issues and rejects broken hierarchies and dependencies", () => {
   const id = randomUUID();
   const plan = projectPlanSchema.parse({ ...emptyProjectPlan(), nextIssue: 6, milestones: [{ id, title: "Launch" }],

@@ -35,7 +35,7 @@ export function restoreDraft(drafts: Map<string, Draft>, target: SessionTarget, 
 }
 export type ComposerCommand = Exclude<Command, { kind: "respond" | "message" }>;
 export interface PendingCommand<T extends ComposerCommand = ComposerCommand> {
-  origin?: "message-edit";
+  origin?: "message-edit" | "issue-launch";
   readonly command: Readonly<T>;
   readonly inputBytes: number;
   status: Result["status"] | "sending";

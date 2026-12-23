@@ -560,12 +560,12 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
         </div>
       } properties={
         <aside class="issue-properties chip-group" aria-label="Issue properties">
-          <h3>Properties</h3>
-          <IssueMenus issue={menus} disabled={disabled()} change={patch => patch.status ? changeIssueStatus(p, initial.id, patch.status) : edit(patch)}
-            priorityPlaceholder="Set priority" />
           <Show when={saved()}>{item =>
             <IssueSessions planning={p} issue={item()} dirty={dirty()} />
           }</Show>
+          <h3>Properties</h3>
+          <IssueMenus issue={menus} disabled={disabled()} change={patch => patch.status ? changeIssueStatus(p, initial.id, patch.status) : edit(patch)}
+            priorityPlaceholder="Set priority" />
           <div id="issue-more-properties">
             <TargetDate id="issue-due-date" label="Due date" placeholder="Set due date" value={current.dueDate()} disabled={disabled()}
               change={date => edit({ dueDate: date || undefined })} />

@@ -47,6 +47,7 @@ test("large issue lists respond to tab switches, folds and detail navigation", a
   await expect(project.locator("#issue-status-400")).toBeInViewport();
   await expect(project.locator("#issue-priority-400")).toHaveAccessibleName("Priority of Task 400");
   await expect(pane).toHaveJSProperty("scrollHeight", height);
+  expect(await project.locator(".issue-row .issue-menus").count()).toBeLessThan(100);
   await pane.evaluate(el => { el.scrollTop = 0; });
   await measure("collapse", toggle, () => expect(rows.first()).toBeHidden());
   await measure("expand", toggle, () => expect(rows.first()).toBeVisible());

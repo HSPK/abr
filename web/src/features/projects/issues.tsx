@@ -80,28 +80,20 @@ export function Issues(props: PlanningProps & {
   let groups: HTMLDivElement | undefined;
   let rows: HTMLDivElement | undefined;
   const pending = new Map<Element, () => void>();
-  let observer: ResizeObserver | IntersectionObserver | undefined;
-  createEffect(on(board, cards => {
-    // Lists skip layout of distant titles, so their first size arrives before paint.
-    // Cards always lay out their titles; only nearby cards need the absolute menus.
-    const margin = { rootMargin: "240px", scrollMargin: "240px" };
-    observer = cards
-      ? new IntersectionObserver(entries => batch(() => {
-        for (const entry of entries) if (entry.isIntersecting) pending.get(entry.target)?.();
-      }), margin)
-      : new ResizeObserver(entries => batch(() => {
-        for (const entry of entries) if (entry.contentRect.height) pending.get(entry.target)?.();
-      }));
-    for (const element of pending.keys()) observer.observe(element);
-    onCleanup(() => observer?.disconnect());
-  }));
-  function prepareRow(element: HTMLButtonElement, mount: () => void) {
+  // Observe the fixed list row, not its title: a fold can lay out hundreds of
+  // titles at once, even though only the first screen needs interactive menus.
+  const margin = { rootMargin: "240px", scrollMargin: "240px" };
+  const observer = new IntersectionObserver(entries => batch(() => {
+    for (const entry of entries) if (entry.isIntersecting) pending.get(entry.target)?.();
+  }), margin);
+  onCleanup(() => observer.disconnect());
+  function prepareRow(element: HTMLDivElement, mount: () => void) {
     function stop() {
-      observer?.unobserve(element);
+      observer.unobserve(element);
       pending.delete(element);
     }
     pending.set(element, () => { stop(); mount(); });
-    observer?.observe(element);
+    observer.observe(element);
     onCleanup(stop);
   }
   createEffect(on(() => visited() && props.active && props.ready, visible => {
@@ -178,6 +170,8 @@ export function Issues(props: PlanningProps & {
     }
 
     const row = <div class="issue-row" data-issue-id={id} data-child={nested() || undefined}
+      ref={el => { if (!prepared()) prepareRow(el, () => setPrepared(true)); }}
+      data-pending-menus={!prepared() || undefined}
       data-status={issue().status}>
       <span class="issue-key">{key}</span>
       <Show when={prepared()}>
@@ -187,8 +181,7 @@ export function Issues(props: PlanningProps & {
         }} />
       </Show>
       <button type="button" class="issue-open inventory-row"
-        ref={el => { if (!prepared()) prepareRow(el, () => setPrepared(true)); }}
-        onFocus={event => pending.get(event.currentTarget)?.()}
+        onFocus={() => pending.get(row)?.()}
         aria-label={`Open issue ${title()}`} onClick={() => props.openIssue(id)}>
         <span class="issue-name inventory-title" ref={textHint}>{title()}</span>
         <Show when={!branch()}>{renderMetadata()}</Show>

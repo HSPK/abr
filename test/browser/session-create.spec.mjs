@@ -3,8 +3,8 @@ import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, MACHINE, OTHER_MACHINE } from "./fixtures.mjs";
 import { openMachine, openSidebar, openLaunchDialog } from "./panels.mjs";
 
-async function setup(page, request) {
-  const response = await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: {} });
+async function setup(page, request, data = {}) {
+  const response = await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
   expect(response.ok()).toBe(true);
   await page.goto("/");
   await page.locator("#token").fill(TEST_TOKEN);
@@ -55,6 +55,26 @@ for (const width of [1440, 390]) test(`first message starts exactly one session 
   expect(commands[0]).toMatchObject({ kind: "prompt", text: "First message", generation: "created-session",
     sessionId: `${MACHINE}:extension:${starts[0].id}` });
   await expect(message).toHaveValue("");
+});
+
+test("first message shares the pending capability read instead of starting a second one", async ({ page, request }) => {
+  await setup(page, request);
+  const held = Promise.withResolvers();
+  const operations = [];
+  await page.route("**/api/machines/*/workspace", async route => {
+    const { operation } = route.request().postDataJSON();
+    if (operation === "session-capabilities" || operation === "session-open") operations.push(operation);
+    if (operation === "session-capabilities") await held.promise;
+    await route.continue();
+  });
+  try {
+    await page.locator("#session-add").click();
+    await expect.poll(() => operations).toEqual(["session-capabilities"]);
+    await page.locator("#message").fill("Launch now");
+    await page.locator("#send").click();
+    await expect(page.locator("#message")).not.toBeEditable();
+  } finally { held.resolve(); }
+  await expect.poll(() => operations).toEqual(["session-capabilities", "session-open"]);
 });
 
 test("first message keeps images after rejection and uses the saved Herdr launcher", async ({ page, request }) => {
@@ -183,9 +203,10 @@ test.describe("touch draft", () => {
 
 test("first message applies draft model and queue only to the registered session", async ({ page, request }) => {
   await setup(page, request);
-  const commands = [];
+  const commands = [], receipts = [];
   page.on("request", r => {
     if (r.method() === "POST" && r.url().endsWith("/api/commands")) commands.push(r.postDataJSON());
+    if (r.method() === "GET" && r.url().includes("/api/commands/")) receipts.push(r.url());
   });
   await page.locator("#session-add").click();
   await page.locator("#input-mode").click();
@@ -201,8 +222,30 @@ test("first message applies draft model and queue only to the registered session
   await page.locator("#send").click();
   await expect.poll(() => commands.length).toBe(2);
   expect(commands[0]).toMatchObject({ generation: "created-session", kind: "slash", text: "/model gpt-fixture" });
+  expect(receipts.some(url => url.endsWith(commands[0].id))).toBe(false);
   expect(commands[1]).toMatchObject({ sessionId: commands[0].sessionId, generation: "created-session",
     kind: "prompt", text: "Use this model", mode: "enqueue" });
+});
+
+test("a slow launch setting falls back to the exact receipt without repeating the command", async ({ page, request }) => {
+  await setup(page, request, { deferCommands: true });
+  const commands = [];
+  page.on("request", r => {
+    if (r.method() === "POST" && r.url().endsWith("/api/commands")) commands.push(r.postDataJSON());
+  });
+  await page.locator("#session-add").click();
+  await page.locator("#model-settings").click();
+  await page.locator(".model-option").filter({ hasText: "Fixture model" }).click();
+  await page.getByRole("button", { name: "Use model" }).click();
+  await page.locator("#message").fill("Wait for the setting");
+  const queued = page.waitForResponse(r => r.url().endsWith("/api/commands") && r.status() === 202);
+  await page.locator("#send").click();
+  const { result } = await (await queued).json();
+  expect(commands).toMatchObject([{ id: result.commandId, kind: "slash" }]);
+  expect((await request.post(`${CONTROL_URL}/command-result`, { headers: { authorization: `Bearer ${TEST_TOKEN}` },
+    data: { commandId: result.commandId, status: "completed" } })).ok()).toBe(true);
+  await expect.poll(() => commands).toMatchObject([{ id: result.commandId },
+    { kind: "prompt", text: "Wait for the setting", sessionId: result.sessionId, generation: result.generation }]);
 });
 
 test("first message remains a draft if model confirmation overlaps a failed sign-out", async ({ page, request }) => {

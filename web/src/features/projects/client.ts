@@ -1,6 +1,6 @@
 import { createSignal } from "solid-js";
 import { projectKey } from "../../../../src/protocol/favorites.ts";
-import { projectSchema, type Project, type ProjectTarget } from "../../../../src/protocol/projects.ts";
+import { issueSessionReceiptSchema, projectSchema, type IssueSessionLink, type Project, type ProjectTarget } from "../../../../src/protocol/projects.ts";
 import { RequestFailure, failureMessage, type Request } from "../../shared/request.ts";
 import { BoundedCache, estimatedBytes } from "../timeline/state.ts";
 import type { PlanningProps } from "./plan.ts";
@@ -59,6 +59,21 @@ export function createProjectRequest(request: Request, disconnect: (message: str
   }
   return Object.assign(send, {
     prepare, open, cancelPreparation,
+    async linkIssueSession(link: IssueSessionLink) {
+      const version = epoch;
+      try {
+        const result = await request("/api/project/issue-session", { method: "POST", body: link });
+        if (version !== epoch) throw new RequestFailure("cancelled");
+        const receipt = issueSessionReceiptSchema.safeParse(result);
+        if (!receipt.success || receipt.data.issueId !== link.issueId || receipt.data.sessionId !== link.sessionId ||
+            receipt.data.generation !== link.generation ||
+            projectKey(receipt.data.machineId, receipt.data.cwd) !== projectKey(link.machineId, link.cwd))
+          throw new RequestFailure("protocol");
+      } catch (error) {
+        if (error instanceof RequestFailure && error.kind === "auth") disconnect(failureMessage(error));
+        throw error;
+      }
+    },
     // Sidebar edits to the open project must join its optimistic write queue.
     bindPlan(id: string, planning: PlanEditor) {
       setEditor({ id, planning });

@@ -1,9 +1,7 @@
 import { marked } from "marked";
 import { effectiveMilestone, issueKey, type Project, type ProjectIssue, type ProjectTarget } from "../../../../src/protocol/projects.ts";
 import { imageToken } from "../../../../extensions/copilot/message-images.mjs";
-import { RequestFailure } from "../../shared/request.ts";
-import type { ProjectRequest } from "./client.ts";
-import { issueIndex, recordActivity, updateIssue } from "./issues-model.ts";
+import { issueIndex } from "./issues-model.ts";
 
 export interface IssueLaunch extends ProjectTarget {
   issueId: number;
@@ -60,22 +58,4 @@ export function issueTask(project: Project, issue: ProjectIssue): IssueLaunch {
   const body = issueMessage(issue.description, images?.map(image => imageToken(image.name)) ?? []);
   const draft = [`Work on abr issue ${key}: ${issue.title}`, context.join("\n"), body].filter(Boolean).join("\n\n");
   return { machineId, cwd, issueId: issue.id, title, draft, images };
-}
-
-/** Only rebase the new link, never a snapshot of the issue that opened the dialog. */
-export async function linkIssueSession(target: ProjectTarget & { issueId: number }, sessionId: string, request: ProjectRequest, current: () => boolean) {
-  const { machineId, cwd, issueId } = target;
-  for (let attempt = 0; attempt < 3 && current(); attempt++) {
-    const project = await request({ machineId, cwd });
-    const plan = project.plan, issue = plan?.issues.find(item => item.id === issueId);
-    if (!plan || !issue || !current()) throw new RequestFailure("cancelled");
-    if (issue.sessionIds.includes(sessionId)) return project;
-    if (issue.sessionIds.length >= 64) throw new RequestFailure("cancelled");
-    const next = updateIssue(plan, recordActivity({ ...issue, sessionIds: [...issue.sessionIds, sessionId] }, "Started linked session"));
-    try {
-      return await request({ machineId, cwd }, { ...project, plan: next });
-    } catch (error) {
-      if (!(error instanceof RequestFailure && error.status === 409) || attempt === 2) throw error;
-    }
-  }
 }

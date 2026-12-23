@@ -1,4 +1,4 @@
-import { sessionStatus, sourceLabels, readablePath, currentModelName, summarize, type Session } from "../domain/model.ts";
+import { sessionIndicator, sessionStatus, sourceLabels, readablePath, currentModelName, summarize, type Session } from "../domain/model.ts";
 import { setView, updateRows, view, type SessionRow, type UIState } from "./state.ts";
 import { draftKey, restoreDraft, type RuntimeState } from "./runtime-state.ts";
 import type { ImageDrafts } from "../features/composer/images.ts";
@@ -47,6 +47,21 @@ export class RegistryRenderer {
   private ageTimer?: ReturnType<typeof setTimeout>;
 
   clear() { this.inventory = undefined; this.machineLabels.clear(); this.tags = []; clearTimeout(this.ageTimer); }
+
+  readStatus(session: Session) {
+    const { label: status, tone: statusTone } = sessionStatus(session);
+    const matches = (row: { id: string; generation: string }) => row.id === session.id && row.generation === session.generation;
+    batch(() => {
+      const rows = unwrap(view);
+      const all = rows.inventorySessions.findIndex(matches), sidebar = rows.registry.sessions.findIndex(matches);
+      const project = rows.projectSessions.findIndex(matches);
+      if (all >= 0) setView("inventorySessions", all, { status, statusTone });
+      if (sidebar >= 0) setView("registry", "sessions", sidebar, { status, statusTone });
+      if (project >= 0) setView("projectSessions", project, { status, statusTone });
+      if (rows.selectedId === session.id && rows.target.generation === session.generation)
+        setView("target", { status, statusState: sessionIndicator({ status, statusTone }).state });
+    });
+  }
 
   draftIndicator(id: string, state: RuntimeState, ui: UIElements, images: ImageDrafts) {
     const update = (rows: SessionRow[], project: boolean) => {

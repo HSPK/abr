@@ -166,6 +166,26 @@ test("prepared versions enable conditional reads and unchanged responses preserv
   await next;
 });
 
+test("inventory deltas reuse validated rows by base position, including insertions and removals", async () => {
+  const f = fixture(), checked = [];
+  f.state.authenticated = true;
+  async function receive(data) {
+    const read = f.inventory.read(f.state.epoch, f.signal);
+    f.requests.at(-1).resolve(data);
+    return f.inventory.sessions(await read, row => { checked.push(row); return typeof row?.id === "string"; });
+  }
+  const [a, b] = await receive({ version: "v1", sessions: [{ id: "a" }, { id: "b" }] });
+  const next = await receive({ baseVersion: "v1", version: "v2", sessions: [1, { id: "c" }, 0] });
+  assert.equal(next[0], b);
+  assert.equal(next[2], a);
+  assert.deepEqual(await receive({ baseVersion: "v2", version: "v3", sessions: [1] }), [{ id: "c" }]);
+  assert.deepEqual(checked.map(row => row.id), ["a", "b", "c"]);
+  await assert.rejects(receive({ baseVersion: "v1", version: "v4", sessions: [0] }), { kind: "protocol" });
+  await receive({ version: "v5", sessions: [a] });
+  assert.equal(f.requests.at(-1).path, "/api/sessions");
+  await assert.rejects(receive({ baseVersion: "v5", version: "v6", sessions: [2] }), { kind: "protocol" });
+});
+
 test("clear, epoch changes and manual refresh discard conditional versions", async () => {
   for (const reason of ["clear", "epoch", "manual"]) {
     const f = fixture();

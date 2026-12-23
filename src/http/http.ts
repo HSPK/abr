@@ -15,6 +15,7 @@ import { projectColorMutationSchema } from "../protocol/project-colors.js";
 import { readMarkerMutationSchema } from "../protocol/read-markers.js";
 import { WebAuth, WebAuthError } from "./web-auth.js";
 import { AvatarError, GitHubAvatars, sessionAvatarLogin } from "./avatar.js";
+import { InventoryResponses } from "./inventory.js";
 import { HistorySourceError, historyBinding, historySession, type HistoryQuery, type HistoryRead } from "../history/history-source.js";
 import { validateHistoryReply } from "../history/history-rpc.js";
 import type { InteractionRead, InspectionRead } from "../sessions/session-read-rpc.js";
@@ -28,7 +29,7 @@ import { connectionDeliverySchema } from "../protocol/connection-delivery.js";
 import { userOverviewResponseSchema, userWindowResponseSchema } from "../protocol/navigation-protocol.js";
 import { PersistenceError } from "../storage/store-persistence.js";
 import { extensionReloadRequestSchema, type ExtensionReloadReply } from "../protocol/session-extension-protocol.js";
-import { projectSchema, projectTargetSchema } from "../protocol/projects.js";
+import { issueSessionLinkSchema, projectSchema, projectTargetSchema } from "../protocol/projects.js";
 import { sendFileDownload } from "./file-download.js";
 import { version } from "../shared/version.js";
 import { updateAction } from "../protocol/updates.js";
@@ -132,7 +133,11 @@ function sendResponse(response: ServerResponse, status: number, content: string 
 function json(response: ServerResponse, status: number, value: unknown, redact?: (serialized: string) => string,
   request?: IncomingMessage): void | Promise<void> {
   const serialized = JSON.stringify(value);
-  return sendResponse(response, status, redact ? redact(serialized) : serialized, {
+  return sendJson(response, status, redact ? redact(serialized) : serialized, request);
+}
+
+function sendJson(response: ServerResponse, status: number, serialized: string, request?: IncomingMessage) {
+  return sendResponse(response, status, serialized, {
     "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff",
   }, request);
 }
@@ -157,7 +162,7 @@ export interface HttpOptions {
   teamsAccounts?: () => Promise<TeamsAccounts>;
   token: string;
   store: StoreAccess;
-  submit: (command: Command) => Promise<CommandResult>;
+  submit: (command: Command, waitForReceipt?: boolean) => Promise<CommandResult>;
   historyRead?: HistoryRead;
   interactionRead?: InteractionRead;
   inspectionRead?: InspectionRead;
@@ -168,6 +173,7 @@ export interface HttpOptions {
 }
 export function createHttpService(options: HttpOptions): Server {
   const avatars = new GitHubAvatars();
+  const inventories = new InventoryResponses();
   const staticAssets = new Map<string, StaticAsset>();
   let avatarCallers = 0;
   let extensionReloadBatches = 0;
@@ -289,6 +295,15 @@ export function createHttpService(options: HttpOptions): Server {
       }
       return json(response, 200, options.updates.status(), redact);
     }
+    if (options.web && url.pathname === "/api/project/issue-session" && request.method === "POST") {
+      const link = issueSessionLinkSchema.safeParse(await body(request, 32768));
+      if (!link.success) throw new HttpError(400, "Invalid issue session link");
+      const session = options.store.getSession(link.data.sessionId);
+      if (!session?.connected || session.generation !== link.data.generation) throw new HttpError(409, "Session changed");
+      const saved = await options.store.linkIssueSession(link.data);
+      if (!saved) throw new HttpError(409, "Issue or session unavailable for linking");
+      return json(response, 200, { ...link.data, revision: saved.revision }, redact);
+    }
     if (options.web && url.pathname === "/api/project" && (request.method === "GET" || request.method === "PUT")) {
       const update = request.method === "PUT"
         ? projectSchema.safeParse(await readJson(request).catch(() => { throw new HttpError(400, "Invalid JSON body"); }))
@@ -309,13 +324,12 @@ export function createHttpService(options: HttpOptions): Server {
       const known = new Set(sessions.map(session => session.id));
       const annotations = Object.fromEntries(Object.entries(options.store.annotations()).filter(([id]) => known.has(id)));
       const colors = options.store.projectColors();
-      const payload = { sessions, machines: options.store.machines(), annotations, readMarkers: options.store.readMarkers(), favorites: options.store.favorites(), aliases: options.store.aliases(),
+      const metadata = { machines: options.store.machines(), annotations, readMarkers: options.store.readMarkers(), favorites: options.store.favorites(), aliases: options.store.aliases(),
         // Older tabs strictly validate every inventory record, including folder colors.
         projectColors: request.headers["x-abr-project-icons"] === "1" ? colors : colors.map(({ icon, ...color }) => color),
         ...(options.teams ? { teams: options.teams.status(), teamsConnections: options.teams.statuses?.() ?? [options.teams.status()] } : {}) };
-      const serialized = JSON.stringify(payload);
-      const version = createHash("sha256").update(redact ? redact(serialized) : serialized).digest("hex").slice(0, 24);
-      return json(response, 200, clientVersion === version ? { unchanged: true, version } : { ...payload, version }, redact, request);
+      return sendJson(response, 200, inventories.serialize(sessions, metadata, redact, clientVersion,
+        request.headers["x-abr-session-refs"] === "1"), request);
     }
     if (url.pathname === "/api/session-read-marker" && request.method === "PUT") {
       const parsed = readMarkerMutationSchema.safeParse(await body(request, 4096));
@@ -754,7 +768,7 @@ export function createHttpService(options: HttpOptions): Server {
       const input = await body(request, MAX_COMMAND_BYTES);
       const parsed = commandSchema.safeParse(input);
       if (!parsed.success) throw new HttpError(400, "Invalid command");
-      const result = await options.submit(parsed.data);
+      const result = await options.submit(parsed.data, request.headers["x-abr-wait-receipt"] === "1");
       json(response, result.status === "queued" ? 202 : 200, { result }, redact);
       return;
     }

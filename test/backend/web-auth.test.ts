@@ -317,6 +317,31 @@ test("Brotli and gzip preserve static assets and inventory while respecting enco
   }
 });
 
+test("inventory references reuse only identical redacted rows from an opted-in base", async context => {
+  const token = "5".repeat(64), { service, base } = await startIsolated(context, token);
+  const first = addFixtureSession(service, token);
+  addFixtureSession(service, token);
+  const read = async (version = "", compact = true) => {
+    const response = await fetch(`${base}/api/sessions${version && `?version=${version}`}`, {
+      headers: { ...authHeaders(token), ...(compact && { "X-Abr-Session-Refs": "1" }) },
+    });
+    const text = await response.text();
+    assert.ok(!text.includes(token));
+    return JSON.parse(text);
+  };
+  const before = await read();
+  service.store.putSession({ ...service.store.getSession(first)!, generation: "new" });
+  addFixtureSession(service, token);
+  const delta = await read(before.version);
+  assert.equal(delta.baseVersion, before.version);
+  assert.equal(delta.sessions.filter(Number.isInteger).length, 1);
+  const full = await read(before.version, false);
+  assert.equal(delta.version, full.version);
+  assert.deepEqual(delta.sessions.map((row: unknown) => typeof row === "number" ? before.sessions[row] : row), full.sessions);
+  assert.deepEqual(await read("unknown"), full);
+  assert.deepEqual(await read(delta.version), { unchanged: true, version: delta.version });
+});
+
 test("session inventory versions hash redacted payloads and skip unchanged authenticated responses", async context => {
   const token = "4".repeat(64), { service, base } = await startIsolated(context, token);
   const sessionId = addFixtureSession(service, token), cookie = await login(base, token);

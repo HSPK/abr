@@ -2,7 +2,7 @@ import { readMarkersSchema, readMarkerSchema, type ReadMarker, type ReadMarkerMu
 import type { Session } from "../../../../src/protocol.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { failureMessage, RequestFailure, type Request } from "../../shared/request.ts";
-import type { RuntimeState, SessionTarget } from "../../app/runtime-state.ts";
+import type { NamedSession, RuntimeState, SessionTarget } from "../../app/runtime-state.ts";
 import { unreadResponse } from "../../domain/response-read-state.ts";
 
 type Intent = Omit<ReadMarkerMutation, "revision">;
@@ -10,7 +10,7 @@ interface Pending { desired: Intent }
 const initial: ReadMarker = { revision: 0, responseId: null, manualUnread: false };
 
 export function createReadMarkers(context: {
-  state: RuntimeState; request: Request; render(): void; sync(): void; notify(message: string): void; disconnect(message: string): void;
+  state: RuntimeState; request: Request; render(session: NamedSession): void; sync(): void; notify(message: string): void; disconnect(message: string): void;
 }) {
   const saved = new Map<string, ReadMarker>(), pending = new Map<string, Pending>();
   const failed = new Map<string, string>();
@@ -36,7 +36,10 @@ export function createReadMarkers(context: {
     if (!session) return;
     // Persist in-progress responses even when neither inventory flag changes.
     const next = status(session);
-    if (session.manualUnread !== next.manualUnread || session.unread !== next.unread) context.render();
+    if (session.manualUnread === next.manualUnread && session.unread === next.unread) return;
+    // Only the local projection changes. Read state never affects filtering or order.
+    Object.assign(session, next);
+    context.render(session);
   }
   async function send(id: string, entry: Pending, revision: number) {
     try {

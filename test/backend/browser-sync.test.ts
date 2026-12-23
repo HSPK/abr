@@ -420,6 +420,16 @@ test("history and project edits wake promptly, share a 50ms burst window and dis
     context.mock.timers.tick(1);
     assert.deepEqual(socket.frames.splice(0), [{ ...EVENTS, projects: true }]);
 
+    now += 100;
+    store.putSession(session());
+    context.mock.timers.tick(8);
+    assert.deepEqual(socket.frames.splice(0), [SESSIONS]);
+    store.putSession(session("session-b"));
+    context.mock.timers.tick(49);
+    assert.deepEqual(socket.frames, []);
+    context.mock.timers.tick(1);
+    assert.deepEqual(socket.frames.splice(0), [SESSIONS]);
+
     socket.bufferedAmount = 64 * 1024;
     store.addEvent(event());
     context.mock.timers.tick(50);

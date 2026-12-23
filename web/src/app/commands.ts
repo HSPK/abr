@@ -11,7 +11,7 @@ import { RequestFailure, failureMessage } from "../shared/request.ts";
 import { commandId, supportsSecureIds } from "../shared/command-id.ts";
 import type { SyncChange } from "../shared/connection.ts";
 import type { TimelineController } from "../features/timeline/controller.ts";
-import type { ImageDrafts } from "../features/composer/images.ts";
+import { supportsImages, type ImageDrafts } from "../features/composer/images.ts";
 import { MAX_PENDING_INPUT_BYTES } from "../../../extensions/copilot/image-input.mjs";
 import { postCommand, readCommandReceipt, rejectedCommand, unconfirmedCommandMessage } from "./command-response.ts";
 interface CommandContext {
@@ -73,7 +73,19 @@ export function createCommands(context: CommandContext) {
     const selected = state.selection?.id === record.command.sessionId && state.selection.generation === record.command.generation;
     const restoreInput = status === "rejected" && !record.preserveDraft && record.clearedVersion === state.inputVersion && record.command.kind !== "interrupt" &&
       selected && !ui.message.value && !images.has({ id: record.command.sessionId, generation: record.command.generation });
-    timeline.outbox.update(record.command.id, status, result, !restoreInput && record.command.kind === "prompt" && Boolean(record.command.model));
+    let keepRejected = !restoreInput && record.command.kind === "prompt" && Boolean(record.command.model);
+    if (record.origin === "issue-launch" && record.command.kind === "prompt" && status === "rejected") {
+      const { sessionId: id, generation, text, mode, attachments } = record.command;
+      const target = { id, generation }, key = draftKey(target);
+      if (state.selection?.id !== id && !state.drafts.has(key) && !images.has(target) &&
+          state.sessions.some(row => row.id === id && row.generation === generation)) {
+        state.drafts.set(key, { text, mode });
+        images.restore(target, attachments);
+        renderDraftIndicator(id);
+      } else keepRejected = true;
+      notify("The first message was rejected. Review it in the new session.");
+    }
+    timeline.outbox.update(record.command.id, status, result, keepRejected);
     context.onCommand?.(record, result);
     if (record.origin === "message-edit" && previousStatus !== status && status === "rejected") {
       notify(`Edited message was not delivered: ${safe(result.error ?? "Copilot rejected it.")}. Nothing was resent.`);
@@ -174,6 +186,52 @@ export function createCommands(context: CommandContext) {
     timeline.schedulePaint();
   }
 
+  async function deliver(record: PendingCommand, epoch: number) {
+    const background = record.origin === "issue-launch";
+    try {
+      const result = await postCommand(request, record.command);
+      if (epoch !== state.epoch) return;
+      updateCommand(record, result.status, result);
+      if (background && result.status === "delivery_unknown") notify("First message delivery unconfirmed. Nothing was resent.");
+    } catch (error) {
+      if (epoch !== state.epoch) return;
+      if (error instanceof RequestFailure && error.kind === "auth") { disconnect(failureMessage(error)); return; }
+      const rejected = rejectedCommand(error);
+      updateCommand(record, rejected ? "rejected" : "delivery_unknown", { error: failureMessage(error) });
+      if (!rejected) {
+        if (!background) { notice("action-error"); notice("command-feedback"); }
+        receiptReadFailed = true;
+        notify(unconfirmedCommandMessage(error));
+      } else if (!background) notice("action-error", failureMessage(error));
+      if (error instanceof RequestFailure && error.status === 409) refreshBinding();
+    }
+  }
+
+  // The composer may already contain a follow-up, even for this same session.
+  function sendBackground(session: NamedSession, draft: SessionTarget & { text: string; queued?: boolean }) {
+    if (modelChangePending(state, session) || !timeline.outbox.canAdd(draft.text)) return false;
+    const attachments = images.attachments(draft, draft.text);
+    if (attachments?.length && !supportsImages(session)) return false;
+    const modes = session.capabilities.input?.modes;
+    const mode = draft.queued ? "enqueue" : modes?.includes("immediate") ? "immediate" : "auto";
+    if (modes && !modes.includes(mode)) return false;
+    const command: Command = { id: commandId(), sessionId: session.id, generation: session.generation, kind: "prompt",
+      text: draft.text, ...(modes ? { mode } : {}), ...(attachments?.length ? { attachments } : {}) };
+    const record = pendingCommand(command, { origin: "issue-launch" });
+    if (pendingInputBytes(state.pendingCommands, record) > MAX_PENDING_INPUT_BYTES) return false;
+    const epoch = state.epoch;
+    state.pendingCommands.set(command.id, record);
+    if (timeline.session?.id === session.id && timeline.session.generation === session.generation) {
+      timeline.outbox.add(command, session, timeline.liveCursor, timeline.historyEpoch, timeline.live.newest);
+      timeline.schedulePaint();
+    } else timeline.outbox.add(command, session);
+    images.take(draft);
+    void deliver(record, epoch).finally(() => {
+      if (epoch === state.epoch) requestSync({ sessions: true, commands: true }, 0);
+    });
+    return true;
+  }
+
   async function sendCommand(kind: ComposerCommand["kind"], expected?: SessionTarget, modelCommand?: string) {
     const session = confirmedTarget();
     const text = modelCommand ?? (kind === "interrupt" ? "" : ui.message.value);
@@ -232,20 +290,7 @@ export function createCommands(context: CommandContext) {
         input.update(); storeDraft(); layout.resizeComposer();
         timeline.showOutgoing();
       }
-      const result = await postCommand(request, command);
-      if (epoch !== state.epoch) return;
-      updateCommand(record, result.status, result);
-    } catch (error) {
-      if (epoch !== state.epoch) return;
-      if (error instanceof RequestFailure && error.kind === "auth") { disconnect(failureMessage(error)); return; }
-      const rejected = rejectedCommand(error);
-      if (record) updateCommand(record, rejected ? "rejected" : "delivery_unknown", { error: failureMessage(error) });
-      if (!rejected) {
-        notice("action-error"); notice("command-feedback");
-        receiptReadFailed = true;
-        notify(unconfirmedCommandMessage(error));
-      } else notice("action-error", failureMessage(error));
-      if (error instanceof RequestFailure && error.status === 409) refreshBinding();
+      await deliver(record, epoch);
     } finally {
       if (epoch === state.epoch) {
         if (kind === "slash" && !preserveDraft && record && record.status !== "rejected") {
@@ -266,6 +311,6 @@ export function createCommands(context: CommandContext) {
     }
   }
 
-  return { updateCommand, refreshCommands, dismissCommand, sendCommand, settleDeferredModel,
+  return { updateCommand, refreshCommands, dismissCommand, sendCommand, sendBackground, settleDeferredModel,
     submitModel: (text: string, target: SessionTarget) => sendCommand("slash", target, text) };
 }
