@@ -860,7 +860,7 @@ test("issue property highlights hug their values without moving adjacent control
   await expect(start).toHaveCSS("background-color", expanded);
   await page.mouse.move(column.x + column.width - 5, before.y);
   await page.mouse.up();
-  expect((await assign.boundingBox()).x).toBeGreaterThan(before.x);
+  expect((await assign.boundingBox()).x).toBe(before.x);
   await expect(assign).toHaveCSS("background-color", idle);
   await assign.hover();
   await expect(assign).toHaveCSS("background-color", hover);
@@ -1919,9 +1919,13 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     const status = await dialog.locator("#issue-status").boundingBox();
     const title = await dialog.locator("#issue-title").boundingBox();
     const agent = dialog.getByRole("region", { name: "Issue agent" });
-    await expect(agent.getByText("Agent", { exact: true })).toBeVisible();
+    const agents = agent.getByRole("heading", { name: "Agents" });
+    await expect(agents).toBeVisible();
+    await expect(agents.locator("svg")).toHaveCount(0);
     await expect(agent.getByLabel("Assign session")).toBeInViewport({ ratio: 1 });
     await expect(agent.getByLabel("Start session")).toBeInViewport({ ratio: 1 });
+    const label = await agents.boundingBox();
+    expect((await agent.getByLabel("Assign session").boundingBox()).y).toBeGreaterThanOrEqual(label.y + label.height);
     const row = await agent.boundingBox();
     expect(row.y + row.height).toBeLessThan(status.y);
     await expect(dialog.getByRole("button", { name: "Properties", exact: true })).toHaveCount(0);
@@ -1930,7 +1934,10 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
       expect(status.y).toBeLessThan(description.y);
     } else {
       expect(row.x).toBeGreaterThan(title.x + title.width);
-      expect(row.y + row.height / 2).toBeCloseTo(title.y + title.height / 2, 0);
+      expect(label.y + label.height / 2).toBeCloseTo(title.y + title.height / 2, 0);
+      const properties = await dialog.getByRole("heading", { name: "Properties" }).boundingBox();
+      expect(properties.x).toBe(label.x);
+      expect(properties.y).toBeGreaterThan(row.y + row.height);
       expect(status.x).toBeGreaterThan(description.x + description.width);
       expect((await dialog.locator(".issue-activity").boundingBox()).x).toBeCloseTo(description.x, 0);
     }
@@ -3521,8 +3528,11 @@ test.describe("project phone", () => {
     expect(name).toEqual(key);
     const title = panel.locator("#issue-title");
     expect(await title.evaluate(el => el.scrollHeight <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight)))).toBe(true);
-    const pairs = [["#issue-status", "#issue-priority"], [".issue-session-label", ".issue-session-pill"],
-      [".project-due", "#issue-parent"], [".issue-labels", "#issue-milestone"]];
+    const agents = await panel.getByRole("heading", { name: "Agents" }).boundingBox();
+    const pill = await panel.locator(".issue-session-pill").boundingBox();
+    expect(pill.y).toBeGreaterThanOrEqual(agents.y + agents.height);
+    expect(pill.y + pill.height).toBeLessThan((await panel.locator("#issue-status").boundingBox()).y);
+    const pairs = [["#issue-status", "#issue-priority"], [".project-due", "#issue-parent"], [".issue-labels", "#issue-milestone"]];
     for (const [left, right] of pairs) {
       const a = await panel.locator(`.issue-properties ${left}`).boundingBox();
       const b = await panel.locator(`.issue-properties ${right}`).boundingBox();

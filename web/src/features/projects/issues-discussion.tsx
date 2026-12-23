@@ -114,7 +114,7 @@ export function IssueSessions(props: { planning: PlanningProps; issue: ProjectIs
     </div>;
   }
   return <section class="issue-sessions" aria-label="Issue agent">
-    <span class="issue-session-label"><Icon name="agents" />Agent</span>
+    <h3>Agents</h3>
     <Show keyed when={assigned()}>{SessionLink}</Show>
     <div ref={management.ref} class="issue-session-options fold-body" inert={!!assigned() && !manage()}>
       <For each={visibleIds().slice(1)}>{SessionLink}</For>
