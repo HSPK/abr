@@ -10,6 +10,8 @@ import { startServer } from "../../dist/server.js";
 import { AbrClient } from "../../dist/client.js";
 import { sessionKey, type Command } from "../../dist/protocol.js";
 import { ClaudeDelivery } from "../../dist/claude/delivery.js";
+import { receiptDeadline } from "../../dist/sessions/commands.js";
+import { StopChecks, StopWindows } from "../../dist/sessions/stop-window.js";
 import { BridgeStore } from "../../dist/storage/store.js";
 import { RuntimeStore } from "../../dist/storage/runtime-store.js";
 import { setToolDetailCapture } from "../../dist/shared/config.js";
@@ -69,6 +71,7 @@ test("concurrent Claude permission claims have one winner and survive reopening 
 
 test("Claude queue drains beyond the delivery window, prioritizes stop, and never retries lost receipts", async context => {
   context.mock.timers.enable({ apis: ["Date"], now: 1 });
+  context.mock.method(performance, "now", () => Date.now());
   const queue = new ClaudeDelivery();
   const target = { sessionId: "fixture", generation: "g" };
   const prompts = Array.from({ length: 40 }, (_, i) => ({ ...target, kind: "prompt", id: randomUUID(), text: `Q${i}`, mode: "enqueue" } as const));
@@ -103,6 +106,7 @@ test("Claude queue drains beyond the delivery window, prioritizes stop, and neve
 
 test("Claude never dispatches an expired stop after a full delivery window frees up", async context => {
   context.mock.timers.enable({ apis: ["Date"], now: 1 });
+  context.mock.method(performance, "now", () => Date.now());
   const queue = new ClaudeDelivery();
   const active: string[] = [];
   const requests = Array.from({ length: 33 }, () => queue.submit({
@@ -119,6 +123,7 @@ test("Claude never dispatches an expired stop after a full delivery window frees
 
 test("Claude does not restart the Stop deadline when the command reaches its adapter", async context => {
   context.mock.timers.enable({ apis: ["Date"], now: 1 });
+  context.mock.method(performance, "now", () => Date.now());
   const queue = new ClaudeDelivery();
   const result = queue.submit({ kind: "interrupt", id: randomUUID(), generation: "g", sessionId: "s" },
     "same-turn", undefined, Date.now() + 500);
@@ -127,8 +132,53 @@ test("Claude does not restart the Stop deadline when the command reaches its ada
   assert.equal((await result).status, "rejected");
 });
 
+test("Claude Stop deducts transit and confirmation time across unrelated clocks, and rejects unverifiable frames", async context => {
+  const command = { kind: "interrupt" as const, id: randomUUID(), sessionId: "s", generation: "g" };
+  let now = 100_000;
+  context.mock.method(performance, "now", () => now);
+  const server = new StopWindows();
+  const frame = { type: "command" as const, command, ...server.issue(command, receiptDeadline(command, "claude")!) };
+  const daemon = new StopChecks(check => {
+    const sent = now;
+    now = 103_500; // Server receives the check 3.5s after it sent Stop.
+    const remaining = server.remaining(check);
+    now = sent + 800;
+    daemon.finish(check.id, remaining);
+    return true;
+  });
+  now = 101_000; // 3s in transit, daemon clock 2s behind.
+  assert.equal(await daemon.check({ type: "command", command }), 0);
+  assert.equal(await daemon.check({ ...frame, stopDeadline: undefined }), 0);
+  assert.equal(await daemon.check({ ...frame, stopDeadline: frame.stopDeadline + 2000 }), 0);
+  now = 101_000;
+  const deadline = await daemon.check(frame);
+  assert.equal(deadline, 127_500);
+  const queue = new ClaudeDelivery();
+  const result = queue.submit(command, "same-turn", undefined, deadline);
+  now = 129_000; // T+31s; adding a fresh local deadline would still allow this Stop.
+  assert.equal(queue.take("same-turn", []), undefined);
+  assert.equal((await result).status, "rejected");
+  assert.equal(await daemon.check(frame), 0, "a replay cannot renew the window");
+});
+
+test("Claude Stop cannot use a delayed confirmation or a disconnected check", async context => {
+  let now = 1000;
+  context.mock.method(performance, "now", () => now);
+  const command = { kind: "interrupt" as const, id: randomUUID(), sessionId: "s", generation: "g" };
+  const frame = { type: "command" as const, command, stopCheck: true as const, stopDeadline: 500_000 };
+  const daemon = new StopChecks(() => true);
+  const delayed = daemon.check(frame);
+  now += 1500;
+  daemon.finish(command.id, 1000);
+  assert.equal(await delayed, 0);
+  const disconnected = daemon.check(frame);
+  daemon.close();
+  assert.equal(await disconnected, 0);
+});
+
 test("Claude legacy polls and disappearing active fields cannot strand a queued prompt", async context => {
   context.mock.timers.enable({ apis: ["Date"], now: 1 });
+  context.mock.method(performance, "now", () => Date.now());
   for (const previouslyActive of [false, true]) {
     const queue = new ClaudeDelivery();
     const requests = Array.from({ length: 9 }, () => queue.submit({
@@ -279,6 +329,60 @@ test("Claude Mod → daemon → server: exact delivery, bounded native sync and 
     const search = await client.readHistory(session, { operation: "search", options: { q: "/compact focus" } });
     assert.ok("events" in search && Array.isArray(search.events));
     assert.deepEqual(search.events.map(entry => entry.sequence), [2]);
+  });
+  await context.test("Claude command offsets always refer to the same visible text in both directions", async () => {
+    const envelope = (args: string) => `<command-name>/compact</command-name>
+            <command-message>compact</command-message>
+            <command-args>${args}</command-args>`;
+    for (const size of [32759, 32760, 33000, 34000, 35000, 98500]) {
+      const args = "a".repeat(32758) + (size > 35000 ? "😀" : "") + "b".repeat(size - 32759) + "Z";
+      const text = `/compact ${args}`, raw = envelope(args);
+      await writeFile(transcript, line("user", raw) + line("user", [{ type: "text", text: raw }]));
+      const page = await open();
+      assert.equal(page.events.events.length, 2);
+      for (const row of page.events.events) {
+        assert.equal(row.event.data.fullContentLength, text.length);
+        assert.equal(row.event.data.content, text.slice(0, 2048));
+        let offset: number | undefined = 0, joined = "";
+        const read = async (at: number) => {
+          const reply = await client.readHistory(session, { operation: "event", eventId: row.event.id, sequence: row.sequence,
+            historyEpoch: page.historyEpoch, offset: at });
+          assert.ok("event" in reply);
+          const data = reply.event.data;
+          assert.equal(data.fullContentLength, text.length);
+          assert.equal(data.contentOffset, at);
+          assert.doesNotMatch(String(data.content), /[\uD800-\uDFFF]/u);
+          return data;
+        };
+        let last = 0;
+        while (offset !== undefined) {
+          last = offset;
+          const data = await read(offset);
+          joined += data.content;
+          offset = data.nextContentOffset as number | undefined;
+        }
+        assert.ok(joined === text);
+        offset = last;
+        joined = "";
+        while (offset !== undefined) {
+          const data = await read(offset);
+          joined = data.content + joined;
+          offset = data.previousContentOffset as number | undefined;
+        }
+        assert.ok(joined === text);
+      }
+      await post("poll", poll);
+    }
+    const search = await client.readHistory(session, { operation: "search", options: { q: "bbbZ" } });
+    assert.ok("events" in search && Array.isArray(search.events) && search.events.length === 2);
+    assert.doesNotMatch(JSON.stringify(search.events), /command-args/);
+    const markup = await client.readHistory(session, { operation: "search", options: { q: "command-name" } });
+    assert.ok("events" in markup && Array.isArray(markup.events) && !markup.events.length);
+    const malformed = envelope("x".repeat(35000) + "<tag>");
+    await writeFile(transcript, line("user", malformed));
+    const literal = await open();
+    assert.equal(literal.events.events[0]?.event.data.fullContentLength, malformed.length);
+    assert.equal(literal.events.events[0]?.event.data.content, malformed.slice(0, 2048));
   });
   const target = { sessionId, generation: session.generation };
   await context.test("only exact public inline user images can be read and no bytes appear in inventory", async () => {

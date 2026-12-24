@@ -139,6 +139,9 @@ test("a queued Claude prompt outlives the ordinary deadline but not its daemon c
   const socket = await daemon(context, base, machineId, [target]);
   const client = new AbrClient(base, TOKEN);
   const status = async (id: string) => (await service.store.commandReceipt(id))?.result.status;
+  await assert.rejects(client.interrupt(target), /confirm Claude Stop timing/);
+  socket.send(JSON.stringify({ type: "snapshot", machineId, sessions: [target], stopCheck: true }));
+  await contact(socket);
   const frames: ReturnType<typeof wireSchema.parse>[] = [];
   socket.on("message", data => frames.push(wireSchema.parse(JSON.parse(String(data)))));
   context.mock.timers.enable({ apis: ["setTimeout"] });
@@ -149,7 +152,7 @@ test("a queued Claude prompt outlives the ordinary deadline but not its daemon c
   await until(async () => frames.length, n => n === 2);
   const [queued, stop] = frames;
   assert.ok(queued?.type === "command" && queued.stopDeadline === undefined);
-  assert.ok(stop?.type === "command" && stop.stopDeadline && stop.stopDeadline > Date.now());
+  assert.ok(stop?.type === "command" && stop.stopCheck && stop.stopDeadline);
   await until(() => status(interrupt.commandId), value => value === "delivery_unknown");
   assert.equal(await status(prompt.commandId), "queued");
   socket.send(JSON.stringify({ type: "result", result: { ...prompt, status: "accepted" } }));

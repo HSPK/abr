@@ -9,13 +9,11 @@ import { imageCountLimit, MAX_PENDING_INPUT_BYTES } from "../../extensions/copil
 
 export const RECEIPT_TIMEOUT_MS = 30_000;
 
-export function receiptDeadline(command: Command, adapter: Session["adapter"], stopDeadline?: number) {
+export function receiptDeadline(command: Command, adapter: Session["adapter"]) {
   // Claude acknowledges prompts on entry, which can wait behind a running turn.
   // The Mod heartbeat and pending command IDs govern delivery instead.
   if (adapter === "claude" && command.kind === "prompt") return undefined;
-  const deadline = Date.now() + RECEIPT_TIMEOUT_MS + (command.kind === "prompt" && command.model ? promptModelWaitMs : 0);
-  return adapter === "claude" && command.kind === "interrupt" && stopDeadline !== undefined
-    ? Math.min(deadline, stopDeadline) : deadline;
+  return Math.floor(performance.now()) + RECEIPT_TIMEOUT_MS + (command.kind === "prompt" && command.model ? promptModelWaitMs : 0);
 }
 
 export function scheduleReceiptTimeout(deadline: number | undefined, timers: Set<NodeJS.Timeout>, expire: () => void) {
@@ -23,7 +21,7 @@ export function scheduleReceiptTimeout(deadline: number | undefined, timers: Set
   const timer = setTimeout(() => {
     timers.delete(timer);
     expire();
-  }, Math.max(0, deadline - Date.now()));
+  }, Math.max(0, deadline - performance.now()));
   timers.add(timer);
   return timer;
 }

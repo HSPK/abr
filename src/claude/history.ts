@@ -15,10 +15,12 @@ import type { BridgeEvent, Session } from "../protocol.js";
 import type { StoredEvent } from "../storage/store.js";
 import { ClaudeToolDetail, ToolPayload } from "./tool-detail.js";
 import { ClaudeSearchHit, TextSearch } from "./search.js";
+import { CommandProbe, commandWindow, type CommandText } from "./command-text.js";
 
 type Fields = Record<string, string>;
 type Block = {
   fields: Fields; length: number; start: number; visible: boolean;
+  command?: CommandText;
   input?: ToolPayload; content?: ToolPayload; image?: NativeImageBytes; imageBytes?: number; snippet?: string;
 };
 const fields = (): Fields => Object.create(null) as Fields;
@@ -44,6 +46,7 @@ class Records {
   private padding = "";
   private images = 0;
   private search: TextSearch | undefined;
+  private command: CommandProbe | undefined;
 
   constructor(private readonly emit: (row: Fields, blocks: Block[]) => void, private readonly segment?: Segment,
     private readonly toolId?: string, private readonly image?: Extract<HistoryQuery, { operation: "image" }>,
@@ -110,6 +113,8 @@ class Records {
           scope === "block" && ["type", "name", "tool_use_id", "id"].includes(this.key) ? 256 :
           scope === "message" && this.key === "content" || scope === "block" && this.key === "text" ? segmentSize + overlap : 0;
         this.search = this.limit > 256 ? this.newSearch?.() : undefined;
+        this.command = this.limit > 256 && (scope === "message" || this.blocks.length === 1)
+          ? new CommandProbe(overlap / 2) : undefined;
         if (this.limit > 256 && this.segment) {
           if (this.segment.index === (scope === "block" ? this.blocks.length - 1 : 0)) {
             this.start = Math.max(0, this.segment.offset - overlap);
@@ -122,8 +127,11 @@ class Records {
         }
         break;
       case "stringChunk":
+        if (this.command && !this.command.add(token.value)) this.command = undefined;
         if (scope === "source" && this.key === "data") this.padding = (this.padding + token.value.slice(-2)).slice(-2);
-        this.search?.add(token.value);
+        // The ordinary projection already searches the opening segment. Do not
+        // let a match in a possible wrapper hide a later hit in the arguments.
+        this.search?.add(this.command && this.length < overlap ? token.value.slice(overlap - this.length) : token.value);
         this.binary?.consume(token.value, false);
         if (this.limit && !this.visible && /\S/.test(token.value)) this.visible = true;
         if (this.value.length < this.limit && this.length + token.value.length > this.start) {
@@ -153,6 +161,8 @@ class Records {
             block.length = this.length; block.start = this.start; block.visible = this.visible;
           }
         } else this.row[this.key] = this.value;
+        const command = this.command?.finish(this.length);
+        if (command) this.blocks.at(-1)!.command = command;
         if (this.search && this.length > Math.min(this.limit, segmentSize)) {
           const snippet = this.search.finish();
           if (snippet) this.blocks.at(-1)!.snippet = snippet;
@@ -180,10 +190,6 @@ function imageType({ fields, imageBytes }: Block) {
   return fields.type === "image" && imageBytes && imageBytes > 0 && imageBytes <= MAX_HISTORY_IMAGE_TOTAL_BYTES && fields.source_type === "base64" &&
     fields.source_media_type && historyImageTypes.includes(fields.source_media_type) ? fields.source_media_type : undefined;
 }
-
-// Claude 2.1.341 stores local commands as user text. Match its entire three-line
-// envelope, including indentation and repeated name, not tags quoted in a prompt.
-const commandEnvelope = /^<command-name>\/([\w:.-]+)<\/command-name>\r?\n {12}<command-message>\1<\/command-message>\r?\n {12}<command-args>([^<]*)<\/command-args>$/;
 
 function project(row: Fields, blocks: Block[], session: Session, generation: string, secrets: string[],
   emit: (event: BridgeEvent, image?: Block, snippet?: string) => void,
@@ -222,7 +228,8 @@ function project(row: Fields, blocks: Block[], session: Session, generation: str
       if (reserved.has(image.name)) image.name = `${image.name} (${row.uuid})`;
     }
   }
-  for (const [i, { fields: block, length, start, visible, snippet }] of blocks.entries()) {
+  for (const [i, source] of blocks.entries()) {
+    const { fields: block, length, visible, snippet } = source;
     const id = i ? `${row.uuid}:${i}` : row.uuid;
     if (block.type === "text" && visible && block.text !== undefined) {
       if (segment && segment.eventId !== id || !segment && block.text.length === 128 && length > 128) {
@@ -231,11 +238,10 @@ function project(row: Fields, blocks: Block[], session: Session, generation: str
           i === imageOwner ? selectedImage : undefined, snippet);
         continue;
       }
-      const command = row.role === "user" && blocks.length === 1 && length === block.text.length
-        ? commandEnvelope.exec(block.text) : null;
-      const text = command ? `/${command[1]}${command[2] ? ` ${command[2]}` : ""}` : block.text;
+      const command = row.role === "user" && blocks.length === 1 ? source.command : undefined;
+      const { text, start, total } = command ? commandWindow(command, block.text, source.start)
+        : { text: block.text, start: source.start, total: length };
       const offset = segment?.eventId === id ? segment.offset : 0;
-      const total = command ? text.length : length;
       if (offset >= total) throw new HistorySourceError("Message offset is outside the recorded text", 404);
       // Fixed source offsets stay reversible even when redaction changes display length.
       const boundary = (pos: number) => pos - (/[\uDC00-\uDFFF]/.test(text.charAt(pos - start)) &&
@@ -252,7 +258,7 @@ function project(row: Fields, blocks: Block[], session: Session, generation: str
         ...(clean.redacted ? { contentRedacted: true } : {}),
         ...(i === imageOwner && offset === 0 ? media : {}),
         ...(row.role === "assistant" && row.model ? { model: textSnapshot(row.model, secrets, 128).text } : {}),
-      } }, i === imageOwner ? selectedImage : undefined, snippet);
+      } }, i === imageOwner ? selectedImage : undefined, command ? snippet?.split("<", 1)[0] : snippet);
     } else if (row.role === "assistant" && block.type === "tool_use" && block.id && block.name) {
       const name = textSnapshot(block.name, secrets, 128).text;
       tools?.add(id, block.id, name, base.timestamp, blocks[i]!.input);

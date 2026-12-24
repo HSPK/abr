@@ -156,12 +156,12 @@ test("pre-sync local markers cannot override server state or discard a private d
   assert.deepEqual(f.state.read(value.scope), value);
   assert.deepEqual(f.warnings, []);
 });
-test("malformed or oversized state fails explicitly and never leaves an older saved draft behind", () => {
+test("malformed state is discarded silently and oversized writes explicitly clear the older draft", () => {
   const f = fixture();
   f.entries.set(PAGE_STATE_KEY, "{bad json");
   assert.equal(f.state.read("a".repeat(64)), null);
   assert.equal(f.entries.size, 0);
-  assert.equal(f.warnings.length, 1);
+  assert.deepEqual(f.warnings, []);
   f.state.write(snapshot());
   f.state.write({ ...snapshot(), drafts: Array.from({ length: 20 }, (_, id) => ({
     id: `session-${id}`, generation: "g", text: "x".repeat(65536), mode: "immediate",

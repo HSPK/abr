@@ -86,8 +86,12 @@ that user. A process running under the same OS account is inside that boundary.
   ID for 10 seconds (30 seconds for older Mods without ID reporting) means
   delivery is unknown, not canceled. On detach, unsent work is rejected and
   unconfirmed submissions become unknown. Neither is automatically resent.
-  Stop uses `turn.abort` only if the
-  Mod has observed the current main turn ID. No model changes, fork, launch,
+  Stop uses `turn.abort` only for the observed main turn. Remote Stop requires
+  a server and daemon that support the timing handshake. The daemon checks the
+  remaining server budget once and deducts the full check round trip using its
+  own monotonic clock. Missing, mismatched or expired timing information rejects
+  an unsent Stop. A local daemon request uses its own deadline. This does not
+  change prompt delivery or require a newer Mod. No model changes, fork, launch,
   Teams or Copilot-specific inspection.
 - Only new root `classic.PermissionRequest` hooks not already decided below
   the Mod can be answered. The exact request, generation and fingerprint are

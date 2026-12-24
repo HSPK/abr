@@ -240,6 +240,7 @@ export async function startClaude(host: NativeHost, home: string, secrets: strin
       }
       return { requests, incomplete: requests.length < b.permissions.size };
     },
+    stopTurn(sessionId) { return bindings.get(sessionId)?.info.turnId; },
     async dispatch(command, deadline) {
       const b = bindings.get(command.sessionId);
       if (!b || b.session.generation !== command.generation || Date.now() - b.lastSeen > 5000) {

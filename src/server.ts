@@ -5,6 +5,7 @@ import { RuntimeStore } from "./storage/runtime-store.js";
 import { createHttpService } from "./http/http.js";
 import { HttpError, closeServer, heartbeatSockets, listen, validateListen, type RunningService, type ServiceOptions } from "./shared/service.js";
 import { receiptDeadline, scheduleReceiptTimeout, commandResult, existingCommandAsync as existingCommand, validateTarget } from "./sessions/commands.js";
+import { StopWindows } from "./sessions/stop-window.js";
 import { authorized, parseWire, sendWire } from "./shared/transport.js";
 import { errorMessage, sessionKey, type Command, type CommandResult, type Session } from "./protocol.js";
 import { HistorySourceError, historyBinding, type HistoryRead } from "./history/history-source.js";
@@ -54,6 +55,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
   const launchInfoDaemons = new WeakSet<WebSocket>();
   const terminalDaemons = new WeakSet<WebSocket>();
   const receiptDaemons = new WeakSet<WebSocket>();
+  const stopWindows = new WeakMap<WebSocket, StopWindows>();
   const machineWorkspace = new MachineWorkspaceProxy(id => daemons.get(id), socket => workspaceDaemons.has(socket));
   const sessionsBySocket = new Map<WebSocket, string>();
   const deliveryTimers = new Set<NodeJS.Timeout>();
@@ -133,18 +135,23 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
     const session = validateTarget(store, command);
     const daemon = daemons.get(session.machineId);
     if (!daemon || daemon.readyState !== WebSocket.OPEN) throw new HttpError(409, "Machine is offline");
+    const remoteStop = session.adapter === "claude" && command.kind === "interrupt";
+    const windows = remoteStop ? stopWindows.get(daemon) : undefined;
+    if (remoteStop && !windows) throw new HttpError(409, "Update the daemon to confirm Claude Stop timing.");
     const result = commandResult(command, "queued");
     const claim = await store.claimCommand(command, result);
     if (!claim.created) return claim.result;
     try {
       const current = validateTarget(store, command);
-      if (daemons.get(current.machineId) !== daemon || daemon.readyState !== WebSocket.OPEN) throw new HttpError(409, "Machine binding changed before dispatch; nothing was sent.");
+      if (daemons.get(current.machineId) !== daemon || daemon.readyState !== WebSocket.OPEN ||
+          windows && windows !== stopWindows.get(daemon)) throw new HttpError(409, "Machine binding changed before dispatch; nothing was sent.");
     } catch (error) {
       const rejected = commandResult(command, "rejected", errorMessage(error));
       await store.setResult(rejected); return rejected;
     }
     const deadline = receiptDeadline(command, session.adapter);
     scheduleReceiptTimeout(deadline, deliveryTimers, () => {
+      windows?.expire(command.id);
       void (async () => {
         if ((await store.commandReceipt(command.id))?.result.status === "queued") {
           const unknown = commandResult(command, "delivery_unknown", "No delivery receipt arrived before the deadline; the command was not retried");
@@ -152,8 +159,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
         }
       })().catch(error => console.error(`[erga-server] receipt timeout: ${errorMessage(error)}`));
     });
-    const stopDeadline = session.adapter === "claude" && command.kind === "interrupt" ? deadline : undefined;
-    if (!sendWire(daemon, { type: "command", command, ...(stopDeadline !== undefined && { stopDeadline }) })) {
+    const window = windows && command.kind === "interrupt" && deadline !== undefined ? windows.issue(command, deadline) : undefined;
+    if (!sendWire(daemon, { type: "command", command, ...window })) {
+      windows?.expire(command.id);
       const unknown = commandResult(command, "delivery_unknown", "Machine disconnected during submission; command was not retried");
       await store.setResult(unknown);
       return unknown;
@@ -220,6 +228,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
             machineTerminals.invalidate(previous);
           }
           daemons.set(machineId, socket);
+          if (message.stopCheck) {
+            if (!stopWindows.has(socket)) stopWindows.set(socket, new StopWindows());
+          } else stopWindows.delete(socket);
           updates.register(machineId, socket, message.hostname ?? machineId, message.abrVersion);
           if (message.historyCapabilities?.userNavigation) navigationDaemons.add(socket);
           else navigationDaemons.delete(socket);
@@ -262,7 +273,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
           return;
         }
         if (!machineId || daemons.get(machineId) !== socket) throw new Error("Register a machine snapshot first");
-        if (message.type === "update-reply") {
+        if (message.type === "stop-check") {
+          const remainingMs = stopWindows.get(socket)?.remaining(message) ?? 0;
+          sendWire(socket, { type: "stop-window", id: message.id, remainingMs });
+        } else if (message.type === "update-reply") {
           updates.receive(socket, message);
         } else if (message.type === "machine-terminal-output") {
           machineTerminals.receive(socket, message);

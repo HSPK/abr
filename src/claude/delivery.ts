@@ -25,7 +25,7 @@ export class ClaudeDelivery {
     return new Promise<CommandResult>(finish => {
       const entry: Pending = { result: commandResult(command, "queued"), weight, finish,
         ...(deadline !== undefined ? { deadline } : {}),
-        ...(answer ? { observedAt: Date.now() } : { command }), ...(turnId ? { turnId } : {}) };
+        ...(answer ? { observedAt: performance.now() } : { command }), ...(turnId ? { turnId } : {}) };
       this.pending.set(command.id, entry);
       this.bytes += weight;
       answer?.();
@@ -46,7 +46,7 @@ export class ClaudeDelivery {
   }
 
   take(turnId: string | undefined, active?: string[]) {
-    const now = Date.now();
+    const now = performance.now();
     let submitted = 0;
     let next: Pending | undefined;
     for (const entry of this.pending.values()) {

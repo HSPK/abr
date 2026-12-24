@@ -9,6 +9,7 @@ export interface NativeHost {
 }
 
 export interface NativeAdapter {
+  stopTurn?(sessionId: string): string | undefined;
   close(): void | Promise<void>;
   read: HistoryRead;
   dispatch(command: Command, deadline?: number): Promise<CommandResult>;

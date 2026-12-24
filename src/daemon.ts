@@ -9,6 +9,7 @@ import { createHttpService } from "./http/http.js";
 import { InteractionProxy, InspectionProxy, type InspectionRead } from "./sessions/session-read-rpc.js";
 import type { InteractionReadRequest } from "./protocol/interaction-protocol.js";
 import { receiptDeadline, scheduleReceiptTimeout, commandResult, existingCommandAsync as existingCommand, validateTarget } from "./sessions/commands.js";
+import { StopChecks } from "./sessions/stop-window.js";
 import { loadExtensionSettings, requirePrivate } from "./shared/config.js";
 import { PersistenceError } from "./storage/store-persistence.js";
 import { NativeHistoryReader } from "./history/native-history.js";
@@ -347,18 +348,27 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     } while (true);
   }
 
-  async function submit(command: Command, stopDeadline?: number): Promise<CommandResult> {
+  async function submit(command: Command, confirmStop?: () => Promise<number>): Promise<CommandResult> {
     const duplicate = await existingCommand(store, command);
     if (duplicate) return duplicate;
     const session = validateTarget(store, command);
     const extension = extensions.get(session.id);
     const adapter = adapters.get(session.adapter);
+    const stopTurn = command.kind === "interrupt" ? adapter?.stopTurn?.(session.id) : undefined;
     if (!adapter && extension?.readyState !== WebSocket.OPEN) throw new HttpError(409, "Session adapter is offline");
     const result = commandResult(command, "queued");
     const claim = await store.claimCommand(command, result);
     if (!claim.created) return claim.result;
+    let deadline = receiptDeadline(command, session.adapter);
     try {
+      if (confirmStop && session.adapter === "claude" && command.kind === "interrupt") {
+        deadline = await confirmStop();
+        if (deadline <= performance.now()) throw new HttpError(409, "Claude Stop expired or timing unconfirmed; nothing was sent.");
+      }
       const current = validateTarget(store, command);
+      if (command.kind === "interrupt" && adapter?.stopTurn && (!stopTurn || adapter.stopTurn(session.id) !== stopTurn)) {
+        throw new HttpError(409, "Claude turn changed before Stop; nothing was sent.");
+      }
       if (stopping || historyBinding(current) !== historyBinding(session) || (adapter ? adapters.get(session.adapter) !== adapter :
           extensions.get(session.id) !== extension || extension?.readyState !== WebSocket.OPEN)) {
         throw new HttpError(409, "Session binding changed before dispatch; nothing was sent.");
@@ -366,12 +376,6 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     } catch (error) {
       const rejected = commandResult(command, "rejected", errorMessage(error));
       await publishResult(rejected); return rejected;
-    }
-    const deadline = receiptDeadline(command, session.adapter, stopDeadline);
-    if (deadline !== undefined && deadline <= Date.now()) {
-      const rejected = commandResult(command, "rejected", "Stop expired before dispatch; nothing was sent.");
-      await publishResult(rejected);
-      return rejected;
     }
     const timer = scheduleReceiptTimeout(deadline, deliveryTimers, () => {
       void (async () => {
@@ -543,6 +547,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
       maxPayload: MAX_COMMAND_BYTES, handshakeTimeout: 10000,
     });
     upstream = socket;
+    const stopChecks = new StopChecks(check => sendWire(socket, check));
     socket.on("open", () => {
       retryDelay = 500;
       const allSessions = store.sessions()
@@ -550,7 +555,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
         .sort((a, b) => Number(b.connected) - Number(a.connected));
       const base = {
         type: "snapshot" as const, machineId: options.machineId, hostname: hostname(), receiptAcknowledgements: true as const,
-        abrVersion: version,
+        abrVersion: version, stopCheck: true as const,
         historyCapabilities: { userNavigation: true as const, images: true as const },
         ...(workspace ? { workspace: true as const, workspaceVersion: 2 as const, terminalStream: true as const, fileTools: true as const, fileUploads: true as const, gitDiff: true as const, fileRevisions: true as const, backgroundSessions: true as const, forkSessions: true as const, sessionLaunchInfo: true as const } : {}),
         sessions: [] as Session[],
@@ -577,8 +582,10 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
           const pending = receiptAcks.get(socket) ?? new Set<string>();
           for (const id of message.commandIds) pending.delete(id);
           receiptAcks.set(socket, pending);
+        } else if (message.type === "stop-window") {
+          stopChecks.finish(message.id, message.remainingMs);
         } else if (message.type === "command") {
-          void submit(message.command, message.stopDeadline).then((result) => sendWire(socket, { type: "result", result }))
+          void submit(message.command, () => stopChecks.check(message)).then((result) => sendWire(socket, { type: "result", result }))
             .catch((error: unknown) => {
               const result = commandResult(message.command, error instanceof PersistenceError ? "delivery_unknown" : "rejected", errorMessage(error));
               sendWire(socket, { type: "result", result });
@@ -642,6 +649,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     });
     socket.on("error", (error) => console.error(`[erga-daemon] upstream connection: ${error.message}`));
     socket.on("close", () => {
+      stopChecks.close();
       if (upstream !== socket) return;
       workspace?.disconnectTerminals();
       upstream = undefined;
