@@ -54,7 +54,7 @@ jobs:
        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
         (!inputs.create_release || needs.release.result == 'success')))
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
       id-token: write
@@ -116,13 +116,21 @@ jobs:
               --registry="$registry/" --fetch-retries=0 --loglevel=verbose 2>&1 |
               grep --line-buffered -E '^(\+ |npm (error|verbose oidc|http fetch POST [0-9]+ https://registry.npmjs.org/))' ||
               echo "::warning::Checking the registry before concluding that publication failed."
-            for delay in 0 3 6 12 24; do
+            # Acknowledged versions can take several minutes to become publicly readable.
+            deadline=$((SECONDS + 480))
+            delay=0
+            while (( SECONDS < deadline )); do
               sleep "$delay"
               remote=$(published) && [[ "$remote" != missing ]] && break
+              delay=$((delay < 30 ? delay * 2 + 2 : 30))
             done
           fi
+          if [[ -z "$remote" || "$remote" == missing ]]; then
+            echo "::error::Could not confirm erga-cli@$VERSION in the public registry. Check npm before retrying."
+            exit 1
+          fi
           if [[ "$remote" != "$integrity" ]]; then
-            echo "::error::erga-cli@$VERSION is missing or its integrity differs from the release."
+            echo "::error::The integrity of erga-cli@$VERSION differs from the release."
             exit 1
           fi
           echo "Verified erga-cli@$VERSION on npm."
