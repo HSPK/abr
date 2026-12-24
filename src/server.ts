@@ -12,6 +12,7 @@ import { HistorySourceError, historyBinding, type HistoryRead } from "./history/
 import { BoundedHistoryReader, HistoryProxy } from "./history/history-rpc.js";
 import { WebAuth, WebAuthError } from "./http/web-auth.js";
 import { BrowserSync } from "./http/browser-sync.js";
+import { SessionPush, type PushSender } from "./http/session-push.js";
 import { InteractionProxy, InspectionProxy, type InteractionRead, type InspectionRead } from "./sessions/session-read-rpc.js";
 import { MachineWorkspaceProxy } from "./workspace/machine-workspace-rpc.js";
 import { MachineTerminalRelay } from "./workspace/machine-terminal-relay.js";
@@ -25,6 +26,7 @@ import { UpdateCoordinator } from "./updates/coordinator.js";
 import { RuntimeUpdate } from "./updates/runtime.js";
 
 export interface ServerOptions extends ServiceOptions {
+  pushSender?: PushSender;
   checkUpdates?: boolean;
   loginTokenFile?: string;
   teamsTransport?: (account?: TeamsAccountSelection) => TeamsTransport;
@@ -86,6 +88,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
       }
       return historyProxy.read(session, query);
     });
+  const push = new SessionPush(options.home, store, browserAuth, historyRead, options.pushSender);
+  store.onSessionCommitted = session => push.committed(session);
   const teamsAccounts = new TeamsAccountReader(options.teamsAccountRead);
   const teams = new TeamsConnections({ home: options.home, store, submit, historyRead, accounts: teamsAccounts, changed: () => browserSync.invalidateInventory(),
     ...(options.teamsTransport ? { transport: options.teamsTransport } : {}),
@@ -95,7 +99,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
   });
   const server = createHttpService({
     updates, checkUpdates: Boolean(options.checkUpdates),
-    token: options.token, webAuth: browserAuth, store, submit, historyRead, teams, teamsAccounts: () => teamsAccounts.read(),
+    token: options.token, webAuth: browserAuth, store, submit, historyRead, push, teams, teamsAccounts: () => teamsAccounts.read(),
     interactionRead: options.interactionRead ?? interactionProxy.read, inspectionRead: options.inspectionRead ?? inspectionProxy.read,
     workspaceCall: options.workspaceCall ?? (async (machineId, query) => {
       const daemon = daemons.get(machineId);
@@ -384,6 +388,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
   try {
     store.offline();
     await store.flush();
+    await push.restore();
     await teams.restore();
     await listen(server, options.host, options.port);
     if (options.checkUpdates) void updates.check();

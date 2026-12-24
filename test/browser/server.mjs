@@ -10,6 +10,7 @@ import { build } from "vite";
 import solid from "vite-plugin-solid";
 import { DatabaseSync } from "node:sqlite";
 import WebSocket from "ws";
+import { generateRequestDetails } from "web-push";
 import { startServer } from "../../dist/server.js";
 import { BridgeStore } from "../../dist/storage/store.js";
 import { HistorySourceError } from "../../dist/history/history-source.js";
@@ -132,7 +133,12 @@ fetch('./data.json').then(response=>response.json()).then(data=>document.getElem
     "fetch('/data.json').then(r=>r.json()).then(data=>document.getElementById('root-data').textContent=data.label);</script>" +
     "<!--" + "large report ".repeat(200000) + "--><p id='large-tail'>End of large original file</p>");
 }
+const pushes = [];
 const serviceOptions = { host: "127.0.0.1", port: Number(new URL(fixtureOrigin).port), token: TEST_TOKEN, loginTokenFile, home, teamsTransport, teamsIntervalMs: 20,
+  pushSender: async (subscription, payload, options) => {
+    generateRequestDetails(subscription, payload, options);
+    pushes.push(JSON.parse(payload));
+  },
   teamsAccountRead: async () => teamsAccounts.map((account, index) => ({
     tenant: OTHER_MACHINE, subscription: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`, ...account,
   })), historyRead: async (session, query) => {
@@ -480,10 +486,12 @@ async function reset(options = {}) {
   for (const id of [MACHINE, OTHER_MACHINE]) machineWorkspaces.set(id, await MachineWorkspace.create(join(home, `workspace-${id}`)));
   for (const id of [...sockets.keys()]) await disconnectMachine(id);
   await service.close();
+  pushes.length = 0;
+  await rm(join(home, "web-push.json"), { force: true });
   database.exec("BEGIN IMMEDIATE");
   try {
     database.exec(`DELETE FROM commands; DELETE FROM session_annotations; DELETE FROM session_read_markers; DELETE FROM favorites; DELETE FROM inventory_aliases;
-      DELETE FROM project_colors; DELETE FROM message_pins;
+      DELETE FROM project_colors; DELETE FROM message_pins; DELETE FROM inbox;
       DELETE FROM projects;
       DELETE FROM project_records;
       DELETE FROM sessions; DELETE FROM machines; COMMIT;`);
@@ -670,6 +678,11 @@ const control = createServer((request, response) => {
     for await (const chunk of request) chunks.push(chunk);
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
     if (request.url === "/reset") { inspectionSnapshots.clear(); inspectionReads.length = 0; imagePayloads.clear(); await reset(body); }
+    else if (request.url === "/pushes") {
+      await service.store.flush();
+      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(pushes));
+      return;
+    }
     else if (request.url === "/restart-server") {
       for (const id of [...sockets.keys()]) await disconnectMachine(id);
       await service.close();

@@ -17,6 +17,7 @@ function workspacePath(target: Pick<SavedPageState, "page" | "projectId" | "sele
     case "machines": return target.selectedMachine ? `/m/${shortId(target.selectedMachine)}` : "/m";
     case "connections": return target.selectedAccount ? `/c/${shortId(target.selectedAccount)}` : "/c";
     case "settings": return "/settings";
+    case "inbox": return "/inbox";
   }
 }
 
@@ -39,6 +40,7 @@ export function bindWorkspaceHistory(nav: WorkspaceNavigation, persist: () => vo
   function path() {
     if (view.page === "connections" && !view.selectedAccount && pendingAccount()) return `/c/${pendingAccount()}`;
     const base = workspacePath(view, view.selectedId);
+    if (view.page === "inbox") return base + (view.inboxArchived ? "/archive" : "") + (view.inboxItem ? `/${view.inboxItem}` : "");
     if (view.page === "project") return base + view.projectRoute;
     if (view.page === "sessions" && view.selectedId) {
       const agent = view.sessionPanel === "agents" && sessionToolsView.selectedAgent;
@@ -65,6 +67,10 @@ export function bindWorkspaceHistory(nav: WorkspaceNavigation, persist: () => vo
     setView("sidebarPreview", false);
     nav.setSidebar(false);
     if (kind === "settings") return nav.setPage("settings", false);
+    if (kind === "inbox") {
+      setView({ inboxArchived: token === "archive", inboxItem: Number(token === "archive" ? resource : token) || null });
+      return nav.setPage("inbox", false);
+    }
     if (kind === "c") {
       setView("selectedAccount", null);
       setPendingAccount(token ?? "");

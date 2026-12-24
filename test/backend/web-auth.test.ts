@@ -1,10 +1,11 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { generateVAPIDKeys } from "web-push";
 import type { Server } from "node:http";
 import WebSocket from "ws";
 import type { HistoryFixtureService as RunningService } from "./history-fixture.js";
@@ -483,6 +484,102 @@ test("browser sessions persist across server restart", async (context) => {
   assert.equal(restored.pageStateScope, cookie.pageStateScope);
   assert.notEqual(cookie.pageStateScope, cookie.value);
   assert.equal((await fetch(`${origin(service.server)}/api/sessions`, { headers: { cookie: cookieHeader(cookie.pageStateScope) } })).status, 401);
+});
+
+test("agent inbox records muted sends once across restarts and pages beyond the push cache", async context => {
+  const home = await mkdtemp(join(tmpdir(), "erga-inbox-"));
+  const token = "a".repeat(64);
+  const start = () => startServer({ host: "127.0.0.1", port: 0, token, home });
+  let service = await start();
+  context.after(async () => { await service.close(); await rm(home, { recursive: true, force: true }); });
+  const base = origin(service.server);
+  const cookie = cookieHeader((await login(base, token)).value);
+  const sessionId = addFixtureSession(service, token);
+  service.store.putSession({ ...service.store.getSession(sessionId)!, connected: true, activity: "running" });
+  const input = { id: randomUUID(), sessionId, generation: "generation", body: `Notify once ${token}` };
+  const send = () => fetch(`${base}/api/notifications/agent`, { headers: authHeaders(token), method: "POST", body: JSON.stringify(input) });
+  assert.equal((await (await send()).json()).queued, 0);
+  assert.equal((await send()).status, 200);
+  const saved = await service.store.inbox({ folder: "inbox" });
+  assert.equal(saved.items.length, 1);
+  assert.ok(!JSON.stringify(saved).includes(token));
+  assert.equal((await fetch(`${base}/api/inbox?folder=inbox`)).status, 401);
+  assert.equal((await fetch(`${base}/api/inbox`, { method: "PUT", headers: { cookie },
+    body: JSON.stringify({ sequence: 1, action: "archive" }) })).status, 403);
+  const entry = { ...input, title: "Result", createdAt: new Date().toISOString(), sessionTitle: "Agent" };
+  for (let n = 0; n < 26; n++) {
+    await Promise.all(Array.from({ length: 40 }, () => service.store.addInbox({ ...entry, id: randomUUID(), body: "Notice" })));
+  }
+  await service.close();
+  service = await start();
+  const seen = new Set<number>();
+  let before: number | undefined;
+  for (;;) {
+    const page = await service.store.inbox({ folder: "inbox", before });
+    assert.ok(page.items.length <= 40);
+    for (const row of page.items) {
+      assert.equal(row.sequence, 1041 - seen.size);
+      seen.add(row.sequence);
+    }
+    if (!page.older) break;
+    before = page.items.at(-1)!.sequence;
+  }
+  assert.equal(seen.size, 1041);
+  const newer = await service.store.inbox({ folder: "inbox", after: 1 });
+  assert.deepEqual([newer.items[0]?.sequence, newer.items.at(-1)?.sequence], [41, 2]);
+  assert.equal((await service.store.inbox({ folder: "badge" })).items.length, 0);
+});
+
+test("installed subscriptions survive restart, respect session overrides and stop on logout", async context => {
+  const home = await mkdtemp(join(tmpdir(), "erga-push-"));
+  const token = "c".repeat(64);
+  const sent: string[] = [];
+  const start = () => startServer({ host: "127.0.0.1", port: 0, token, home,
+    pushSender: async (_, payload) => sent.push(payload) });
+  let service = await start();
+  context.after(async () => { await service.close(); await rm(home, { recursive: true, force: true }); });
+  let base = origin(service.server);
+  const cookie = cookieHeader((await login(base, token)).value);
+  const path = "/api/notifications/push";
+  const read = () => fetch(base + path, { headers: { cookie } }).then(response => response.json());
+  const keys = await read();
+  assert.deepEqual(Object.keys(keys), ["publicKey"]);
+  const sessionId = "machine:extension:example";
+  const register = (requestOrigin: string, endpoint: string) => fetch(base + path, {
+    method: "PUT", headers: { cookie, origin: requestOrigin },
+    body: JSON.stringify({ preferences: { enabled: false, overrides: [[sessionId, true]] },
+      subscription: { endpoint, keys: { p256dh: generateVAPIDKeys().publicKey, auth: randomBytes(16).toString("base64url") } } }),
+  });
+  const endpoint = "https://web.push.apple.com/fixture";
+  assert.equal((await register("https://other.example", endpoint)).status, 403);
+  assert.equal((await register(base, "https://unrelated.example/")).status, 400);
+  assert.equal((await register(base, endpoint)).status, 200);
+  if (process.platform !== "win32") assert.equal((await stat(join(home, "web-push.json"))).mode & 0o777, 0o600);
+  await service.close();
+  service = await start();
+  base = origin(service.server);
+  assert.deepEqual(await read(), keys);
+  const publish = async (id: string, response: string) => {
+    service.store.putSession({ id, machineId: "machine", nativeSessionId: id.split(":").at(-1)!, generation: "first",
+      adapter: "extension", title: "Private session", cwd: "/tmp", connected: true, activity: "idle",
+      capabilities: { read: true, prompt: true, interrupt: false, terminal: false }, updatedAt: new Date().toISOString(),
+      lastResponse: { id: response, completed: true } });
+    await service.store.flush();
+  };
+  await publish(sessionId, "history");
+  await publish("machine:extension:other", "history");
+  await publish("machine:extension:other", "muted");
+  assert.equal(sent.length, 0);
+  await publish(sessionId, "new");
+  await publish(sessionId, "new");
+  assert.equal(sent.length, 1);
+  const url = `${base}${path}?key=${JSON.parse(sent[0]!).key}`;
+  const other = cookieHeader((await login(base, token)).value);
+  assert.equal((await fetch(url, { headers: { cookie: other } })).status, 404);
+  assert.deepEqual(await (await fetch(url, { headers: { cookie } })).json(), { title: "Private session" });
+  assert.equal((await fetch(`${base}/api/auth/logout`, { method: "POST", headers: { cookie, origin: base } })).status, 200);
+  await publish(sessionId, "after-logout");
+  assert.equal(sent.length, 1);
 });
 
 test("expiration, revocation and token rotation invalidate browser sessions", async (context) => {

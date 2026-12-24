@@ -4,7 +4,8 @@ import { open } from "node:fs/promises";
 import { basename } from "node:path";
 import { Option, type Command } from "commander";
 import { z } from "zod";
-import { commandMetadataSchema, commandSchema, resultSchema, sessionAnnotationsSchema, historyQuerySchema } from "../protocol.js";
+import { commandMetadataSchema, commandSchema, resultSchema, sessionAnnotationsSchema, historyQuerySchema, sessionKey } from "../protocol.js";
+import { loadConfig } from "../shared/config.js";
 import { inspectionKindSchema } from "../protocol/session-inspection-protocol.js";
 import { interactionResponseSchema } from "../protocol/interaction-protocol.js";
 import { inputSyntax, promptInput } from "../shared/session-input.js";
@@ -26,6 +27,23 @@ function pagination(command: Command, maximum: number) {
 }
 
 export function registerSessionToolsCommands(group: Command, clientFor: ClientFactory) {
+  group.command("notify").description("Save an Inbox message and push it to devices set to Agent notifications only")
+    .argument("<message>", "Notification body (up to 1024 characters)")
+    .option("--title <text>", "Override the issue or session title (up to 160 characters)")
+    .option("--session <id>", "Exact session ID when outside Copilot")
+    .option("--json", "Output JSON")
+    .action(async (body: string, _options, command: Command) => {
+      const options = command.optsWithGlobals<ClientOptions & { session?: string; title?: string }>();
+      if (options.local) throw new Error("Notifications require the erga server.");
+      const native = process.env.COPILOT_AGENT_SESSION_ID;
+      const id = native ? sessionKey((await loadConfig()).machineId, "extension", native) : options.session;
+      if (!id) throw new Error("Use --session with the full session ID outside Copilot.");
+      if (options.session && options.session !== id) throw new Error("Only the current session can send a notification.");
+      const client = await clientFor(options);
+      const session = (await client.sessions()).find(row => row.id === id);
+      if (!session?.connected) throw new Error("Exact session not found or offline.");
+      display("Notification", await client.notify(session, body, options.title), options.json);
+    });
   for (const kind of ["history", "messages", "search"] as const) {
     const command = group.command(kind).description(kind === "search" ? "Search native history (one page)" : `Read native ${kind} (one page)`)
       .argument("<session>", "Session ID or unique match").option("--json", "Output JSON");

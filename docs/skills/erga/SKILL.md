@@ -1,6 +1,6 @@
 ---
 name: erga
-description: Use erga for project overview, documents, planning, milestones, issue work and progress updates, including “Work on erga issue” and legacy “Work on abr issue” drafts. Also use for erga sessions, agent handoffs, remote workspaces and Teams. Not for GitHub Issues.
+description: Use erga for project overview, documents, planning, milestones, issue work and progress updates, including “Work on erga issue” and legacy “Work on abr issue” drafts. Also use for erga sessions, conditional agent notifications, agent handoffs, remote workspaces and Teams. Not for GitHub Issues.
 ---
 
 # erga
@@ -116,6 +116,24 @@ erga issue create "…" --machine "$machineId" --cwd "$projectPath" --milestone 
 erga issue update <key> --machine "$machineId" --cwd "$projectPath" --parent <parent> --session <full-session-id> --json
 erga project note "Shipped …; next …" --machine "$machineId" --cwd "$projectPath" --health "On track" --json
 ```
+
+## Notify the user
+
+When the user requests an erga notification, check the requested condition
+against the actual result. Only when it holds, run this once in the current
+Copilot session:
+
+```sh
+erga session notify "Short result and any action needed" --title "Optional title" --json
+```
+
+Omit `--title` for the issue or session title. Use the user’s language, no
+signature, secrets or private reasoning. Outside Copilot, use `--session`
+with the verified full ID of the current session. Every accepted send is saved
+in the shared Inbox, even when muted. Only devices set to **Agent notifications
+only** for that session receive a push. `recorded` confirms storage; `queued` counts push submissions,
+not confirmed delivery. Do not retry an uncertain delivery or use `session send`
+as a substitute. This does not schedule monitoring or change preferences.
 
 ## Coordinate sessions
 

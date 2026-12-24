@@ -12,6 +12,7 @@ export interface GlobalSessionResult {
 }
 
 export interface ApplicationActions {
+  inbox: ReturnType<typeof import("../features/inbox/controller.ts").createInbox>;
   openProject(id: string, issueId?: number): void;
   setProjectColor(input: import("../../../src/protocol/project-colors.ts").ProjectColorMutation): Promise<void>;
   setMessagePinned(pin: import("../features/timeline/message-pins.ts").MessagePin, pinned: boolean): void;

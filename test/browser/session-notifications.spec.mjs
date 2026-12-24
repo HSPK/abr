@@ -1,4 +1,6 @@
 import { test, expect } from "@playwright/test";
+import { randomBytes, randomUUID } from "node:crypto";
+import { generateVAPIDKeys } from "web-push";
 import { CONTROL_URL, DOCS, expandSessionProjects, MACHINE, PAYMENTS, TEST_TOKEN } from "./fixtures.mjs";
 import { expectMenuSpacing, openWorkspaceControls } from "./panels.mjs";
 
@@ -11,6 +13,11 @@ async function control(request, action, data = {}) {
 }
 async function reply(request, id, response, completed = true) {
   await control(request, "session", { id, patch: { activity: completed ? "idle" : "running", lastResponse: { id: response, completed } } });
+}
+async function finalMessage(request, id, content) {
+  await control(request, "events", { id, data: { phase: "final_answer", content } });
+  const result = await request.get(`/api/sessions/${encodeURIComponent(id)}/bootstrap?limit=8`, { headers });
+  return (await result.json()).events.events.at(-1).event.id;
 }
 async function login(page) {
   await page.context().addInitScript(() => {
@@ -38,6 +45,91 @@ async function login(page) {
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
 }
 test.beforeEach(async ({ request }) => control(request, "reset"));
+
+async function install(page) {
+  const subscription = { endpoint: "https://web.push.apple.com/fixture",
+    keys: { auth: randomBytes(16).toString("base64url"), p256dh: generateVAPIDKeys().publicKey } };
+  await page.addInitScript(subscription => {
+    Object.defineProperty(navigator, "standalone", { value: true });
+    PushManager.prototype.getSubscription = async () => null;
+    PushManager.prototype.subscribe = async options => {
+      if (!options.userVisibleOnly || options.applicationServerKey.byteLength !== 65) throw new Error("Invalid subscription");
+      return { toJSON: () => subscription };
+    };
+  }, subscription);
+}
+
+test("agent-only mode accepts a custom title or the default, not automatic completions or muted sends", async ({ page, request }) => {
+  await install(page);
+  await login(page);
+  const pushes = async () => (await request.get(`${CONTROL_URL}/pushes`, { headers })).json();
+  const send = (title, generation = "generation-1") => request.post("/api/notifications/agent", {
+    headers, data: { id: randomUUID(), sessionId: DOCS, generation, title, body: "Two tests failed" },
+  });
+  const mode = async name => {
+    await card(page, DOCS).click({ button: "right" });
+    const saved = page.waitForResponse(response => response.url().endsWith("/api/notifications/push") &&
+      ["PUT", "DELETE"].includes(response.request().method()));
+    await page.getByRole("menuitem", { name, exact: true }).click();
+    expect((await saved).ok()).toBe(true);
+  };
+  await mode("Agent notifications only");
+  await reply(request, DOCS, "ordinary");
+  expect(await pushes()).toHaveLength(0);
+  expect((await send("Stale", "wrong")).status()).toBe(409);
+  for (const title of ["Build failed", undefined]) {
+    expect(await (await send(title)).json()).toMatchObject({ queued: 1 });
+    const { key } = (await pushes()).at(-1);
+    const details = await page.request.get(`/api/notifications/push?key=${key}`);
+    expect(await details.json()).toEqual({ title: title ?? "Documentation build", body: "Two tests failed" });
+  }
+  await mode("Notify on completion");
+  expect(await (await send("Not in agent mode")).json()).toMatchObject({ queued: 0 });
+  await reply(request, DOCS, "automatic");
+  expect(await pushes()).toHaveLength(3);
+  await mode("Mute notifications");
+  expect(await (await send("Muted")).json()).toMatchObject({ queued: 0 });
+});
+
+test("installed app delivers a completion through the worker without an open erga page", async ({ page, context, request, baseURL }) => {
+  const messages = async () => (await request.get(`${CONTROL_URL}/pushes`, { headers })).json();
+  await install(page);
+  const cdp = await context.newCDPSession(page);
+  let registrationId;
+  cdp.on("ServiceWorker.workerRegistrationUpdated", ({ registrations }) => {
+    for (const item of registrations) if (item.scopeURL === `${baseURL}/`) registrationId = item.registrationId;
+  });
+  await cdp.send("ServiceWorker.enable");
+  await login(page);
+  await openWorkspaceControls(page);
+  await setting(page).click();
+  await expect(setting(page)).toBeChecked();
+  const worker = context.serviceWorkers()[0];
+  await worker.evaluate(() => {
+    self.notices = [];
+    self.registration.showNotification = async (title, options) => self.notices.push({ title, ...options });
+  });
+  await page.goto("about:blank");
+  const response = await finalMessage(request, DOCS, "Updated the documentation.\nFrom ABR");
+  await reply(request, DOCS, response, false);
+  expect(await messages()).toHaveLength(0);
+  await reply(request, DOCS, response);
+  await expect.poll(messages).toHaveLength(1);
+  const [payload] = await messages();
+  expect(Object.keys(payload).sort()).toEqual(["key", "tag", "token"]);
+  await cdp.send("ServiceWorker.deliverPushMessage", { origin: baseURL, registrationId, data: JSON.stringify(payload) });
+  await expect.poll(() => worker.evaluate(() => self.notices)).toMatchObject([{
+    title: "Documentation build", body: "Updated the documentation.", tag: payload.tag,
+  }]);
+  await page.goto("/");
+  await expandSessionProjects(page);
+  await openWorkspaceControls(page);
+  await expect(setting(page)).toBeChecked();
+  await setting(page).click();
+  await expect(setting(page)).not.toBeChecked();
+  await reply(request, DOCS, "disabled");
+  expect(await messages()).toHaveLength(1);
+});
 
 test("session notifications use the browser default, respect muting and never replay existing replies", async ({ page, request }, info) => {
   await login(page);
@@ -86,9 +178,9 @@ test.describe("phone", () => {
     await card(page, PAYMENTS).tap();
     const menu = page.getByRole("button", { name: "Session actions", exact: true });
     await menu.tap();
-    await expectMenuSpacing(page.getByRole("menuitem").filter({ hasText: /^(Star|Enable notifications)$/ }));
+    await expectMenuSpacing(page.getByRole("menuitem").filter({ hasText: /^(Star|Notify on completion)$/ }));
     await page.screenshot({ path: info.outputPath("session-menu.png"), fullPage: true });
-    await page.getByRole("menuitem", { name: "Enable notifications" }).tap();
+    await page.getByRole("menuitem", { name: "Notify on completion" }).tap();
     await openWorkspaceControls(page);
     await expect(setting(page)).not.toBeChecked();
     await page.locator("#settings-page").getByRole("button", { name: "Sessions", exact: true }).tap();
@@ -98,12 +190,14 @@ test.describe("phone", () => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
     await reply(request, DOCS, "off");
-    await reply(request, PAYMENTS, "finished");
-    await expect.poll(() => notices(page)).toMatchObject([{ title: issue.title, body: "Check retries. Keep refunds intact." }]);
+    const response = await finalMessage(request, PAYMENTS, "Retries fixed.\nRefunds verified.");
+    await control(request, "events", { id: PAYMENTS, data: { agentId: "child", content: "Child reply" } });
+    await reply(request, PAYMENTS, response);
+    await expect.poll(() => notices(page)).toMatchObject([{ title: issue.title, body: "Retries fixed. Refunds verified." }]);
   });
 });
 
-test("completion is shared across tabs and a delayed issue lookup cannot notify after sign-out", async ({ page, request }) => {
+test("completion is shared across tabs and a delayed preview cannot notify after sign-out", async ({ page, request }) => {
   await login(page);
   const other = await page.context().newPage();
   await other.goto("/");
@@ -118,7 +212,7 @@ test("completion is shared across tabs and a delayed issue lookup cannot notify 
   expect(initial.length + (await notices(other)).length).toBe(1);
   await other.close();
   const held = Promise.withResolvers();
-  await page.route("**/api/project?*payments-api", route => held.resolve(route));
+  await page.route("**/api/notifications/preview", route => held.resolve(route));
   await reply(request, PAYMENTS, "late");
   const route = await held.promise;
   await page.locator("#disconnect").click();

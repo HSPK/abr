@@ -47,7 +47,7 @@ export const pageStateSchema = z.object({
   sessionPanel: panelKind.optional(),
   sessionPanelWidth: panelWidth.optional(),
   sessionPanelSide: panelSide.optional(),
-  page: z.enum(["sessions", "focus", "project", "machines", "connections", "settings"])
+  page: z.enum(["sessions", "focus", "project", "machines", "connections", "settings", "inbox"])
     .transform(page => page === "focus" ? "sessions" : page),
   projectId: z.string().max(26000).optional(),
   openIssueWindows: z.array(target.extend({

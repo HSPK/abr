@@ -2,6 +2,30 @@ import { isWorkspacePath } from "../src/shared/workspace-path.js";
 declare const self: ServiceWorkerGlobalScope;
 const worker = self;
 const STATIC_CACHE = "abr-static-v1";
+worker.addEventListener("push", event => {
+  event.waitUntil((async () => {
+    let title = "New notification", body = "", token = "", tag = "";
+    try {
+      const data = event.data?.json();
+      if (/^[\w-]{8}$/.test(data?.token) && /^erga:[\w-]{8}:[\w-]{8}$/.test(data?.tag) &&
+          /^[a-f0-9-]{36}$/.test(data?.key)) {
+        token = data.token;
+        tag = data.tag;
+        const result = await fetch(`/api/notifications/push?key=${data.key}`, {
+          mode: "same-origin", credentials: "same-origin", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(2000),
+        });
+        if (result.ok) {
+          const details = await result.json();
+          if (typeof details.title === "string" && details.title) {
+            title = details.title;
+            body = typeof details.body === "string" ? details.body : "";
+          }
+        }
+      }
+    } catch { /* iOS requires a visible notification even if erga is unreachable. */ }
+    await worker.registration.showNotification(title, { body, tag, data: { token } });
+  })());
+});
 worker.addEventListener("notificationclick", event => {
   event.notification.close();
   const token = event.notification.data?.token;

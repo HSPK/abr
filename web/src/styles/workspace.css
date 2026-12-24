@@ -128,7 +128,7 @@
 .navigation-group:has(> .group-body:not([inert])) + .navigation-group { margin-top: var(--group-gap); }
 .navigation-group:has(> .group-action) { --toolbar-end: calc(var(--nav-inset) + var(--panel-header-action-size)); }
 .navigation-group > .group-action { position: absolute; top: 0; right: var(--nav-inset); color: var(--muted); }
-.sidebar-brand .icon-button:has(> .icon-search), #filter-toggle, #session-add, .plan-actions {
+.sidebar-brand .icon-button:has(> :is(.icon-search, .icon-inbox)), #filter-toggle, #session-add, .plan-actions {
   --action-hover-background: var(--toolbar-hover);
 }
 @media (hover: hover) and (pointer: fine) {
@@ -251,7 +251,7 @@
   color: var(--text);
 }
 #sidebar-trigger:not([hidden]) ~ .workspace-pages {
-  & :is(.settings-header, .project-header, .machine-detail-heading, .connection-account-heading),
+  & :is(.settings-header, .project-header, .machine-detail-heading, .connection-account-heading, .inbox-heading),
   &:not(.with-issue-agent:not(.agent-maximized)) .session-page .operation-grid:not([data-session-panel="true"][data-panel-side="left"]) .conversation-heading,
   &:not(.with-issue-agent:not(.agent-maximized)) .session-page :is([data-panel-side="left"], [data-single-panel="true"]) .session-tools-heading {
     padding-left: calc(var(--sidebar-toggle-size) + var(--panel-header-toolbar-x) + var(--sidebar-toggle-gap));

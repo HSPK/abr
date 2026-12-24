@@ -11,11 +11,22 @@ async function fixture(fetchResponse = async () => { throw new TypeError("Offlin
     clients: { claim: async () => {} },
   };
   vm.runInNewContext(await readFile(new URL("../../dist/web/sw.js", import.meta.url), "utf8"), {
-    self: worker, URL, Response, setTimeout, clearTimeout, console,
+    self: worker, URL, Response, AbortSignal, setTimeout, clearTimeout, console,
     fetch: fetchResponse, ...(cacheStorage ? { caches: cacheStorage } : {}),
   });
   return { handlers, worker };
 }
+
+test("push still shows a generic notification when the private details are unavailable", async () => {
+  const { handlers, worker } = await fixture();
+  const shown = [];
+  worker.registration = { showNotification: async (title, options) => shown.push([title, options.body, options.data.token]) };
+  const data = { key: "12345678-1234-1234-1234-123456789012", token: "abcde123", tag: "erga:abcde123:abcde456" };
+  let pending;
+  handlers.push({ data: { json: () => data }, waitUntil(value) { pending = value; } });
+  await pending;
+  assert.deepEqual(shown, [["New notification", "", data.token]]);
+});
 
 test("completion clicks focus the matching session or open its route, never an arbitrary target", async () => {
   const { handlers, worker } = await fixture();

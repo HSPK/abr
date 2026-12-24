@@ -39,6 +39,7 @@ import { RichInput, dropImageDraftMarkers } from "../features/composer/rich-inpu
 import { RegistryRenderer } from "./registry.ts";
 import { createFavorites } from "../features/sessions/favorites.ts";
 import { createSessionNotifications } from "../features/sessions/notifications.ts";
+import { createInbox } from "../features/inbox/controller.ts";
 import { BrowserPwa } from "../features/pwa/platform.ts";
 import { InventoryAliases } from "../features/sessions/inventory-aliases.tsx";
 import { createProjectColors } from "../features/sessions/project-colors.ts";
@@ -66,7 +67,8 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   const projectColors = createProjectColors({ state, request, notify, disconnect });
   const messagePins = createMessagePins({ state, request, notify, disconnect, refresh: () => requestSync({ sessions: true }, 0) });
   const projectRequest = createProjectRequest(request, disconnect, issueCreated);
-  const notifications = createSessionNotifications(state, projectRequest, notify);
+  const notifications = createSessionNotifications(state, request, notify);
+  const inbox = createInbox(request, disconnect);
   const readMarkers = createReadMarkers({ state, request, disconnect, sync: () => requestSync({ sessions: true }, 0),
     render: session => registry.readStatus(session) });
   const aliases = new InventoryAliases({ state, request, disconnect, refresh: () => { rebuildInventory(); renderSessions(); renderMachines(); renderTarget(); } });
@@ -183,10 +185,12 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
       controls();
     },
     onReady: () => {
+      inbox.refresh();
       inventoryRequest.connected(); projectRequest.cancelPreparation();
       requestSync({ sessions: true, events: true, commands: true });
       if (state.page === "project" || view.issueSidebar.active) setView("projectRefresh", n => n + 1); },
     onChange: change => {
+      if (change.inbox) inbox.refresh();
       if (change.projects) projectRequest.cancelPreparation();
       if (change.projects && (state.page === "project" || view.issueSidebar.active || view.dialogs["inspector-dialog"])) setView("projectRefresh", n => n + 1);
       if (change.events) sessionTools.notifyLiveActivity();
@@ -288,6 +292,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     prepare: () => inventoryRequest.prepare(),
     activate: scope => {
       pageState?.activate(scope);
+      notifications.activate();
       connection("Connecting"); renderAuth(); browserConnection.start();
       requestSync({ sessions: true, events: true, commands: true }, 0);
     },
@@ -329,7 +334,6 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   function setSidebar(open: boolean) {
     applySidebarState(ui, state, mobile, open, () => { layout.close(); timeline.setIndexOpen(false); });
   }
-
   function setSidebarCollapsed(collapsed: boolean) {
     layout.close();
     layout.changeViewport(() => {
@@ -348,7 +352,6 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     setView("sidebarGroups", "sessions", true);
     showSidebar();
   }
-
   function setPage(page: Page, focus = true) {
     if (state.page === page) return;
     if (activeDraft()) state.revision++;
@@ -781,7 +784,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   renderTheme();
   renderAuth();
   void restoreSession();
-  return { images, sessionTools, notify, pwa, closeSettings, projectRequest, setProjectColor: projectColors.save,
+  return { images, inbox, sessionTools, notify, pwa, closeSettings, projectRequest, setProjectColor: projectColors.save,
     setMessagePinned: messagePins.setPinned,
     updateRequest: createUpdateRequest(request, disconnect),
     openProject: pageState.openProject, openWorkspace: pageState.openWorkspace, showSidebar,

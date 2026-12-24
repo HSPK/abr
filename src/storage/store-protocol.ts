@@ -33,6 +33,9 @@ export interface ResultWriteOutcome {
   error?: { status: 503; message: string };
 }
 export interface StoreCalls {
+  addInbox: { args: Parameters<BridgeStore["addInbox"]>; result: boolean };
+  inbox: { args: Parameters<BridgeStore["inbox"]>; result: ReturnType<BridgeStore["inbox"]> };
+  changeInbox: { args: Parameters<BridgeStore["changeInbox"]>; result: boolean };
   getProject: { args: [target: ProjectTarget]; result: Project };
   syncProject: { args: Parameters<BridgeStore["syncProject"]>; result: ReturnType<BridgeStore["syncProject"]> };
   patchProject: { args: Parameters<BridgeStore["patchProject"]>; result: ReturnType<BridgeStore["patchProject"]> };
@@ -72,7 +75,7 @@ export class PendingInputError extends Error {}
 type MaybePromise<T> = T | Promise<T>;
 export type StoreAccess = Pick<BridgeStore, "getSession" | "sessions" | "sessionName" | "annotations" | "readMarkers" | "machines" | "hasMachine" | "hasProject" |
   "onChange" | "notifyHistoryChanged" | "pendingPayloadBytes" | "validBrowserSession" | "persistenceStatus" | "favorites" | "aliases" | "projectColors" | "messagePins"> & {
-  [K in "getProject" | "syncProject" | "patchProject" | "readProject" | "setProject" | "linkIssueSession" | "command" | "commandReceipt" | "addCommand" | "setResult" | "connectionDelivery" | "claimConnectionDelivery" |
+  [K in "addInbox" | "inbox" | "changeInbox" | "getProject" | "syncProject" | "patchProject" | "readProject" | "setProject" | "linkIssueSession" | "command" | "commandReceipt" | "addCommand" | "setResult" | "connectionDelivery" | "claimConnectionDelivery" |
     "settleConnectionDelivery" | "setAnnotations" | "saveBrowserSession" | "revokeBrowserSession" | "setFavorite" | "setAlias" | "setReadMarker" | "setProjectColor" | "setMessagePin"]:
     (...args: StoreCalls[K]["args"]) => MaybePromise<StoreCalls[K]["result"]>;
 };

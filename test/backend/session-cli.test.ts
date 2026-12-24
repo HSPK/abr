@@ -61,6 +61,7 @@ test("session subcommands read metadata and issue exact one-shot commands throug
   const config = await initialize(home);
   const sessions = [session("first"), session("second")];
   const commands: Command[] = [];
+  const notifications: unknown[] = [];
   const credentials: string[] = [];
   let status: CommandResult["status"] = "accepted";
   let changeBinding = false;
@@ -77,6 +78,14 @@ test("session subcommands read metadata and issue exact one-shot commands throug
       if (request.method === "GET" && request.url === "/api/sessions") {
         response.end(JSON.stringify({ sessions }));
         if (changeBinding) { sessions[0]!.generation = "generation-2"; changeBinding = false; }
+        return;
+      }
+      if (request.method === "POST" && request.url === "/api/notifications/agent") {
+        let body = "";
+        for await (const chunk of request) body += String(chunk);
+        const { id, ...notice } = JSON.parse(body);
+        notifications.push(notice);
+        response.end(JSON.stringify({ id, queued: 1 }));
         return;
       }
       if (request.method === "POST" && request.url === "/api/commands") {
@@ -168,6 +177,15 @@ test("session subcommands read metadata and issue exact one-shot commands throug
       return true;
     });
   }
+  assert.equal(commands.length, 7);
+  const current = sessions[1]!;
+  current.id = `${config.machineId}:extension:${current.nativeSessionId}`;
+  const notify = (...args: string[]) => execute(process.execPath, [cliPath, "session", "notify", "Failed", "--json", ...args], {
+    env: { ...process.env, ERGA_HOME: home, ERGA_SERVER_TOKEN: config.server.token, COPILOT_AGENT_SESSION_ID: current.nativeSessionId },
+  });
+  assert.equal(JSON.parse((await notify("--title", "Build")).stdout).queued, 1);
+  await assert.rejects(notify("--session", sessions[0]!.id), /Only the current session/);
+  assert.deepEqual(notifications, [{ sessionId: current.id, generation: current.generation, title: "Build", body: "Failed" }]);
   assert.equal(commands.length, 7);
   status = "accepted";
   const text = "/tmp/example compare with @src/app.ts";

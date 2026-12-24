@@ -424,8 +424,8 @@ export function createSessionActions(context: SessionActionsContext) {
     else if ((action === "star" || action === "unstar") && context.kind === "session") {
       void setStarred({ kind: "session", sessionId: context.id }, action === "star");
     }
-    else if ((action === "notify" || action === "mute") && context.kind === "session") {
-      void setNotifications(action === "notify", context.id).then(error => {
+    else if ((action === "notify" || action === "notify-agent" || action === "mute") && context.kind === "session") {
+      void setNotifications(action === "notify-agent" ? "agent" : action === "notify", context.id).then(error => {
         if (error && state.epoch === context.epoch) notify(error);
       });
     }

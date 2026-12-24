@@ -45,7 +45,11 @@ export class WebAuth {
     return { cookie: sessionCookie(secret, sameOrigin?.secure ?? isDirectTls(request)), expiresAt, pageStateScope: sha256Hex(`abr-page-state:${secret}`) };
   }
 
-  authenticate(request: IncomingMessage, options: { requireOrigin: boolean }): AuthenticatedWebSession {
+  active(sessionHash: string) {
+    return this.credentials.some(credential => this.store.validBrowserSession(sessionHash, credential.fingerprint));
+  }
+
+  authenticate(request: IncomingMessage, options: { requireOrigin: boolean }): AuthenticatedWebSession & { sessionHash: string } {
     const sameOrigin = this.sameOrigin(request, options.requireOrigin);
     if (request.headers.origin !== undefined && !sameOrigin) throw new WebAuthError(403, "Cross-origin request denied");
     const secret = this.sessionSecret(request);
@@ -53,14 +57,17 @@ export class WebAuth {
     const hash = hashWebSessionSecret(secret);
     for (const credential of this.credentials) {
       const session = this.store.validBrowserSession(hash, credential.fingerprint);
-      if (session) return { expiresAt: session.expiresAt, pageStateScope: sha256Hex(`abr-page-state:${secret}`) };
+      if (session) return { sessionHash: hash, expiresAt: session.expiresAt, pageStateScope: sha256Hex(`abr-page-state:${secret}`) };
     }
     throw new WebAuthError(401, "Invalid or missing browser session");
   }
 
-  async revoke(request: IncomingMessage): Promise<void> {
+  async revoke(request: IncomingMessage) {
     const secret = this.sessionSecret(request);
-    if (secret) await this.store.revokeBrowserSession(hashWebSessionSecret(secret));
+    if (!secret) return;
+    const hash = hashWebSessionSecret(secret);
+    await this.store.revokeBrowserSession(hash);
+    return hash;
   }
 
   clearCookie(request: IncomingMessage): string {

@@ -16,6 +16,7 @@ import { ContextSurface } from "./context-menu.tsx";
 import { Navigation, NavigationGroup, SidebarToggle } from "./navigation.tsx";
 import { SessionDialogs } from "../features/sessions/dialogs.tsx";
 import { SettingsPage } from "../features/settings/page.tsx";
+import { InboxPage } from "../features/inbox/page.tsx";
 import { ConnectionBrowser, ConnectionsPage } from "../features/connections/page.tsx";
 import { MachineBrowser, MachinesPage } from "../features/machines/page.tsx";
 import { ProjectPage } from "../features/projects/page.tsx";
@@ -66,6 +67,7 @@ function workspaceTitle() {
     }
     case "connections": return "Connections";
     case "settings": return "Settings";
+    case "inbox": return "Inbox";
   }
 }
 
@@ -259,6 +261,7 @@ export function App() {
           </InventorySidebar>
           <div id="workspace-pages" class="workspace-pages" classList={{ "with-issue-agent": issueAgentOpen() || !!preview() || leaving(), "agent-maximized": maximized(), "with-settings": visibleWorkspacePage() === "settings" }}>
           <SettingsPage actions={() => actions} />
+          <Show when={view.signedIn && visibleWorkspacePage() === "inbox"}><InboxPage actions={() => actions} /></Show>
           <ConnectionsPage actions={() => actions} />
           <Show keyed when={view.signedIn && visibleWorkspacePage() === "project" && view.projectId}>{id =>
             <ProjectPage id={id} app={actions} documents={documents} actions={callbacks} selectCreation={selectCreation} />

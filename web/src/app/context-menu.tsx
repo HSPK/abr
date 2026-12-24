@@ -12,7 +12,7 @@ import { createTouchDoubleTap } from "../shared/touch-double-tap.ts";
 import { favoriteKey, projectKey } from "../../../src/protocol/favorites.ts";
 import { folderColors } from "../../../src/protocol/project-colors.ts";
 import { projectAppearance } from "../features/sessions/project-colors.ts";
-import { notificationsEnabled } from "../features/sessions/notifications.ts";
+import { notificationMode } from "../features/sessions/notifications.ts";
 import { isMessagePinned } from "../features/timeline/message-pins.ts";
 
 const nativeControls = ".xterm,.cm-editor,input,textarea,select,a[href],[contenteditable]:not([contenteditable=false]),[role=combobox],[role=listbox],[aria-haspopup=listbox]";
@@ -235,8 +235,11 @@ export function ContextSurface(props: ContextSurfaceProps) {
           <Show when={sessionContext()}>{session => <>
             <ContextMenu.Item class="context-item" disabled={view.favoriteBusy.includes(favoriteKey({ kind: "session", sessionId: session().id }))}
               onSelect={() => run(session().starred ? "unstar" : "star")}><Icon name="star" />{session().starred ? "Unstar" : "Star"}</ContextMenu.Item>
-            <ContextMenu.Item class="context-item" onSelect={() => run(notificationsEnabled(session().id) ? "mute" : "notify")}>
-              <Icon name="bell" />{notificationsEnabled(session().id) ? "Mute notifications" : "Enable notifications"}
+            <ContextMenu.Item class="context-item" onSelect={() => run(notificationMode(session().id) ? "mute" : "notify")}>
+              <Icon name="bell" />{notificationMode(session().id) ? "Mute notifications" : "Notify on completion"}
+            </ContextMenu.Item>
+            <ContextMenu.Item class="context-item" onSelect={() => run(notificationMode(session().id) === "agent" ? "notify" : "notify-agent")}>
+              <Icon name="agents" />{notificationMode(session().id) === "agent" ? "Notify on completion" : "Agent notifications only"}
             </ContextMenu.Item>
           </>}</Show>
           <ContextMenu.Item class="context-item" disabled={!sessionContext()?.fork} onSelect={() => run("fork")}><Icon name="fork" />Fork session</ContextMenu.Item>

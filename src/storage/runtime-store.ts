@@ -13,8 +13,10 @@ import { messagePinMutationSchema, type MessagePinMutation, type MessagePins } f
 import type { IssueSessionLink, Project, ProjectTarget } from "../protocol/projects.js";
 import type { ProjectPatch, ProjectView } from "../protocol/project-changes.js";
 import type { ProjectRead } from "../protocol/project-context.js";
+import type { InboxChange, InboxEntry, InboxQuery } from "../protocol/inbox.js";
 
 export class RuntimeStore {
+  onSessionCommitted?: (session: Readonly<Session>) => void;
   private readonly sessionCache = new Map<string, Session>();
   private readonly machineCache = new Map<string, Machine>();
   private readonly annotationCache = new Map<string, SessionAnnotations>();
@@ -75,6 +77,13 @@ export class RuntimeStore {
     for (const listener of this.listeners) try { listener(change); } catch { console.error("[erga-store] change listener failed"); }
   }
   notifyHistoryChanged(sessionId: string) { this.changed({ type: "events", sessionId }); }
+  inbox(query: InboxQuery) { return this.persistence.call("inbox", [query]); }
+  addInbox(entry: InboxEntry) {
+    return this.persistence.call("addInbox", [entry], created => { if (created) this.changed({ type: "inbox" }); });
+  }
+  changeInbox(change: InboxChange) {
+    return this.persistence.call("changeInbox", [change], changed => { if (changed) this.changed({ type: "inbox" }); });
+  }
   getProject(target: ProjectTarget) { return this.persistence.call("getProject", [target]); }
   syncProject(target: ProjectTarget, view: ProjectView) { return this.persistence.call("syncProject", [target, view]); }
   patchProject(input: ProjectPatch) {
@@ -174,7 +183,10 @@ export class RuntimeStore {
     const changed = !isDeepStrictEqual({ ...previous, updatedAt: undefined }, { ...value, updatedAt: undefined });
     const now = Date.now();
     if (changed || now - (this.sessionContacts.get(value.id) ?? 0) >= 60000) {
-      this.persistence.observe("s:" + value.id, { kind: "session", value }, () => this.changed({ type: "sessions" }), changed);
+      this.persistence.observe("s:" + value.id, { kind: "session", value }, () => {
+        this.changed({ type: "sessions" });
+        this.onSessionCommitted?.(value);
+      }, changed);
       this.sessionContacts.set(value.id, now);
     }
     this.cache(this.sessionCache, "s:", value.id, value, size);

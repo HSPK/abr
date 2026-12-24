@@ -324,6 +324,9 @@ test("offline compaction drops duplicate bodies while preserving metadata, login
     legacy.setAnnotations(target.id, { name: "Project label", tags: ["work"], revision: 0 });
     legacy.setReadMarker({ sessionId: target.id, generation: target.generation, responseId: null, manualUnread: true, revision: 0 });
     legacy.setMessagePin({ sessionId: target.id, eventId: "bookmark", sequence: 12, pinned: true });
+    legacy.addInbox({ id: randomUUID(), sessionId: target.id, generation: target.generation, createdAt: new Date().toISOString(),
+      sessionTitle: target.title, title: "Build", body: "Review the failed step." });
+    legacy.changeInbox({ sequence: 1, action: "archive" });
     legacy.setFavorite({ kind: "project", machineId: target.machineId, cwd: target.cwd }, true);
     legacy.setAlias({ target: { kind: "machine", machineId: target.machineId }, name: "Build box", revision: 0 });
     legacy.setProjectColor({ machineId: target.machineId, cwd: target.cwd, color: "green" });
@@ -350,10 +353,11 @@ test("offline compaction drops duplicate bodies while preserving metadata, login
   for (const result of results) {
     assert.ok(result.afterBytes < result.beforeBytes / 4);
     assert.deepEqual(result.retainedRows, { sessions: 1, machines: 1, commands: 2, browser_sessions: 1, session_annotations: 1, session_read_markers: 1, connection_deliveries: 1, favorites: 2, inventory_aliases: 1,
-      project_colors: 1, projects: 0, project_records: 7, message_pins: 1, permission_claims: 1 });
+      project_colors: 1, projects: 0, project_records: 7, message_pins: 1, permission_claims: 1, inbox: 1 });
     const path = join(home, result.database);
     assert.equal((await stat(path)).mode & 0o777, 0o600);
     const current = new BridgeStore(path, { history: false });
+    assert.equal(current.inbox({ folder: "archive" }).items[0]?.body, "Review the failed step.");
     assert.equal(current.setProject(project), undefined);
     assert.deepEqual(current.getProject({ machineId: target.machineId, cwd: target.cwd }), { ...project, revision: 1 });
     assert.deepEqual(current.getSession(target.id), target);

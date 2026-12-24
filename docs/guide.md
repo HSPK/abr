@@ -315,11 +315,35 @@ confirmation on this browser, choose **Don't ask again** when confirming. Restor
 in **Settings → General → Confirm before closing a session**.
 
 **Settings → Sessions → Session completion notifications** sets the default for
-this browser (off initially). In a session’s menu, choose **Enable notifications**
-or **Mute notifications** to override it. Allow browser notifications and keep
-erga open, even in a background tab. A completed reply shows the linked issue’s
-title and description preview, or the session title if there’s no linked issue.
+this browser (off initially). In a session’s menu, choose **Notify on completion**
+or **Mute notifications** to override it. Completion notifications show the linked issue title
+(or the session title) and a preview of the agent’s final reply for that turn.
 These details may appear on your lock screen.
+
+Choose **Agent notifications only** to suppress automatic completions. Tell
+the running agent when to notify you, for example: “Only notify me if the build
+fails. Include the failing step and the reason.” When that condition occurs,
+the agent can run `erga session notify "Tests failed: payment timeout" --title "Build failed" --json`.
+The title defaults to the linked issue or session. This uses Web Push and
+does not start a prompt, monitor jobs on its own or change any device’s settings.
+`recorded` confirms the Inbox entry. `queued` counts eligible push subscriptions,
+not confirmed deliveries.
+
+Open **Inbox** beside the sidebar search icon to read all agent notifications,
+including messages sent while every device was muted. Automatic completion
+alerts are not added. Each send is saved once on the server with its original
+title and body, with no retention count limit. Open a message to mark it read,
+use the envelope to mark it unread, or archive and restore it. These states sync
+across devices. Select the session name in the detail header to open its conversation.
+
+On iPhone (iOS 16.4 or later), use Safari’s **Add to Home Screen**, then launch
+erga from its icon over HTTPS and allow notifications. Installed apps use Web Push
+even while suspended. The server needs outbound HTTPS to `web.push.apple.com`
+and stores its private VAPID keys and device subscriptions in `$ERGA_HOME/web-push.json`.
+Only encrypted identifiers go through the push service. The device fetches
+details directly from erga and shows a generic completion alert if unreachable.
+Signing out stops delivery. Ordinary browser tabs need to stay open and active
+enough to receive live updates.
 
 ## Multi-Machine & Remote Setup
 

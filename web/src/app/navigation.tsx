@@ -1,5 +1,6 @@
 import { createEffect, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { Button, Icon } from "../components/index.ts";
+import { SessionIndicator } from "../components/session-indicator.tsx";
 import { inventoryScrollEdges, toggleInventorySection } from "../components/inventory.tsx";
 import { openDialog, setView, view, type SidebarGroup } from "./state.ts";
 import type { ApplicationActions } from "./contracts.ts";
@@ -63,6 +64,13 @@ export function Navigation(props: { actions: () => ApplicationActions; children:
         hidden={view.connection.connected && !view.connection.degraded} aria-description="Reconnect to the server"
         title={view.connection.degraded ? view.connection.reason : view.connection.label}
         aria-label={view.connection.degraded ? view.connection.reason : view.connection.label}><span class="connection-light" aria-hidden="true" /></button>
+      <Button id="inbox-tab" class="button icon-button" aria-label="Inbox" aria-pressed={view.page === "inbox"}
+        aria-controls="inbox-page" onClick={() => {
+          if (props.actions().openWorkspace("inbox") && view.compact) setView("inboxItem", null);
+        }}>
+        <Icon name="inbox" />
+        <Show when={view.signedIn && props.actions().inbox.hasUnread()}><SessionIndicator state="unread" label="Unread notifications" /></Show>
+      </Button>
       <Button class="button icon-button" aria-label="Global search" aria-keyshortcuts="Meta+k Control+k"
         onClick={() => openDialog("global-search-dialog")}><Icon name="search" /></Button>
     </div>

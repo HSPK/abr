@@ -5,8 +5,8 @@ import type { ProjectColor } from "../../../src/protocol/project-colors.ts";
 import type { AgentMode } from "../../../src/protocol.ts";
 import type { IssueSidebarState } from "./page-state-storage.ts";
 
-export type WorkspacePage = "sessions" | "project" | "machines" | "connections" | "settings";
-export type SidebarGroup = Exclude<WorkspacePage, "settings" | "project">;
+export type WorkspacePage = "sessions" | "project" | "machines" | "connections" | "settings" | "inbox";
+export type SidebarGroup = Exclude<WorkspacePage, "settings" | "project" | "inbox">;
 export type SessionPanelKind = "" | "files" | "todos" | "schedules" | "tasks" | "agents" | "mcp" | "lsp" | "memory" | "skills";
 export interface CreatingSessionRow { id: string; cwd: string; machineId: string; projectAlias?: string; draftId?: string }
 export interface IssueWindow {
@@ -113,6 +113,8 @@ export interface UIState {
   wideSettings: boolean;
   settingsReturnPage: Exclude<WorkspacePage, "settings">;
   page: WorkspacePage;
+  inboxItem: number | null;
+  inboxArchived: boolean;
   projectId: string;
   projectRoute: string;
   projectRefresh: number;
@@ -174,6 +176,8 @@ function initialView(): UIState { return {
   wideSettings: false,
   settingsReturnPage: "sessions",
   page: "sessions",
+  inboxItem: null,
+  inboxArchived: false,
   sidebar: false,
   sidebarCollapsed: false,
   sidebarGroups: { sessions: true, machines: false, connections: false },

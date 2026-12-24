@@ -20,6 +20,7 @@ import { applyMessagePin, MAX_MESSAGE_PINS, messagePinMutationSchema, messagePin
 import { inventoryAliasKey, inventoryAliasSchema, inventoryAliasesSchema, type InventoryAlias } from "../protocol/inventory-aliases.js";
 import { projectColorMutationSchema, projectColorSchema, projectColorsSchema, type ProjectColorMutation } from "../protocol/project-colors.js";
 import { readMarkerSchema, type ReadMarkerMutation } from "../protocol/read-markers.js";
+import { inboxEntry, inboxItem, type InboxEntry, type InboxPage, type InboxQuery, type InboxChange } from "../protocol/inbox.js";
 import { changeIssueSession, issueLead, issueSessionLinkSchema, projectSchema, projectTargetSchema, recordActivity, type IssueSessionLink, type Project, type ProjectTarget } from "../protocol/projects.js";
 import type { ProjectRead } from "../protocol/project-context.js";
 import { mergeProject, type ProjectPatch, type ProjectView } from "../protocol/project-changes.js";
@@ -28,7 +29,7 @@ import { ProjectRecords, projectTables } from "./project-records.js";
 const LIFECYCLE_REPROJECT_TYPES = new Set(["session.shutdown", "bridge.detached", "session.title_changed"]);
 const LIFECYCLE_REPROJECT_SQL = [...LIFECYCLE_REPROJECT_TYPES].map((type) => `'${type}'`).join(",");
 const MACHINE_CONTACT_PERSIST_MS = 60000;
-export const RETAINED_TABLES = ["sessions", "machines", "commands", "permission_claims", "connection_deliveries", "browser_sessions", "store_meta", "session_annotations", "session_read_markers", "message_pins", "favorites", "inventory_aliases", "project_colors", "projects", "project_records"] as const;
+export const RETAINED_TABLES = ["sessions", "machines", "commands", "permission_claims", "connection_deliveries", "browser_sessions", "store_meta", "session_annotations", "session_read_markers", "message_pins", "favorites", "inventory_aliases", "project_colors", "projects", "project_records", "inbox"] as const;
 
 export function commandMetadata(command: Command | CommandMetadata): CommandMetadata {
   const { id, sessionId, generation, kind } = command;
@@ -165,6 +166,7 @@ export interface BrowserSession {
   expiresAt: string;
 }
 export type StoreChange =
+  | { type: "inbox" }
   | { type: "sessions" }
   | { type: "projects" }
   | { type: "events"; sessionId: string }
@@ -267,6 +269,12 @@ export class BridgeStore {
       CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS session_annotations (session_id TEXT PRIMARY KEY, body TEXT NOT NULL, revision INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS session_read_markers (session_id TEXT PRIMARY KEY, body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS inbox (
+        sequence INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, body TEXT NOT NULL,
+        unread INTEGER NOT NULL DEFAULT 1, archived INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS inbox_folder ON inbox(archived, sequence);
+      CREATE INDEX IF NOT EXISTS inbox_unread ON inbox(archived, unread);
       CREATE TABLE IF NOT EXISTS message_pins (session_id TEXT PRIMARY KEY, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS machines (id TEXT PRIMARY KEY, hostname TEXT, last_seen_at TEXT);
       INSERT OR IGNORE INTO machines(id) SELECT DISTINCT json_extract(body, '$.machineId') FROM sessions;
@@ -600,6 +608,39 @@ export class BridgeStore {
     this.run("INSERT INTO message_pins VALUES (?,?) ON CONFLICT(session_id) DO UPDATE SET body=excluded.body", sessionId, JSON.stringify(next));
     this.changed({ type: "sessions" });
     return next;
+  }
+
+  addInbox(input: InboxEntry) {
+    const entry = inboxEntry.parse(input);
+    const result = this.run("INSERT INTO inbox(id,body) VALUES (?,?) ON CONFLICT(id) DO NOTHING", entry.id, JSON.stringify(entry));
+    if (result.changes) this.changed({ type: "inbox" });
+    return !!result.changes;
+  }
+
+  inbox({ folder, before, after, selected }: InboxQuery): InboxPage {
+    const hasUnread = !!this.statement("SELECT 1 FROM inbox WHERE archived=0 AND unread=1 LIMIT 1").get();
+    if (folder === "badge") return { items: [], newer: false, older: false, hasUnread };
+    const archived = Number(folder === "archive");
+    const parse = (row: SearchRow) => inboxItem.parse({ ...JSON.parse(String(row.body)),
+      sequence: row.sequence, unread: !!row.unread, archived: !!row.archived });
+    const rows = this.statement(`SELECT * FROM inbox WHERE archived=? AND sequence ${after ? ">?" : "<?"}
+      ORDER BY sequence ${after ? "ASC" : "DESC"} LIMIT 40`).all(archived, after ?? before ?? Number.MAX_SAFE_INTEGER);
+    if (after) rows.reverse();
+    const items = rows.map(parse);
+    const focus = selected && this.statement("SELECT * FROM inbox WHERE sequence=?").get(selected);
+    const newest = items[0]?.sequence ?? ((before ?? 1) - 1);
+    const oldest = items.at(-1)?.sequence ?? ((after ?? Number.MAX_SAFE_INTEGER - 1) + 1);
+    return { items, hasUnread, selected: focus ? parse(focus) : undefined,
+      newer: !!this.statement("SELECT 1 FROM inbox WHERE archived=? AND sequence>? LIMIT 1").get(archived, newest),
+      older: !!this.statement("SELECT 1 FROM inbox WHERE archived=? AND sequence<? LIMIT 1").get(archived, oldest) };
+  }
+
+  changeInbox({ sequence, action }: InboxChange) {
+    const result = action === "archive" || action === "restore"
+      ? this.run("UPDATE inbox SET archived=?, unread=0 WHERE sequence=?", Number(action === "archive"), sequence)
+      : this.run("UPDATE inbox SET unread=? WHERE sequence=?", Number(action === "unread"), sequence);
+    if (result.changes) this.changed({ type: "inbox" });
+    return !!result.changes;
   }
 
   readMarkers() {

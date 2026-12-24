@@ -12,6 +12,7 @@ import { teamsStatusSchema, teamsCheckSchema, teamsSendSchema, teamsAccountsSche
 import { connectionDeliverySchema, type ConnectionDelivery } from "./protocol/connection-delivery.js";
 import { favoritesSchema, favoriteMutationSchema, type FavoriteTarget } from "./protocol/favorites.js";
 import { inventoryAliasesSchema } from "./protocol/inventory-aliases.js";
+import { agentNotification, agentNotificationReceipt } from "./protocol/notifications.js";
 import { projectSchema, projectTargetSchema, type Project, type ProjectTarget } from "./protocol/projects.js";
 import { blankProject, mergeProject, projectPatch, projectPatchSchema, projectSyncSchema, projectVersionSchema,
   type ProjectView } from "./protocol/project-changes.js";
@@ -99,6 +100,13 @@ export class AbrClient {
   async annotations(sessionId: string, value: z.infer<typeof sessionAnnotationsSchema>) {
     return (await this.mutate(`/api/sessions/${encodeURIComponent(sessionId)}/annotations`,
       z.object({ annotations: sessionAnnotationsSchema }), sessionAnnotationsSchema.parse(value), 15000, "PUT")).annotations;
+  }
+
+  async notify(session: Session, body: string, title?: string) {
+    const input = agentNotification.parse({ id: randomUUID(), sessionId: session.id, generation: session.generation, title, body });
+    const result = await this.mutate("/api/notifications/agent", agentNotificationReceipt, input);
+    if (result.id !== input.id) throw new Error("Notification receipt mismatch. No automatic retry.");
+    return result;
   }
 
   async favorite(target: FavoriteTarget, starred: boolean) {

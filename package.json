@@ -1,6 +1,6 @@
 {
   "name": "erga-cli",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "license": "MIT",
   "description": "A self-hosted workspace for your projects and AI agents. Track issues, follow live sessions and review changes across machines.",
   "homepage": "https://hspk.github.io/erga/",
@@ -59,6 +59,7 @@
     "commander": "^14.0.0",
     "node-pty": "^1.1.0",
     "stream-json": "^3.6.0",
+    "web-push": "^4.0.0",
     "ws": "^8.18.0",
     "zod": "^4.0.0"
   },
@@ -85,6 +86,7 @@
     "@types/node": "^22.0.0",
     "@types/papaparse": "^5.5.3",
     "@types/utif": "^3.0.6",
+    "@types/web-push": "^3.6.4",
     "@types/ws": "^8.5.0",
     "@xmldom/xmldom": "^0.9.8",
     "@xterm/addon-fit": "^0.11.0",

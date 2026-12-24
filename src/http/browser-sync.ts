@@ -7,7 +7,7 @@ const COALESCE_MS = 50;
 const FIRST_CHANGE_MS = 8;
 const MAX_BUFFERED_BYTES = 64 * 1024;
 const CLOSE_TIMEOUT_MS = 1000;
-const CHANGE_FLAGS = { sessions: 1, events: 2, commands: 4, projects: 8 } as const;
+const CHANGE_FLAGS = { sessions: 1, events: 2, commands: 4, projects: 8, inbox: 16 } as const;
 
 interface BrowserClient {
   request: IncomingMessage;
@@ -152,6 +152,7 @@ export class BrowserSync {
       this.send(socket, { type: "changed",
         sessions: Boolean(changes & CHANGE_FLAGS.sessions), events: Boolean(changes & CHANGE_FLAGS.events),
         ...(changes & CHANGE_FLAGS.projects ? { projects: true } : {}),
+        ...(changes & CHANGE_FLAGS.inbox ? { inbox: true } : {}),
         commands: Boolean(changes & CHANGE_FLAGS.commands) });
     }
   }

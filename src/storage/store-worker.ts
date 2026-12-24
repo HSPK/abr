@@ -38,6 +38,9 @@ function cancel(id: number) {
 function execute(call: StoreCall, id: number): unknown {
   const db = store!;
   switch (call.method) {
+    case "addInbox": return db.addInbox(...call.args);
+    case "inbox": return db.inbox(...call.args);
+    case "changeInbox": return db.changeInbox(...call.args);
     case "getProject": return db.getProject(...call.args);
     case "syncProject": return db.syncProject(...call.args);
     case "patchProject": return db.patchProject(...call.args);

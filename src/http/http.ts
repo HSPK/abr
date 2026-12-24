@@ -14,7 +14,10 @@ import { messagePinMutationSchema } from "../protocol/message-pins.js";
 import { inventoryAliasSchema } from "../protocol/inventory-aliases.js";
 import { projectColorMutationSchema } from "../protocol/project-colors.js";
 import { readMarkerMutationSchema } from "../protocol/read-markers.js";
+import { agentNotification, notificationTarget } from "../protocol/notifications.js";
+import { inboxChange, inboxQuery } from "../protocol/inbox.js";
 import { WebAuth, WebAuthError } from "./web-auth.js";
+import type { SessionPush } from "./session-push.js";
 import { AvatarError, GitHubAvatars, sessionAvatarLogin } from "./avatar.js";
 import { InventoryResponses } from "./inventory.js";
 import { IssueLaunches } from "./issue-launches.js";
@@ -172,6 +175,7 @@ async function body(request: IncomingMessage, maximum = 256 * 1024): Promise<unk
 }
 
 export interface HttpOptions {
+  push?: SessionPush;
   updates?: UpdateCoordinator;
   checkUpdates?: boolean;
   teams?: TeamsService;
@@ -306,15 +310,58 @@ export function createHttpService(options: HttpOptions): Server {
     }
     if (webAuth && url.pathname === "/api/auth/logout" && request.method === "POST") {
       const clear = webAuth.clearCookie(request);
-      await webAuth.revoke(request);
+      const owner = await webAuth.revoke(request);
+      if (owner) await options.push?.remove(owner).catch(() => {});
       response.setHeader("set-cookie", clear);
       json(response, 200, { authenticated: false }, redact);
       return;
     }
     const unsafe = request.method !== "GET" && request.method !== "HEAD" && request.method !== "OPTIONS";
+    if (options.push && url.pathname === "/api/notifications/agent" && request.method === "POST") {
+      if (!authorized(request, options.token)) throw new HttpError(401, "Server authorization required.");
+      const parsed = agentNotification.safeParse(await body(request, 16384));
+      if (!parsed.success) throw new HttpError(400, "Invalid agent notification.");
+      return json(response, 200, await options.push.agent(parsed.data));
+    }
+    if (webAuth && options.push && url.pathname === "/api/notifications/preview" && request.method === "POST") {
+      const { sessionHash } = webAuth.authenticate(request, { requireOrigin: true });
+      const target = notificationTarget.safeParse(await body(request, 8192));
+      if (!target.success) throw new HttpError(400, "Invalid notification target.");
+      const preview = await options.push.preview(sessionHash, target.data);
+      if (!preview) throw new HttpError(404, "Notification unavailable.");
+      return json(response, 200, preview, redact);
+    }
+    if (webAuth && options.push && url.pathname === "/api/notifications/push") {
+      const { sessionHash } = webAuth.authenticate(request, { requireOrigin: unsafe });
+      if (request.method === "GET") {
+        const key = url.searchParams.get("key");
+        if (!key) return json(response, 200, { publicKey: await options.push.publicKey() });
+        const details = await options.push.details(sessionHash, key);
+        if (!details) throw new HttpError(404, "Notification unavailable.");
+        return json(response, 200, details, redact);
+      }
+      if (request.method === "PUT") await options.push.register(sessionHash, await body(request, 128 * 1024));
+      else if (request.method === "DELETE") await options.push.remove(sessionHash);
+      else throw new HttpError(405, "Invalid notification request.");
+      return json(response, 200, { ok: true });
+    }
     if (!authorized(request, options.token)) {
       if (!webAuth) throw new HttpError(401, "Invalid or missing bearer token");
       webAuth.authenticate(request, { requireOrigin: unsafe });
+    }
+    if (options.web && url.pathname === "/api/inbox") {
+      if (request.method === "GET") {
+        const query = inboxQuery.safeParse(Object.fromEntries(url.searchParams));
+        if (!query.success) throw new HttpError(400, "Invalid inbox query.");
+        return json(response, 200, await options.store.inbox(query.data), redact, request);
+      }
+      if (request.method === "PUT") {
+        const change = inboxChange.safeParse(await body(request, 1024));
+        if (!change.success) throw new HttpError(400, "Invalid inbox action.");
+        if (!await options.store.changeInbox(change.data)) throw new HttpError(404, "Notification unavailable.");
+        return json(response, 200, { ok: true });
+      }
+      throw new HttpError(405, "Invalid inbox request.");
     }
     if (options.updates && url.pathname === "/api/updates" && (request.method === "GET" || request.method === "POST")) {
       if (request.method === "POST") {
