@@ -107,4 +107,7 @@ jobs:
             echo "erga-cli@$VERSION is already published."
             exit 0
           fi
-          npm publish "$RUNNER_TEMP/erga-cli-$VERSION.tgz" --ignore-scripts --access public --registry=https://registry.npmjs.org
+          # npm reports registry trust mismatches only at verbose level.
+          npm publish "$RUNNER_TEMP/erga-cli-$VERSION.tgz" --ignore-scripts --access public \
+            --registry=https://registry.npmjs.org/ --loglevel=verbose 2>&1 |
+            grep -E '^(\+ |npm (error|verbose oidc|http fetch POST [0-9]+ https://registry.npmjs.org/))'
