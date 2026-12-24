@@ -1,7 +1,9 @@
 {
   "name": "erga-cli",
   "version": "0.1.18",
-  "description": "Get Your Work Done. Manage projects, issues and Copilot CLI, Claude Code and Codex sessions across machines.",
+  "description": "A self-hosted workspace for GitHub Copilot CLI, Claude Code and OpenAI Codex. Manage projects, issues and agent sessions across machines.",
+  "homepage": "https://hspk.github.io/erga/",
+  "keywords": ["coding-agents", "github-copilot", "claude-code", "openai-codex", "self-hosted", "project-management"],
   "type": "module",
   "repository": {
     "type": "git",

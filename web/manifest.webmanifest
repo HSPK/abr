@@ -2,7 +2,7 @@
   "id": "/",
   "name": "erga",
   "short_name": "erga",
-  "description": "Get Your Work Done. Manage projects, issues and Copilot CLI sessions across machines.",
+  "description": "A self-hosted workspace for GitHub Copilot CLI, Claude Code and OpenAI Codex. Manage projects, issues and agent sessions across machines.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

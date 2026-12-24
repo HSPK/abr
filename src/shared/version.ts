@@ -5,3 +5,4 @@ if (!manifest || typeof manifest !== "object" || !("version" in manifest) || typ
   throw new Error("erga package version is missing");
 }
 export const version = manifest.version;
+export const description = "description" in manifest && typeof manifest.description === "string" ? manifest.description : "erga";

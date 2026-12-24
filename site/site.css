@@ -36,7 +36,7 @@ nav { gap: clamp(16px, 3vw, 38px); font-weight: 510; font-size: 14px; }
 }
 .intro { padding: clamp(50px, 6vw, 90px) 0 54px; text-align: center; }
 h1 { font-size: clamp(53px, 7.5vw, 102px); font-weight: 580; letter-spacing: -.072em; word-spacing: .035em; line-height: 1.06; }
-h1 span { white-space: nowrap; }
+h1 span, .intro p span { white-space: nowrap; }
 em {
   position: relative;
   color: var(--blue);
@@ -120,6 +120,18 @@ figcaption { margin: 26px auto 0; color: var(--muted); font-size: 15px; text-wra
 }
 h2 { max-width: 9em; font-size: clamp(38px, 4vw, 54px); line-height: 1.08; letter-spacing: -.065em; font-weight: 590; text-wrap: balance; }
 .setup p { max-width: 390px; margin-block: 20px; }
+.agent-guides { display: grid; gap: 0; max-width: 390px; }
+.agent-guides a {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-height: 48px;
+  border-block-start: 1px solid var(--rule);
+}
+.agent-guides a:last-child { border-block-end: 1px solid var(--rule); }
+.agent-guides span { color: var(--muted); font-size: 13px; }
 #start p { color: var(--muted); }
 #start a { color: var(--blue); font-weight: 520; }
 #start a:hover { text-decoration: underline; text-underline-offset: 3px; }
@@ -172,7 +184,7 @@ footer .brand { font-size: 20px; gap: 5px; }
 footer .brand span { width: 24px; height: 24px; }
 @media (max-width: 920px) {
   #start { grid-template-columns: 1fr; gap: 36px; max-width: 620px; }
-  h2, .setup p { max-width: none; }
+  h2, .setup p, .agent-guides { max-width: none; }
   .showcase { background-size: 115% 500px, auto; }
 }
 @media (max-width: 640px) {
@@ -195,8 +207,9 @@ footer .brand span { width: 24px; height: 24px; }
   picture img { aspect-ratio: 390 / 704; }
   li { padding-left: 0; }
   h3 { padding-left: 38px; }
-  code { white-space: pre-wrap; overflow-wrap: anywhere; }
   pre { padding-left: 12px; }
+  li:first-child pre { padding-right: 12px; }
+  li:first-child code { font-size: clamp(11px, 3.4vw, 13px); }
 }
 @media (forced-colors: active) {
   .switch label:has(:checked) { outline: 2px solid Highlight; }

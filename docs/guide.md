@@ -1,17 +1,19 @@
 # erga user guide
 
-[Quick start](#quick-start) · [Projects](#projects) · [Multi-machine setup](#multi-machine--remote-setup) · [CLI](#cli-reference) · [Operations](#configuration--operations) · [Updates](#releases-and-updates)
+[Quick start](#quick-start) · [Agents](#agents--roadmap) · [Projects](#projects) · [Multi-machine setup](#multi-machine--remote-setup) · [CLI](#cli-reference) · [Operations](#configuration--operations) · [Updates](#releases-and-updates)
 
-**erga** brings connected sessions into one workspace on desktop, phone and CLI.
-Agents keep running on their own machines. Copilot sessions can also connect to Teams.
+**erga** brings GitHub Copilot CLI, Claude Code and OpenAI Codex into one
+self-hosted workspace. Use a browser or the erga CLI to follow projects and
+sessions across machines. Each agent keeps running in its native environment.
 
 ## Highlights
 
 | Capability | What you get |
 | --- | --- |
 | **Multi-machine workspace** | Connect laptops, workstations, and remote servers into one view and browse sessions by project, machine, or status. |
-| **Rich conversation experience** | Smooth long-history browsing, on-demand tool inspection, Markdown table &amp; LaTeX math copy, image prompts, inline edit/rewind, and model/context switching. |
-| **Background launch &amp; fork** | Start, fork, resume, restart, and close background sessions in **tmux** or **Herdr** directly from the web UI or CLI. |
+| **Native sessions** | Browse history, inspect tool calls and send follow-ups. Available controls, including image input, queueing and approvals, depend on the agent and session. |
+| **Agent settings** | Choose a machine to see signed-in accounts, sign in through the native CLI, set a default model or configure a custom API. |
+| **Copilot launch &amp; fork** | Start, fork, resume, restart and close Copilot sessions in **tmux** or **Herdr** directly from the web UI or CLI. |
 | **Remote files &amp; terminals** | Browse, search, preview, and download files on any connected machine. Play and seek local audio and video directly in Files using your browser's supported codecs, or open a standalone web terminal when you need a shell. |
 | **Safe, no-resend delivery** | Unconfirmed prompts never silently resend or duplicate work; reconnecting or refreshing simply reloads history safely. |
 | **Scriptable CLI &amp; Teams bridge** | Automate sessions, history, launches, files, and terminals with `--json` output, or forward Copilot sessions to Microsoft Teams. |
@@ -112,9 +114,9 @@ tag with both full and compact packages via `gh`. Ordinary development pushes do
 Choose the integration for the agent running on each machine. Claude Code
 and Codex are opt-in and use local Unix sockets, not ACP.
 
-| Agent | Integration | Status |
+| Agent | Integration | Setup on the agent machine |
 | --- | --- | --- |
-| **GitHub Copilot CLI** | Official Copilot extension | **Supported now** |
+| **GitHub Copilot CLI** | Official Copilot extension | `erga ext install` |
 | **Claude Code (`claude`)** | [Official Mod API](claude-code.md) | `erga ext auto on` |
 | **OpenAI Codex (`codex`)** | [Shared App Server](codex.md) | `erga ext auto on` |
 | **Pi (`pi`)** | Agent Client Protocol (ACP) | **Planned** |
@@ -164,7 +166,9 @@ separately affects only erga launches.
 
 ## Quick Start
 
-**Requirements:** **Node.js 22.13+** (and Copilot CLI with extension support on each machine where you run Copilot sessions; a standalone server host does not need Copilot).
+**Requirements:** **Node.js 22.13+** and the CLI for each agent you use.
+Copilot requires extension support. The Claude Code and Codex integrations
+use Unix sockets on Linux or macOS. A standalone erga server needs no agent CLI.
 
 **macOS:** Use the same build and foreground commands below. Install the Xcode
 Command Line Tools if native dependencies need compiling. For updates, pull the
@@ -173,12 +177,21 @@ The service commands and automatic installer require Linux user systemd.
 
 ### 1. Install and initialize
 
-Install the [npm package](https://www.npmjs.com/package/erga-cli):
+For the automatic Claude Code and Codex integrations, use **v0.1.18 or newer**.
+Download [erga-runtime.tar.gz](https://github.com/HSPK/erga/releases/latest/download/erga-runtime.tar.gz)
+from the latest GitHub release. In the download directory, extract it into a
+new folder and link the CLI. Keep that folder in place while using the link.
 
 ```sh
-npm install -g erga-cli
-erga init
+mkdir erga-runtime &&
+cd erga-runtime &&
+tar -xzf ../erga-runtime.tar.gz &&
+npm ci --omit=dev &&
+npm link && erga init
 ```
+
+If you installed the [npm package](https://www.npmjs.com/package/erga-cli),
+check `erga --version` before continuing. GitHub Releases may be ahead of npm.
 
 Or build from source:
 
@@ -193,10 +206,6 @@ erga init
 
 > Without `npm link`, run `node dist/cli.js` instead of `erga`.
 
-For a prebuilt installation, download `erga-runtime.tar.gz` from the
-[latest release](https://github.com/HSPK/erga/releases/latest), extract it into
-an empty directory and run `npm ci --omit=dev`, `npm link`, then `erga init` there.
-
 `abr` remains a command alias. New installations use `~/.config/erga`; existing
 `~/.config/abr/config.json` installations keep their original directory, machine ID
 and credentials. `ERGA_HOME`, `ERGA_STORAGE_HOME`, `ERGA_SERVER_TOKEN` and
@@ -204,8 +213,18 @@ and credentials. `ERGA_HOME`, `ERGA_STORAGE_HOME`, `ERGA_SERVER_TOKEN` and
 
 ### 2. Connect an agent
 
-For [Claude Code](claude-code.md) or [Codex](codex.md), install the desired
-CLI and run `erga ext auto on` on that machine. For Copilot CLI:
+Choose one or both integrations on each agent machine before starting the daemon.
+
+**[Claude Code](claude-code.md) and [Codex](codex.md)** share one opt-in switch:
+
+```sh
+erga ext auto on
+```
+
+After the daemon starts, run `claude` or `codex` normally. For existing
+terminals, see [Agents & Roadmap](#agents--roadmap).
+
+**GitHub Copilot CLI** uses its own extension:
 
 ```sh
 erga ext install
@@ -221,9 +240,12 @@ Start a new Copilot session (or reload extensions in an existing session). Use `
 erga server run
 
 # Terminal 2 — Machine daemon
-# Pass --workspace-root to enable remote file browsing, terminals, and background launches
-erga daemon run --workspace-root ~/projects
+# Add --workspace-root "$HOME" for agent settings, files, terminals and Copilot launches
+erga daemon run
 ```
+
+Only enable workspace access on a trusted machine. The starting folder is
+not a sandbox: the daemon can browse files accessible to its OS user.
 
 The daemon reads and creates **Copilot** sessions under `$COPILOT_HOME/session-state` (default `~/.copilot/session-state`). To use `./session-state` instead, install the extension in that Copilot home and run:
 
@@ -488,9 +510,13 @@ erga machine terminal close <machine> <terminal-uuid>
 </details>
 
 <details>
-<summary><strong>Extension updates, Teams &amp; services</strong></summary>
+<summary><strong>Agent integrations, Teams &amp; services</strong></summary>
 
 ```sh
+# Check or enable Claude Code and Codex integration for the next daemon start
+erga ext auto
+erga ext auto on
+
 # Update the Copilot extension on each machine, then reload idle sessions in place
 erga ext update
 erga session extension reload --all --machine <machine>

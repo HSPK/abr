@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>erga — Get Your Work Done.</title>
-  <meta name="description" content="Assign issues to GitHub Copilot CLI sessions, follow work across machines and review results from your phone or desktop. Self-hosted, on your hardware.">
+  <title>erga — GitHub Copilot CLI, Claude Code and Codex in one workspace</title>
+  <meta name="description" content="Manage GitHub Copilot CLI, Claude Code and OpenAI Codex sessions across machines. Track issues and review work from your phone or desktop in a self-hosted workspace.">
   <link rel="canonical" href="https://hspk.github.io/erga/">
-  <meta property="og:title" content="erga — Get Your Work Done.">
-  <meta property="og:description" content="One self-hosted workspace for your projects and GitHub Copilot CLI sessions.">
+  <meta property="og:title" content="erga — One workspace for your coding agents">
+  <meta property="og:description" content="Connect GitHub Copilot CLI, Claude Code and OpenAI Codex across machines. Follow sessions, track issues and review results from your phone or desktop.">
   <meta property="og:image" content="https://hspk.github.io/erga/assets/issues.png">
   <meta property="og:url" content="https://hspk.github.io/erga/">
   <link rel="icon" href="assets/erga.svg" type="image/svg+xml">
@@ -28,7 +28,7 @@
     <div class="showcase">
       <section class="intro wrap" aria-labelledby="title">
         <h1 id="title">Get Your <span>Work <em>Done.</em></span></h1>
-        <p>Assign an issue to GitHub Copilot CLI. Follow the work across machines and review the result from your phone or desktop.</p>
+        <p>One self-hosted workspace for <span>GitHub Copilot CLI</span>, <span>Claude Code</span> and <span>OpenAI Codex</span>. Track issues and follow live sessions across machines from your phone or desktop.</p>
         <div class="actions">
           <a class="primary" href="#start">Get started <span aria-hidden="true">↓</span></a>
           <a href="https://github.com/HSPK/erga">View on GitHub <span aria-hidden="true">↗</span></a>
@@ -54,7 +54,7 @@
               <source media="(max-width: 640px)" srcset="assets/session-phone.png">
               <img src="assets/session.png" width="1728" height="972" loading="lazy" alt="Copilot explains the retry policy and reports results from 24 tests.">
             </picture>
-            <figcaption>Open a running session and send a follow-up without leaving the project.</figcaption>
+            <figcaption>Send a follow-up from your phone. The agent keeps running on the original machine.</figcaption>
           </figure>
           <figure id="review">
             <picture>
@@ -70,22 +70,39 @@
     <section id="start" class="wrap" aria-labelledby="start-title">
       <div class="setup">
         <h2 id="start-title">Run it on your machine.</h2>
-        <p>Start with Node.js 22.13+ and GitHub Copilot CLI with extension support. Your sessions stay on the machines where you started them.</p>
-        <a href="https://github.com/HSPK/erga/blob/main/docs/guide.md#1-install-and-initialize">Other ways to install <span aria-hidden="true">↗</span></a>
+        <p>Start with Node.js 22.13+ and your choice of CLI. Use one agent or connect all three. Each integration uses the agent’s native interface.</p>
+        <nav class="agent-guides" aria-label="Agent guides">
+          <a href="https://github.com/HSPK/erga/blob/main/docs/guide.md#2-connect-an-agent">GitHub Copilot CLI <span>Extension ↗</span></a>
+          <a href="https://github.com/HSPK/erga/blob/main/docs/claude-code.md">Claude Code <span>Mod ↗</span></a>
+          <a href="https://github.com/HSPK/erga/blob/main/docs/codex.md">OpenAI Codex <span>Shared App Server ↗</span></a>
+        </nav>
+        <p>Claude Code and Codex connect to live sessions on Linux and macOS. Background launches, forks and Microsoft Teams are available for Copilot.</p>
+        <a href="https://github.com/HSPK/erga/blob/main/docs/guide.md#agent-settings">Accounts, models and custom APIs <span aria-hidden="true">↗</span></a>
       </div>
       <ol>
         <li>
-          <h3>Install erga and its extension</h3>
-          <pre><code>npm install -g erga-cli
-erga init
-erga ext install</code></pre>
-          <p>Start a new Copilot session or reload extensions in an existing one.</p>
+          <h3>Install erga</h3>
+          <p>Download <a href="https://github.com/HSPK/erga/releases/latest/download/erga-runtime.tar.gz">erga-runtime.tar.gz</a> (v0.1.18 or newer). In the download directory, run:</p>
+          <pre><code>mkdir erga-runtime &amp;&amp;
+cd erga-runtime &amp;&amp;
+tar -xzf ../erga-runtime.tar.gz &amp;&amp;
+npm ci --omit=dev &amp;&amp;
+npm link &amp;&amp; erga init</code></pre>
+          <p>Keep the linked folder in place, or <a href="https://github.com/HSPK/erga/blob/main/docs/guide.md#1-install-and-initialize">build from source</a>.</p>
+        </li>
+        <li>
+          <h3>Connect your agents</h3>
+          <p>For Claude Code or Codex, enable both integrations:</p>
+          <pre><code>erga ext auto on</code></pre>
+          <p>For GitHub Copilot CLI, install the extension:</p>
+          <pre><code>erga ext install</code></pre>
         </li>
         <li>
           <h3>Start the server and daemon</h3>
-          <p>Run each command in a separate terminal.</p>
+          <p>Run each command in a separate terminal on the same machine.</p>
           <pre><code>erga server run</code></pre>
           <pre><code>erga daemon run</code></pre>
+          <p>Now start <strong>copilot</strong>, <strong>claude</strong> or <strong>codex</strong> in your project as usual.</p>
         </li>
         <li>
           <h3>Sign in locally</h3>

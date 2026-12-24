@@ -9,7 +9,7 @@ import { AbrClient } from "./client.js";
 import { errorMessage } from "./protocol.js";
 import { installExtension, extensionStatus, removeExtension } from "./sessions/extension.js";
 import { registerServiceCommands } from "./cli/service-cli.js";
-import { version } from "./shared/version.js";
+import { description, version } from "./shared/version.js";
 import { registerSessionCommands } from "./cli/session-cli.js";
 import { registerConnectionCommands } from "./cli/connection-cli.js";
 import { formatBytes, printFields, printJson } from "./cli/cli-output.js";
@@ -20,7 +20,7 @@ import { registerSessionLaunchCommands } from "./cli/session-launch-cli.js";
 import { registerSessionToolsCommands } from "./cli/session-tools-cli.js";
 import { registerSessionExtensionCommands } from "./cli/session-extension-cli.js";
 
-const program = new CliCommand().name("erga").description("Get Your Work Done. Manage projects, issues and Copilot CLI sessions across machines.")
+const program = new CliCommand().name("erga").description(description)
   .version(version).showHelpAfterError();
 
 program.command("init").description("Initialize configuration").option("--json", "Output JSON")
