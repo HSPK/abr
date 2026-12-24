@@ -46,6 +46,34 @@ async function decodeImage(file: File): Promise<DecodedImage> {
   }
 }
 
+function imageAttachment(file: File, blob: Blob): Promise<ImageAttachment> {
+  const stem = [...(file.name.replace(/\.[^.]*$/, "").replace(/[\u0000-\u001f\u007f/\\]/gu, "") || "image")].slice(0, 60).join("");
+  const mimeType = blob.type === "image/jpeg" ? "image/jpeg" : "image/png";
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error);
+    reader.onload = () => {
+      const url = String(reader.result);
+      resolve({ data: url.slice(url.indexOf(",") + 1), mimeType, name: `${stem}.${mimeType === "image/png" ? "png" : "jpg"}` });
+    };
+    reader.readAsDataURL(blob);
+  });
+}
+
+export async function prepareIssueImage(file: File) {
+  const decoded = await decodeImage(file);
+  try {
+    if (file.type === "image/png" || file.type === "image/jpeg") return imageAttachment(file, file);
+    const canvas = document.createElement("canvas");
+    canvas.width = decoded.width;
+    canvas.height = decoded.height;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Image processing is unavailable.");
+    context.drawImage(decoded.source, 0, 0);
+    return imageAttachment(file, await canvasBlob(canvas, "image/png"));
+  } finally { decoded.close(); }
+}
+
 export async function prepareImage(file: File, maxBytes = MAX_IMAGE_BYTES, maxEdge = MAX_IMAGE_EDGE): Promise<ImageAttachment> {
   if (!file.size) throw new Error("This image file is empty.");
   if (file.size > 50 * 1024 * 1024) throw new Error("Choose an image smaller than 50 MB.");
@@ -71,12 +99,7 @@ export async function prepareImage(file: File, maxBytes = MAX_IMAGE_BYTES, maxEd
       }
     }
     if (!result) throw new Error("This image could not be compressed enough.");
-    const bytes = new Uint8Array(await result.arrayBuffer());
-    let binary = "";
-    for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
-    const stem = [...(file.name.replace(/\.[^.]*$/, "").replace(/[\u0000-\u001f\u007f/\\]/gu, "") || "image")].slice(0, 60).join("");
-    const mimeType = result.type === "image/png" ? "image/png" : "image/jpeg";
-    const attachment: ImageAttachment = { data: btoa(binary), mimeType, name: `${stem}.${mimeType === "image/png" ? "png" : "jpg"}` };
+    const attachment = await imageAttachment(file, result);
     if (Math.max(canvas.width, canvas.height) <= 128) {
       previews.set(attachment, { full: result, thumbnail: result });
       return attachment;

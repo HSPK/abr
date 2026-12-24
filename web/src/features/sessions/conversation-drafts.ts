@@ -1,6 +1,7 @@
 import { batch, createEffect, createMemo, on, onCleanup } from "solid-js";
 import { createStore, produce, reconcile, unwrap } from "solid-js/store";
 import { promptSyntaxError } from "../../../../extensions/copilot/input.mjs";
+import { imageInputError } from "../../../../extensions/copilot/image-input.mjs";
 import { sessionKey, type AgentMode } from "../../../../src/protocol.ts";
 import { projectKey } from "../../../../src/protocol/favorites.ts";
 import { launchLabel, launchProject, pendingSessionTitle } from "../../../../src/protocol/session-names.ts";
@@ -201,6 +202,8 @@ export class ConversationDrafts {
     if (!state.authenticated || state.signingOut || view.page !== "project" ||
         projectKey(machineId, cwd) !== view.projectId || view.projectRoute !== `/i/${issueId}`) return;
     // New sends the saved issue, never private edits left in a closed composer.
+    const imageError = target.images?.length && imageInputError(target.images);
+    if (imageError) action = "edit";
     const existing = issueLaunchDraft(target, issueId, action === "edit");
     if (!existing && Object.keys(drafts).length >= MAX_PENDING_COMMANDS) return this.context.notify("Finish an existing draft first.");
     const id = existing?.id ?? `draft:${++this.sequence}`;
@@ -223,6 +226,7 @@ export class ConversationDrafts {
       issueAgent.open(issueId, id, "");
       if (existing?.busy) setView("issueAgent", "status", "starting");
       this.select(id);
+      if (imageError && !existing) notice("action-error", `${imageError} Remove or resize images in this draft. Issue originals are unchanged.`);
     });
   }
 
@@ -268,6 +272,9 @@ export class ConversationDrafts {
   async submit() {
     const draft = activeDraft();
     if (!draft || !inWorkspace(draft) || !this.context.state.canSend || draft.busy || draft.uncertain) return;
+    const attachments = this.context.images.attachments(draft);
+    const error = attachments?.length && imageInputError(attachments);
+    if (error) return notice("action-error", `${error} Remove or resize images before sending.`);
     return this.launch(draft);
   }
 

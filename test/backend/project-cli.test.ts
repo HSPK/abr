@@ -172,6 +172,54 @@ test("image-heavy plans larger than the writer queue round-trip and still reject
   assert.deepEqual(reopened.plan, plan);
 });
 
+test("large collections, original issue images and long documents round-trip through incremental saves", async t => {
+  const { client, target, input, run } = await fixture(t, { maxQueueBytes: 128 * 1024 });
+  const plan = emptyProjectPlan();
+  plan.issues = Array.from({ length: 501 }, (_, index) => ({ id: index + 1, title: `Task ${index}`, description: "",
+    status: "Todo", priority: "None", labels: [], sessionIds: [], relations: [], activity: [] }));
+  plan.nextIssue = 502;
+  plan.milestones = Array.from({ length: 65 }, () => ({ id: randomUUID(), title: "Stage" }));
+  plan.updates = Array.from({ length: 129 }, () => ({ id: randomUUID(), at: new Date().toISOString(), text: "Update" }));
+  plan.resources = Array.from({ length: 33 }, () => ({ title: "Docs", url: "https://example.com/" }));
+  const bytes = Buffer.alloc(600 * 1024);
+  Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB", "base64").copy(bytes);
+  bytes.writeUInt32BE(4096, 16);
+  plan.issues[0]!.images = Array.from({ length: 11 }, () => ({ mimeType: "image/png", data: bytes.toString("base64") }));
+  const documents = Array.from({ length: 33 }, () => ({ id: randomUUID(), title: "Guide", markdown: "文".repeat(3000) }));
+  const base = await client.project(target);
+  await client.patchProject(base, { ...base, plan, documents });
+  const markdown = "Long document\n".repeat(6000);
+  await input(markdown, "project", "document", "create", "Large", "--stdin");
+  assert.equal((await run("issue", "create", "Next")).issue.id, 502);
+  const saved = await client.project(target);
+  assert.deepEqual(saved.documents.at(-1)?.markdown, markdown);
+  assert.equal((await run("project", "document", "list")).documents.length, 34);
+  assert.deepEqual(saved.plan!.issues[0]!.images, plan.issues[0]!.images);
+  assert.deepEqual(saved.plan!.updates, plan.updates);
+  assert.deepEqual(saved.plan!.milestones, plan.milestones);
+  assert.deepEqual(saved.plan!.resources, plan.resources);
+});
+
+test("issue comments and changes both append beyond 100 without losing history", async t => {
+  const { run, target, client } = await fixture(t);
+  const plan = emptyProjectPlan();
+  const at = "2026-01-01T00:00:00Z";
+  const activity = Array.from({ length: 100 }, (_, i) => [
+    { kind: "comment" as const, text: `Comment ${i}`, at },
+    { kind: "change" as const, text: `Change ${i}`, at },
+  ]).flat();
+  plan.issues.push({ id: plan.nextIssue++, title: "Discussion", description: "", status: "Todo", priority: "None",
+    labels: [], sessionIds: [], relations: [], activity });
+  await client.saveProject({ ...await client.project(target), plan });
+  const posted = await run("issue", "comment", "1", "One more");
+  assert.deepEqual(posted.issue.activity.slice(0, -1), activity);
+  assert.equal(posted.issue.activity.at(-1).text, "One more");
+  await run("issue", "update", "1", "--status", "In review");
+  const { issue } = await run("issue", "info", "1");
+  assert.deepEqual(issue.activity.slice(0, -1), posted.issue.activity);
+  assert.equal(issue.activity.at(-1).text, "Updated status to In review");
+});
+
 test("issue title and description edits save silently and mixed edits record only other changes", async t => {
   const { run } = await fixture(t);
   const { issue } = await run("issue", "create", "Build");

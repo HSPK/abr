@@ -52,7 +52,7 @@ function MarkdownBody(props: {
   }
   return <>
     <textarea ref={body} aria-label="Document Markdown" autocomplete="off" class="document-text" placeholder="Start writing…"
-      hidden={!writing()} readOnly={props.locked} maxLength={65536} value={markdown()}
+      hidden={!writing()} readOnly={props.locked} value={markdown()}
       onInput={event => draft.edit({ markdown: event.currentTarget.value }, event.isComposing)}
       onCompositionEnd={event => draft.edit({ markdown: event.currentTarget.value }, false)}
       onBlur={() => setWriting(!markdown())} />

@@ -13,7 +13,7 @@ import { sameOrder } from "../../shared/inventory-reorder.ts";
 import { failureMessage, RequestFailure } from "../../shared/request.ts";
 import { resolveId } from "../../shared/short-id.ts";
 import type { ProjectRequest } from "./client.ts";
-import { issueChoice, IssueDescription, IssueLabelChips, IssueLabelInput, IssueMenus, IssueMilestone, parentChoices } from "./issues-fields.tsx";
+import { issueChoice, IssueDescription, IssueLabelChips, IssueLabelInput, IssueMenus, IssueMilestone, parentChoices, readIssueTitle } from "./issues-fields.tsx";
 import { IssueMore, type IssueDraft } from "./issue-more.tsx";
 import { issueIndex, recordActivity } from "./issues-model.ts";
 import type { PlanningProps } from "./plan.ts";
@@ -162,7 +162,6 @@ export function CreateIssue(props: {
   const problem = createMemo(() => {
     if (!sourceCurrent()) return "The source session changed.";
     if (!destinationProject()) return "This project is no longer available.";
-    if (plan().issues.length >= 500 || plan().nextIssue >= 999999999) return "Issue limit reached.";
     if (labels().length > 20 || labels().some(label => label.length > 40)) return "Use up to 20 labels of at most 40 characters each.";
     if (missingSession()) return "The linked session is no longer in this project.";
     return error();
@@ -230,7 +229,7 @@ export function CreateIssue(props: {
     const next = projectPlanSchema.safeParse({ ...plan(), nextIssue: id + 1, issues });
     if (!next.success) { setError(next.error.issues[0]!.message); return; }
     const owner = local();
-    const finish = !repeat() || next.data.issues.length >= 500;
+    const finish = !repeat();
     const background = finish && !inline;
     const source = view.selectedId;
     batch(() => {
@@ -294,7 +293,7 @@ export function CreateIssue(props: {
     }}>
       <textarea class="editor-title" ref={title} id={`${prefix}-title`} aria-label={inline ? "Sub-issue title" : "Issue title"} placeholder="Issue title"
         rows={1} maxLength={160} autocomplete="off" readOnly={saving()} value={draft.title}
-        onInput={event => edit({ title: event.currentTarget.value.replace(/\n/g, " ") })}
+        onInput={event => edit({ title: readIssueTitle(event.currentTarget) })}
         onKeyDown={event => {
           if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); void create(); }
         }} />

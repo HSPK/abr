@@ -1,6 +1,6 @@
 {
   "name": "erga-cli",
-  "version": "0.1.17",
+  "version": "0.1.18",
   "description": "Get Your Work Done. Manage projects, issues and Copilot CLI, Claude Code and Codex sessions across machines.",
   "type": "module",
   "repository": {

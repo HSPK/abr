@@ -3,7 +3,7 @@ import { Command as CliCommand } from "commander";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { join } from "node:path";
-import { configHome, endpointUrl, initialize, loadConfig, loadExtensionSettings, readTokenFile, setToolDetailCapture, storageHome } from "./shared/config.js";
+import { configHome, endpointUrl, initialize, loadConfig, loadExtensionSettings, readTokenFile, setAutoAgents, setToolDetailCapture, storageHome } from "./shared/config.js";
 import type { RunningService } from "./shared/service.js";
 import { AbrClient } from "./client.js";
 import { errorMessage } from "./protocol.js";
@@ -59,7 +59,18 @@ storage.command("compact").description("Compact bridge storage").option("--json"
     ], databases.length ? undefined : "No databases found.");
   });
 
-const extension = program.command("ext").description("Copilot extension");
+const extension = program.command("ext").description("Agent integrations and Copilot extension");
+extension.command("auto").argument("[mode]", "on or off")
+  .description("Manage automatic Codex and Claude Code integration on this machine").option("--json", "Output JSON")
+  .action(async (mode: string | undefined, options: { json?: boolean }) => {
+    await loadConfig();
+    if (mode !== undefined && mode !== "on" && mode !== "off") throw new Error("Choose on or off");
+    if (mode !== undefined) await setAutoAgents(mode === "on");
+    const enabled = (await loadExtensionSettings()).autoAgents === true;
+    if (options.json) printJson({ enabled });
+    else printFields("Automatic agent integration", [["Codex and Claude Code", enabled ? "on" : "off"]],
+      mode === undefined ? undefined : "Takes effect on the next daemon start. Existing Claude terminals need /reload-plugins.");
+  });
 extension.command("details").argument("[mode]", "on or off")
   .description("Show or set tool detail capture").option("--json", "Output JSON")
   .action(async (mode: string | undefined, options: { json?: boolean }) => {

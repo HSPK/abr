@@ -310,10 +310,15 @@ function ProjectInfo(props: {
     if (disposed) return;
     if (!draft()) setError("");
     try {
-      const next = await props.request.open(props.target, reads.signal);
-      if (disposed) return;
+      const focus = selection();
+      const next = await props.request.open(project() ?? props.target, reads.signal, focus);
+      if (disposed || focus.issue !== selection().issue || focus.document !== selection().document) {
+        if (!disposed) void load();
+        return;
+      }
       batch(() => {
-        if (next.revision > (project()?.revision ?? -1)) setProject(next);
+        if (next.revision > (project()?.revision ?? -1) ||
+            next.revision === project()?.revision && !props.request.hasDetail(project(), focus)) setProject(next);
         setLoaded(true);
       });
       return next;
@@ -328,7 +333,9 @@ function ProjectInfo(props: {
   });
   createEffect(() => {
     const latest = project();
-    if (latest) props.editor?.receive(latest);
+    const editor = props.editor;
+    if (latest && editor && (!editor.saved() || props.request.hasDetail(latest, { document: editor.value().id }) ||
+        !latest.documents.some(row => row.id === editor.value().id))) editor.receive(latest);
   });
 
   async function save(next: Project, planning = false): Promise<boolean> {
@@ -338,17 +345,27 @@ function ProjectInfo(props: {
       setError("This project changed elsewhere. Check the latest values before editing again.");
       return false;
     }
-    const parsed = projectSchema.safeParse(next);
+    // Unchanged originals have already been validated. Do not decode them on every comment or status edit.
+    const originals = new Map<number, ProjectIssue["images"]>();
+    const issuesById = new Map(base.plan?.issues.map(item => [item.id, item]));
+    const parsed = projectSchema.safeParse(next.plan ? { ...next, plan: { ...next.plan, issues: next.plan.issues.map(item => {
+      if (!item.images || item.images !== issuesById.get(item.id)?.images) return item;
+      originals.set(item.id, item.images);
+      return { ...item, images: undefined };
+    }) } } : next);
     if (!parsed.success) {
-      const message = planning ? parsed.error.issues[0]!.message : "Check the project details, document titles and size (256 KB total).";
+      const message = planning ? parsed.error.issues[0]!.message : "Check the project details and document titles.";
       if (planning) props.notify(message);
       else setError(message);
       return false;
     }
+    if (originals.size) {
+      for (const item of parsed.data.plan!.issues) if (originals.has(item.id)) item.images = originals.get(item.id);
+    }
     // Each edit builds on the optimistic snapshot but must wait for its confirmed revision.
-    const previous = writing, target = props.target;
-    const write = previous ? previous.then(saved => props.request(target, { ...parsed.data, revision: saved.revision }))
-      : props.request(target, parsed.data);
+    const previous = writing;
+    const write = previous ? previous.then(saved => props.request(saved, { ...parsed.data, revision: saved.revision }))
+      : props.request(project()!, parsed.data);
     writing = write;
     const optimistic = { ...parsed.data, revision: next.revision + 1 };
     if (optimistic.plan && next.plan) {
@@ -455,10 +472,19 @@ function ProjectInfo(props: {
     return documents.find(doc => doc.id === id);
   });
   const missingResource = createMemo(() => resource()?.[1] === "d" ? !linkedDocument() : resource()?.[1] === "m" && !milestone());
+  function selection() {
+    return { issue: issueId(), document: linkedDocument()?.id };
+  }
+  const detailReady = createMemo(() => props.request.hasDetail(project(), selection()));
+  createEffect(on([issueId, () => linkedDocument()?.id, loaded, busy], () => {
+    if (loaded() && !busy() && !detailReady()) void load();
+  }));
+  let documentTrigger: HTMLElement | undefined;
   createEffect(() => {
     const doc = linkedDocument();
-    if (doc && !props.editor && view.projectId === projectKey(props.target.machineId, props.target.cwd)) {
-      props.openDocument(project()!, doc, writing);
+    if (doc && detailReady() && !props.editor && view.projectId === projectKey(props.target.machineId, props.target.cwd)) {
+      props.openDocument(project()!, doc, writing, documentTrigger);
+      documentTrigger = undefined;
     }
   });
   const planning: PlanningProps = {
@@ -492,7 +518,7 @@ function ProjectInfo(props: {
   onCleanup(props.request.bindPlan(projectId, planning));
   const insightsVisited = createMemo<boolean>(seen => seen || !planning.issueId && (props.insightsOpen || !!planning.milestoneId), false);
   const loadState = () => <>
-    <Show when={loading()}><LoadingPlaceholder label={planning.issueId ? "Loading issue" : "Loading project"} variant="overlay" /></Show>
+    <Show when={loading() || !detailReady() && !problem()}><LoadingPlaceholder label={planning.issueId ? "Loading issue" : "Loading project"} variant="overlay" /></Show>
     <Show when={problem()}>
       <div class="project-problem" role="alert">{problem()}
         <Button class="button text-button" onClick={() => { discard(); void load(); }}>Reload</Button>
@@ -500,7 +526,7 @@ function ProjectInfo(props: {
     </Show>
   </>;
   return <>
-    <Show when={!ready() && planning.issueId} fallback={loadState()}>
+    <Show when={(!ready() || !detailReady()) && planning.issueId} fallback={loadState()}>
       <IssueSurface mount={props.issueHost} close={() => planning.openIssue()}>
         {loadState()}
       </IssueSurface>
@@ -519,7 +545,11 @@ function ProjectInfo(props: {
       <div class="project-details" aria-busy={loading() || busy()}>
         <Show when={ready()}>
           <PlanResources {...planning} documents={resourceDocuments()}
-            openDocument={(doc, trigger) => props.openDocument(project()!, doc, writing, trigger)}>
+            openDocument={(doc, trigger) => {
+              if (!doc) return props.openDocument(project()!, undefined, writing, trigger);
+              documentTrigger = trigger;
+              setView("projectRoute", documentRoute(doc.id));
+            }}>
             <ProjectProperties value={planning.project} busy={planning.disabled} save={save} />
           </PlanResources>
         </Show>
@@ -546,7 +576,7 @@ function ProjectInfo(props: {
     </Tabs.Content>
     <Tabs.Content value="Issues" forceMount hidden={props.tab !== "Issues"}>
       <Issues {...planning} notify={props.notify} navigation={props.navigation} issueHost={props.issueHost} toolbar={props.toolbar}
-        active={props.tab === "Issues"} ready={ready()} />
+        active={props.tab === "Issues"} ready={ready() && (!issueId() || detailReady())} />
     </Tabs.Content>
   </>;
 }

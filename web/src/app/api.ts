@@ -12,7 +12,8 @@ export function createMachineRequest(request: Request, disconnect: (message: str
       const reply = workspaceReplySchema.parse(await request(`/api/machines/${encodeURIComponent(id)}/workspace`,
         { method: "POST", body, signal, ...(issueId !== undefined && { headers: { "X-Erga-Issue-Id": String(issueId) } }),
           ...(["session-open", "session-fork", "session-resume"].includes(query.operation) ? { timeoutMs: 50000 } : {}) }));
-      if (reply.operation !== query.operation || "id" in query && (!("id" in reply) || reply.id !== query.id) ||
+      if (reply.operation !== query.operation || query.operation === "agent-settings" &&
+        (reply.operation !== "agent-settings" || reply.agent !== query.agent) || "id" in query && (!("id" in reply) || reply.id !== query.id) ||
         "nativeSessionId" in query && (!("nativeSessionId" in reply) || reply.nativeSessionId !== query.nativeSessionId)) throw new RequestFailure("protocol");
       return reply;
     } catch (error) {

@@ -99,7 +99,7 @@ export function Updates(props: PlanningProps & { latest?: boolean }) {
       <section class="project-updates" classList={{ "latest-update": props.latest }} aria-label={props.latest ? "Latest update" : "Project updates"}>
         <div class="project-section-title">
           <h2>{props.latest ? "Latest update" : "Updates"}</h2>
-          <Button class="project-inline" aria-label="New update" disabled={props.disabled || !!editing() || items().size >= 128}
+          <Button class="project-inline" aria-label="New update" disabled={props.disabled || !!editing()}
             onClick={() => setEditing(commandId())}><Icon name="edit" />Update</Button>
         </div>
         <For each={visible()} fallback={<p class="project-empty">No updates yet</p>}>{id => {

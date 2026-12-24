@@ -1032,6 +1032,18 @@ test("an issue changed while starting does not replace the submitted message", a
 const attachment = { name: "issue.png", mimeType: "image/png",
   data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" };
 
+test("an issue above the agent image budget opens an editable draft without starting a session", async ({ page, request }) => {
+  const images = Array.from({ length: 11 }, (_, i) => ({ ...attachment, name: `diagram-${i}.png` }));
+  const starts = await start(page, request, { images, openOnly: true });
+  await page.getByRole("button", { name: "Start session", exact: true }).click();
+  await expect(page.locator("#message-rich img")).toHaveCount(11);
+  await expect(page.locator("#action-error")).toContainText("Issue originals are unchanged");
+  await page.getByRole("button", { name: "Send message" }).click();
+  await expect(page.locator("#action-error")).toContainText("before sending");
+  expect(starts).toEqual([]);
+  expect((await project(request)).plan.issues[0].images).toEqual(images);
+});
+
 test("issue images stay attached to the chat draft through session registration", async ({ page, request }) => {
   const expectedDraft = `${initialDraft}\n\n[Image](abr-image:issue.png)`;
   const starts = await start(page, request, { images: [attachment], expectedDraft });

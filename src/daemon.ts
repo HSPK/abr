@@ -17,7 +17,9 @@ import { enrichNativeTodos } from "./history/native-todos.js";
 import { isNativeAdapter, registeredProcessState } from "./sessions/session-visibility.js";
 import type { NativeAdapter, NativeHost } from "./sessions/native-adapter.js";
 import { startClaude } from "./claude/index.js";
+import { manageClaudeMod } from "./claude/install.js";
 import { startCodex } from "./codex/index.js";
+import { ensureCodexServer } from "./codex/service.js";
 import { responseAfterEvent } from "./sessions/session-response.js";
 import { MachineWorkspace } from "./workspace/machine-workspace.js";
 import { HistorySourceError, historyBinding, historyFailure, historySession, type HistoryRead } from "./history/history-source.js";
@@ -542,6 +544,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
 
   function connectUpstream(): void {
     if (stopping || !options.upstream || !upstreamUrl) return;
+    const bridge = new URL(upstreamUrl);
+    const allowAgentSettings = bridge.protocol === "wss:" || ["localhost", "127.0.0.1", "[::1]"].includes(bridge.hostname);
     const socket = new WebSocket(upstreamUrl, {
       headers: { authorization: `Bearer ${options.upstream.token}` },
       maxPayload: MAX_COMMAND_BYTES, handshakeTimeout: 10000,
@@ -557,6 +561,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
         type: "snapshot" as const, machineId: options.machineId, hostname: hostname(), receiptAcknowledgements: true as const,
         abrVersion: version, stopCheck: true as const,
         historyCapabilities: { userNavigation: true as const, images: true as const },
+        ...(workspace && allowAgentSettings ? { agentSettings: true as const } : {}),
         ...(workspace ? { workspace: true as const, workspaceVersion: 2 as const, terminalStream: true as const, fileTools: true as const, fileUploads: true as const, gitDiff: true as const, fileRevisions: true as const, backgroundSessions: true as const, forkSessions: true as const, sessionLaunchInfo: true as const } : {}),
         sessions: [] as Session[],
       };
@@ -665,10 +670,27 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     await listen(server, options.host, options.port);
     store.offline();
     await store.flush();
-    if (options.claude ?? process.env.ERGA_CLAUDE === "1") {
-      adapters.set("claude", await startClaude(adapterHost("claude"), options.home, secrets, canReadToolDetails, store));
+    const autoAgents = await loadExtensionSettings(options.home).then(settings => settings.autoAgents, () => {
+      console.error("[erga-daemon] Cannot read extension settings; automatic integrations disabled.");
+      return undefined;
+    });
+    const automatic = autoAgents === true && process.platform !== "win32";
+    const claude = options.claude ?? (process.env.ERGA_CLAUDE === undefined ? automatic : process.env.ERGA_CLAUDE === "1");
+    if (claude) {
+      try {
+        adapters.set("claude", await startClaude(adapterHost("claude"), options.home, secrets, canReadToolDetails, store));
+      } catch (error) {
+        if (!automatic) throw error;
+        console.error(`[erga-daemon] Claude Code unavailable: ${boundedError(error)}`);
+      }
     }
-    if (process.env.ERGA_CODEX_SOCKET) adapters.set("codex", startCodex(adapterHost("codex"), secrets, canReadToolDetails));
+    if (autoAgents !== undefined && process.platform !== "win32") {
+      await manageClaudeMod(options.home, automatic && claude).catch(error =>
+        console.error(`[erga-daemon] Claude Code plugin: ${boundedError(error)}`));
+    }
+    if (process.env.ERGA_CODEX_SOCKET || automatic) {
+      adapters.set("codex", startCodex(adapterHost("codex"), secrets, canReadToolDetails, automatic ? ensureCodexServer : undefined));
+    }
   } catch (error) {
     stopping = true;
     for (const adapter of adapters.values()) await adapter.close();

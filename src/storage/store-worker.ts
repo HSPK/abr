@@ -39,11 +39,14 @@ function execute(call: StoreCall, id: number): unknown {
   const db = store!;
   switch (call.method) {
     case "getProject": return db.getProject(...call.args);
+    case "syncProject": return db.syncProject(...call.args);
+    case "patchProject": return db.patchProject(...call.args);
     case "readProject": return db.readProject(...call.args);
     case "linkIssueSession": return db.linkIssueSession(...call.args);
     case "setProject": return db.setProject(...call.args);
     case "setProjectFile": {
       const staged: StoreCall = JSON.parse(readFileSync(call.args[0], "utf8"));
+      if (staged.method === "patchProject") return db.patchProject(...staged.args);
       if (staged.method !== "setProject") throw new Error("Invalid project snapshot");
       return db.setProject(...staged.args);
     }

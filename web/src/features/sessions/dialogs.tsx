@@ -1,7 +1,6 @@
 import { Button, DialogActions, Modal, Notice } from "../../components/index.ts";
 import { view, setView } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
-import { SessionUserSwitchDialog } from "./user-switch.tsx";
 import { TeamsDialog } from "./teams.tsx";
 import { SessionCloseDialog } from "./close-confirmation.tsx";
 import { createEffect, createSignal, onCleanup, Show } from "solid-js";
@@ -95,7 +94,6 @@ export function SessionDialogs(props: SessionDialogsProps) {
   return <><InspectorDialog actions={props.actions} />
     <MessageIssueDialog actions={props.actions} />
     <AnnotationDialog actions={props.actions} />
-    <SessionUserSwitchDialog controller={props.actions().sessionUserSwitch} />
     <SessionCloseDialog />
     <TeamsDialog controller={props.actions().teamsConnection} /></>;
 }

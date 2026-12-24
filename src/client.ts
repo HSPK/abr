@@ -13,7 +13,9 @@ import { connectionDeliverySchema, type ConnectionDelivery } from "./protocol/co
 import { favoritesSchema, favoriteMutationSchema, type FavoriteTarget } from "./protocol/favorites.js";
 import { inventoryAliasesSchema } from "./protocol/inventory-aliases.js";
 import { projectSchema, projectTargetSchema, type Project, type ProjectTarget } from "./protocol/projects.js";
-import { projectReadReplySchema, projectReadSchema, type ProjectRead } from "./protocol/project-context.js";
+import { blankProject, mergeProject, projectPatch, projectPatchSchema, projectSyncSchema, projectVersionSchema,
+  type ProjectView } from "./protocol/project-changes.js";
+import { issueDetail, projectReadReplySchema, projectReadSchema, type ProjectRead } from "./protocol/project-context.js";
 import { workspaceQuerySchema, workspaceReplySchema, type WorkspaceQuery, type WorkspaceReply } from "./protocol/machine-workspace-protocol.js";
 import { inspectionKindSchema, inspectionSnapshotSchema, type InspectionKind } from "./protocol/session-inspection-protocol.js";
 import { interactionSnapshotSchema, interactionResponseSchema, type InteractionResponse } from "./protocol/interaction-protocol.js";
@@ -38,10 +40,12 @@ export class AbrClient {
     this.url = new URL(url).origin;
   }
 
-  private async request<T>(path: string, schema: z.ZodType<T>, command?: object, timeoutMs = 15000, method = command ? "POST" : "GET"): Promise<T> {
+  private async request<T>(path: string, schema: z.ZodType<T>, command?: object, timeoutMs = 15000, method = command ? "POST" : "GET",
+    headers?: Record<string, string>): Promise<T> {
     const response = await fetch(`${this.url}${path}`, {
       method,
       headers: {
+        ...headers,
         authorization: `Bearer ${this.token}`,
         ...(command ? { "content-type": "application/json" } : {}),
       },
@@ -80,10 +84,12 @@ export class AbrClient {
   async workspace(machineId: string, input: WorkspaceQuery): Promise<WorkspaceReply> {
     const query = workspaceQuerySchema.parse(input);
     const path = `/api/machines/${encodeURIComponent(machineSchema.shape.id.parse(machineId))}/workspace`;
-    const mutation = ["session-open", "session-fork", "session-resume", "session-launch-settings", "terminal-open", "terminal-close", "search-cancel"].includes(query.operation);
+    const mutation = query.operation === "agent-settings" && !!query.change ||
+      ["session-open", "session-fork", "session-resume", "session-launch-settings", "terminal-open", "terminal-close", "search-cancel"].includes(query.operation);
     const reply = mutation ? await this.mutate(path, workspaceReplySchema, query, 120000) :
       await this.request(path, workspaceReplySchema, query, 120000);
-    if (reply.operation !== query.operation || ("id" in query && (!("id" in reply) || reply.id !== query.id))) {
+    if (reply.operation !== query.operation || query.operation === "agent-settings" &&
+        (reply.operation !== "agent-settings" || reply.agent !== query.agent) || ("id" in query && (!("id" in reply) || reply.id !== query.id))) {
       throw new Error("Workspace response does not match the request; outcome unconfirmed. No automatic retry.");
     }
     if ("session" in query && "session" in reply && query.session !== reply.session) throw new Error("Herdr response target mismatch");
@@ -105,6 +111,27 @@ export class AbrClient {
     const project = await this.request(`/api/project?${new URLSearchParams(query)}`, projectSchema);
     if (project.machineId !== query.machineId || project.cwd !== query.cwd) throw new Error("Project target mismatch");
     return project;
+  }
+
+  async projectIndex(target: ProjectTarget, view: Pick<ProjectView, "document" | "commentTarget"> = {}) {
+    const query = projectTargetSchema.parse(target);
+    const sync = await this.request(`/api/project?${new URLSearchParams(query)}`, projectSyncSchema, undefined, 15000, "GET",
+      { "X-Erga-Project-View": JSON.stringify(view) });
+    if (sync.machineId !== query.machineId || sync.cwd !== query.cwd) throw new Error("Project target mismatch");
+    return mergeProject(blankProject(query), sync);
+  }
+
+  async patchProject(base: Project, input: Project, returnIssue?: number) {
+    const patch = projectPatchSchema.parse(projectPatch(base, input));
+    // Comment reads intentionally omit the rest of the graph. Validate links
+    // locally only when changing issues; the worker validates the merged plan.
+    const next = patch.patch.issues || patch.patch.issueOrder ? projectSchema.parse(input) : input;
+    patch.patch.returnIssue = returnIssue;
+    const receipt = await this.mutate("/api/project", projectVersionSchema.extend({ issue: issueDetail.optional() }), patch, 15000, "PUT");
+    if (receipt.machineId !== base.machineId || receipt.cwd !== base.cwd || receipt.revision !== base.revision + 1 ||
+        receipt.issue?.id !== returnIssue)
+      throw new Error("Project save unconfirmed. Read the project again before retrying.");
+    return { project: { ...next, revision: receipt.revision }, issue: receipt.issue };
   }
 
   async readProject(input: ProjectRead) {

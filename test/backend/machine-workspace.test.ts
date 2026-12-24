@@ -368,6 +368,17 @@ test("authenticated machine requests route to the owning daemon, not Copilot ses
   const info = await request({ operation: "info" });
   assert.equal(info.operation, "info");
   if (info.operation === "info") assert.equal(info.root, root);
+  const previous = process.env;
+  try {
+    process.env = { ...previous, PATH: root, COPILOT_HOME: join(root, "copilot"), COPILOT_PROVIDERS_CONFIG: join(root, "copilot", "providers.json") };
+    const query = { operation: "agent-settings", agent: "copilot" } as const;
+    const settings = await request(query);
+    assert.equal(settings.operation, query.operation);
+    const saved = await request({ ...query, change: { revision: settings.revision, access: "api", model: "fixture",
+      protocol: "responses", baseUrl: "https://api.invalid/v1", apiKey: "fixture-only" } });
+    assert.deepEqual(await request(query), saved);
+    assert.doesNotMatch(JSON.stringify(saved), /fixture-only/);
+  } finally { process.env = previous; }
   const nativeSessionId = randomUUID();
   assert.deepEqual(await request({ operation: "session-launch-info", nativeSessionId }), { operation: "session-launch-info", nativeSessionId, launch: null });
   const missing = await fetch(`${url}/api/machines/${machineId}-missing/workspace`, { method: "POST",

@@ -125,7 +125,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
   function run(action: ContextAction) {
     const captured = context();
     if (!captured) return;
-    if (typeof action === "string" && ["search-group", "info", "restart", "close", "fork", "rename", "tags", "switch-user", "teams", "project-alias", "machine-alias", "edit-message", "withdraw-message", "create-issue"].includes(action)) deferredAction = { action, target: captured };
+    if (typeof action === "string" && ["search-group", "info", "restart", "close", "fork", "rename", "tags", "teams", "project-alias", "machine-alias", "edit-message", "withdraw-message", "create-issue"].includes(action)) deferredAction = { action, target: captured };
     else return props.actions.contextAction(action, captured);
   }
   const code = () => { const current = context(); return current?.kind === "message" ? current.code : undefined; };
@@ -235,7 +235,6 @@ export function ContextSurface(props: ContextSurfaceProps) {
             <ContextMenu.Item class="context-item" disabled={view.favoriteBusy.includes(favoriteKey({ kind: "session", sessionId: session().id }))}
               onSelect={() => run(session().starred ? "unstar" : "star")}><Icon name="star" />{session().starred ? "Unstar" : "Star"}</ContextMenu.Item>
           }</Show>
-          <ContextMenu.Item class="context-item" disabled={!sessionContext()?.switchUser} onSelect={() => run("switch-user")}><Icon name="user" />Switch user</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!sessionContext()?.fork} onSelect={() => run("fork")}><Icon name="fork" />Fork session</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!sessionContext()?.restart} onSelect={() => run("restart")}><Icon name="refresh" />Restart session</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!sessionContext()?.close} onSelect={() => run("close")}><Icon name="logout" />Close session</ContextMenu.Item>

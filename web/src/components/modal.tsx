@@ -1,8 +1,28 @@
 import { children, Show, type JSX } from "solid-js";
 import { Button } from "@kobalte/core/button";
 import { Dialog } from "@kobalte/core/dialog";
+import { createFocusScope } from "@kobalte/core/primitives/create-focus-scope";
+import { createHideOutside } from "@kobalte/core/primitives/create-hide-outside";
 import { view, closeDialog, openDialog } from "../app/state.ts";
 import { Icon } from "./icon.tsx";
+
+// Keep the panel and any embedded terminal mounted when it becomes a full page.
+export function ModalLayer(props: { panel: () => HTMLElement; close(): void }) {
+  let pressed = false;
+  createFocusScope({
+    trapFocus: true,
+    onMountAutoFocus: event => {
+      event.preventDefault();
+      const panel = props.panel();
+      if (!panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
+    },
+    onUnmountAutoFocus: event => event.preventDefault(),
+  }, props.panel);
+  createHideOutside({ targets: () => [props.panel()] });
+  return <div class="dialog-backdrop" aria-hidden="true"
+    onPointerDown={event => { pressed = event.button === 0; }}
+    onClick={() => { if (pressed) props.close(); pressed = false; }} />;
+}
 
 export type DialogActionsProps = {
   class?: string;

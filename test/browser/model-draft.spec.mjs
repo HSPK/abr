@@ -31,17 +31,33 @@ async function choose(page) {
   await page.getByRole("radio", { name: "high", exact: true }).check();
 }
 
+async function expectEffortLabelsFit(picker) {
+  const medium = picker.locator(".effort-label", { hasText: /medium/i });
+  await expect(medium).toBeVisible();
+  expect(await medium.evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const check = el.parentElement.querySelector(".icon-check").getBoundingClientRect();
+    return range.getClientRects().length === 1 && range.getBoundingClientRect().right <= check.left && el.scrollWidth <= el.clientWidth;
+  })).toBe(true);
+}
+
 test("Settings reuses the chat picker and persists model, effort, and context for the selected machine only", async ({ page, request }, info) => {
   await setup(page, request, false, true);
   await openWorkspaceControls(page);
   const picker = page.locator("#settings-launch-model");
   const save = model => page.waitForResponse(response => response.url().endsWith(`/machines/${MACHINE}/workspace`) &&
     response.request().postDataJSON()?.settings?.defaultModel === model);
+  await expect(picker).toBeEnabled();
+  const layout = await page.locator("#settings-app-heading").boundingBox();
   await picker.click();
   const popup = page.getByRole("dialog", { name: "Default model selection" });
+  await expect(popup).toBeFocused();
   await popup.getByRole("searchbox", { name: "Search models" }).fill("other");
   await popup.getByRole("button", { name: "Other model", exact: true }).click();
   await popup.getByRole("radio", { name: "high", exact: true }).check();
+  await expectEffortLabelsFit(popup);
+  expect(await page.locator("#settings-app-heading").boundingBox()).toEqual(layout);
   await popup.getByRole("radio", { name: "1M", exact: true }).check();
   const saved = save("other-model");
   await popup.getByRole("button", { name: "Use model" }).click();
@@ -61,6 +77,8 @@ test("Settings reuses the chat picker and persists model, effort, and context fo
   await page.screenshot({ path: info.outputPath("default-model.png"), animations: "disabled", fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(popup).toBeInViewport({ ratio: 1 });
+  await popup.evaluate(el => el.style.setProperty("--text-caption", "14px"));
+  await expectEffortLabelsFit(popup);
   await page.screenshot({ path: info.outputPath("default-model-mobile.png"), animations: "disabled", fullPage: true });
   await popup.getByRole("radio", { name: "low", exact: true }).check();
   await page.keyboard.press("Escape");
@@ -76,6 +94,41 @@ test("Settings reuses the chat picker and persists model, effort, and context fo
   await page.keyboard.press("Escape");
   await expect(page.locator("#composer-model")).toHaveText("Fixture model");
   expect((await control(request, "commands")).commands).toEqual([]);
+});
+
+test("Copilot account defaults use the machine picker without changing the active chat", async ({ page, request }) => {
+  await setup(page, request, false, true);
+  await openWorkspaceControls(page);
+  await page.getByRole("button", { name: "GitHub Copilot", exact: true }).click();
+  await page.getByRole("button", { name: "Choose default model" }).click();
+  const popup = page.getByRole("dialog", { name: "Default model selection" });
+  await popup.getByRole("button", { name: "Other model", exact: true }).click();
+  await popup.getByRole("button", { name: "Use model" }).click();
+  await expect(popup).toBeHidden();
+  await expect(page.locator("#agent-model")).toHaveValue("other-model");
+  await page.locator(".agent-settings").getByRole("button", { name: "Cancel" }).click();
+  await expect(page.locator("#agent-model")).toHaveValue("");
+  await page.locator("#agent-access").click();
+  await page.getByRole("option", { name: "Custom API" }).click();
+  await expect(page.locator("#agent-model-picker")).toHaveCount(0);
+  await page.locator("#agent-model").fill("vendor/custom");
+  expect((await control(request, "commands")).commands).toEqual([]);
+});
+
+test("the full settings model picker keeps Apply accessible inside the desktop dialog", async ({ page, request }, info) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await setup(page, request);
+  await largeCatalog(request);
+  await openWorkspaceControls(page);
+  await page.locator("#settings-launch-model").click();
+  const popup = page.getByRole("dialog", { name: "Default model selection" });
+  await popup.getByRole("button", { name: "Reasoning model", exact: true }).click();
+  await popup.getByRole("radio", { name: "medium", exact: true }).check();
+  await expectEffortLabelsFit(popup);
+  await page.screenshot({ path: info.outputPath("settings-full-model.png"), fullPage: true, animations: "disabled" });
+  await expect(popup.getByRole("button", { name: "Use model" })).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#settings-launch-model")).toBeFocused();
 });
 
 test("new chat inherits the machine model, effort and context but can explicitly choose auto", async ({ page, request }) => {
@@ -462,6 +515,7 @@ for (const [width, height] of [[1440, 900], [390, 844], [320, 640], [800, 480]])
     expect(first.y - search.y - search.height).toBeCloseTo(4, 0);
     expect(first.y).toBeCloseTo((await page.locator(".model-picker-grid .model-unavailable").boundingBox()).y, 0);
     await reasoning.click();
+    await expectEffortLabelsFit(page.locator(".model-popover"));
     expect(await page.locator(".model-popover").boundingBox()).toEqual(initial);
     const options = page.locator(".model-options"), efforts = page.getByRole("radiogroup", { name: "Reasoning effort", exact: true });
     await expect(efforts.getByRole("radio")).toHaveCount(6);

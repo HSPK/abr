@@ -189,13 +189,9 @@ export function IssueDiscussion(props: {
     while (index < next.length && sameEntry(previous[index], next[index])) index++;
     if (index === next.length && index === previous.length) return previous;
     const rows = previous.slice(0, index);
-    // At the activity limit, recordActivity drops the oldest change, not a comment.
-    let offset = 0;
     for (; index < next.length; index++) {
       const entry = next[index];
-      if (!offset && previous[index]?.kind === "change" && !sameEntry(previous[index], entry) &&
-          sameEntry(previous[index + 1], entry)) offset = 1;
-      const prior = previous[index + offset];
+      const prior = previous[index];
       const showTime = startsTimeGroup(entry, next[index - 1]);
       rows.push(sameEntry(prior, entry) && prior.showTime === showTime ? prior : { ...entry, showTime });
     }
@@ -208,9 +204,8 @@ export function IssueDiscussion(props: {
       return row.showTime === showTime ? row : { ...row, showTime };
     });
   });
-  const commentsFull = createMemo(() => entries().length >= 100 && entries().every(entry => entry.kind === "comment"));
   const tooLong = createMemo(() => props.comment.trim().length > 4096);
-  const canPost = createMemo(() => !p.disabled && !posting() && !commentsFull() && !tooLong() && /\S/.test(props.comment));
+  const canPost = createMemo(() => !p.disabled && !posting() && !tooLong() && /\S/.test(props.comment));
   let composer!: HTMLDivElement;
   let input!: HTMLElement;
   async function post() {
@@ -227,7 +222,7 @@ export function IssueDiscussion(props: {
   return <section class="issue-activity" aria-label="Issue activity">
     <header>
       <h3>Activity</h3>
-      <Show when={entries().length > 10 && !commentsFull()}>
+      <Show when={entries().length > 10}>
         <Button class="button chip icon-button" aria-label="Jump to comment" onClick={() => {
           input.focus({ preventScroll: true });
           composer.scrollIntoView({ block: "nearest" });
@@ -251,21 +246,19 @@ export function IssueDiscussion(props: {
       }</For>
     </ol>
     <div class="issue-reply" ref={composer}>
-      <Show when={!commentsFull()} fallback={<p class="muted">Comment limit reached.</p>}>
-        <div class="issue-comment">
-          <div class="issue-comment-input" onClick={event => {
-            if (!input.contains(event.target)) input.focus();
-          }}>
-            <span aria-hidden="true"><Icon name="user" /></span>
-            <FormattedBody id="issue-comment" label="Issue comment" placeholder="Leave a comment…"
-              value={props.comment} locked={p.disabled || posting()} change={props.setComment}
-              editorRef={editor => { input = editor.dom; }} submit={post} />
-          </div>
-          <Button class="button chip icon-button" aria-label="Comment" aria-keyshortcuts="Control+Enter Meta+Enter"
-            disabled={!canPost()} onClick={() => void post()}><Icon name="arrow-up" /></Button>
+      <div class="issue-comment">
+        <div class="issue-comment-input" onClick={event => {
+          if (!input.contains(event.target)) input.focus();
+        }}>
+          <span aria-hidden="true"><Icon name="user" /></span>
+          <FormattedBody id="issue-comment" label="Issue comment" placeholder="Leave a comment…"
+            value={props.comment} locked={p.disabled || posting()} change={props.setComment}
+            editorRef={editor => { input = editor.dom; }} submit={post} />
         </div>
-        <Show when={tooLong()}><p class="project-problem" role="alert">Shorten the comment to 4,096 Markdown characters.</p></Show>
-      </Show>
+        <Button class="button chip icon-button" aria-label="Comment" aria-keyshortcuts="Control+Enter Meta+Enter"
+          disabled={!canPost()} onClick={() => void post()}><Icon name="arrow-up" /></Button>
+      </div>
+      <Show when={tooLong()}><p class="project-problem" role="alert">Shorten the comment to 4,096 Markdown characters.</p></Show>
     </div>
   </section>;
 }

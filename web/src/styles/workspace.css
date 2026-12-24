@@ -258,6 +258,11 @@
   }
 }
 
+@media (min-width: 821px) {
+  .app-layout:has(> .with-settings) > .session-panel { display: none; }
+  .workspace-pages.with-settings { grid-column: 1 / -1; }
+}
+
 :root[data-compact="true"] .session-panel::after {
   content: "";
   position: absolute;

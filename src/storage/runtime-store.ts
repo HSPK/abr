@@ -11,6 +11,7 @@ import { folderColors, projectIcons, projectColorMutationSchema, type ProjectCol
 import { readMarkerMutationSchema, type ReadMarker, type ReadMarkerMutation } from "../protocol/read-markers.js";
 import { messagePinMutationSchema, type MessagePinMutation, type MessagePins } from "../protocol/message-pins.js";
 import type { IssueSessionLink, Project, ProjectTarget } from "../protocol/projects.js";
+import type { ProjectPatch, ProjectView } from "../protocol/project-changes.js";
 import type { ProjectRead } from "../protocol/project-context.js";
 
 export class RuntimeStore {
@@ -75,6 +76,12 @@ export class RuntimeStore {
   }
   notifyHistoryChanged(sessionId: string) { this.changed({ type: "events", sessionId }); }
   getProject(target: ProjectTarget) { return this.persistence.call("getProject", [target]); }
+  syncProject(target: ProjectTarget, view: ProjectView) { return this.persistence.call("syncProject", [target, view]); }
+  patchProject(input: ProjectPatch) {
+    return this.persistence.call("patchProject", [input], saved => {
+      if (saved) this.changed({ type: "projects" });
+    });
+  }
   readProject(input: ProjectRead) { return this.persistence.call("readProject", [input]); }
   linkIssueSession(link: IssueSessionLink) {
     return this.persistence.call("linkIssueSession", [link], saved => {

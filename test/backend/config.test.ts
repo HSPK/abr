@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { initialize, loadConfig, loadExtensionSettings, readLoginTokenFile, readTokenFile, setToolDetailCapture, storageHome } from "../../dist/shared/config.js";
+import { initialize, loadConfig, loadExtensionSettings, readLoginTokenFile, readTokenFile, setAutoAgents, setToolDetailCapture, storageHome } from "../../dist/shared/config.js";
 
 test("private storage placement changes only database location and rejects invalid settings", async t => {
   const home = await mkdtemp(join(tmpdir(), "erga-storage-config-"));
@@ -97,10 +97,12 @@ test("tool detail capture is an explicit private setting and does not rewrite cr
     const original = await initialize(home);
     assert.equal((await loadExtensionSettings(home)).captureToolDetails, false);
     await setToolDetailCapture(true, home);
+    await setAutoAgents(true, home);
     assert.equal((await loadExtensionSettings(home)).captureToolDetails, true);
     assert.equal((await stat(join(home, "extension-settings.json"))).mode & 0o777, 0o600);
     assert.deepEqual(await loadConfig(home), original);
     await setToolDetailCapture(false, home);
     assert.equal((await loadExtensionSettings(home)).captureToolDetails, false);
+    assert.equal((await loadExtensionSettings(home)).autoAgents, true);
   } finally { await rm(home, { recursive: true, force: true }); }
 });

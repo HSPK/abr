@@ -225,9 +225,9 @@ export function PlanResources(props: PlanningProps & {
               onCloseAutoFocus={event => {
                 if (editing() !== undefined || trigger.closest("[hidden]")) event.preventDefault();
               }}>
-              <DropdownMenu.Item class="context-item" disabled={documents().ids.length >= 32}
+              <DropdownMenu.Item class="context-item"
                 onSelect={() => props.openDocument(undefined, trigger)}><Icon name="file" />Document</DropdownMenu.Item>
-              <DropdownMenu.Item class="context-item" disabled={links().length >= 32}
+              <DropdownMenu.Item class="context-item"
                 onSelect={() => { trigger.focus({ preventScroll: true }); setEditing(-1); }}><Icon name="link" />Link…</DropdownMenu.Item>
               <Show when={documents().ids.length}>
                 <DropdownMenu.Separator class="context-separator" />

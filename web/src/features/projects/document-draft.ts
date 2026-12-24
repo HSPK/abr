@@ -1,5 +1,5 @@
 import { createEffect, createSignal, onCleanup } from "solid-js";
-import { projectSchema, type Project, type ProjectDocument } from "../../../../src/protocol/projects.ts";
+import { projectDocumentSchema, type Project, type ProjectDocument } from "../../../../src/protocol/projects.ts";
 import { view } from "../../app/state.ts";
 import { commandId } from "../../shared/command-id.ts";
 import { failureMessage, RequestFailure } from "../../shared/request.ts";
@@ -37,15 +37,17 @@ function documentDraft(initial: Project, doc: ProjectDocument | undefined, reque
     const next = value();
     const documents = base.documents.filter(item => item.id !== next.id);
     const index = base.documents.findIndex(item => item.id === next.id);
-    if (!remove) documents.splice(index < 0 ? documents.length : index, 0, next);
-    const parsed = projectSchema.safeParse({ ...base, documents });
-    if (!parsed.success) {
-      setError("Check the title and document size (64K characters, 256 KB per project).");
-      return false;
+    if (!remove) {
+      const parsed = projectDocumentSchema.safeParse(next);
+      if (!parsed.success) {
+        setError("Check the document title.");
+        return false;
+      }
+      documents.splice(index < 0 ? documents.length : index, 0, parsed.data);
     }
     setBusy(true);
     try {
-      const result = await request(base, parsed.data);
+      const result = await request(base, { ...base, documents });
       if (disposed) return false;
       deleted = remove;
       setProject(result);

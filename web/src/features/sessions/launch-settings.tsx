@@ -1,12 +1,12 @@
 import { For, Show, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup } from "solid-js";
-import { Button, Icon, PreferenceRow } from "../../components/index.ts";
-import { PickerPopover, SelectControl } from "../../components/select-control.tsx";
-import { launchEffortSchema, launchModelSchema, tmuxTargetSchema, type TmuxTarget, type SessionLaunchSettings, type SessionLauncherKind } from "../../../../src/protocol/machine-workspace-protocol.ts";
+import { Button, PreferenceRow } from "../../components/index.ts";
+import { SelectControl } from "../../components/select-control.tsx";
+import { tmuxTargetSchema, type TmuxTarget, type SessionLaunchSettings, type SessionLauncherKind } from "../../../../src/protocol/machine-workspace-protocol.ts";
 import { machineError, type MachineActions } from "../machines/types.ts";
 import { RequestFailure } from "../../shared/request.ts";
 import { BoundedCache, estimatedBytes } from "../timeline/state.ts";
 import { view, type ModelOption } from "../../app/state.ts";
-import { ModelChoices } from "../composer/details.tsx";
+import { DefaultModelPicker } from "./default-model-picker.tsx";
 import { rememberLaunchModel } from "./conversation-drafts.ts";
 import "./launch-settings.css";
 
@@ -66,13 +66,12 @@ export function TmuxTargetFields(props: {
 
 export function SessionLaunchSettingsPanel(props: {
   machineId: string; active: boolean; online: boolean; actions: MachineActions; launcherOnly?: boolean;
-  models?: ModelOption[]; modelsLoading?: boolean; modelHint?: string;
+  models?: ModelOption[]; modelsLoading?: boolean; modelHint?: string; modelRevision?: number;
 }) {
   const [settings, setSettings] = createSignal<SessionLaunchSettings>();
   const [launcher, setLauncher] = createSignal<SessionLauncherKind>("tmux");
   const [target, setTarget] = createSignal<TmuxTarget>({ mode: "isolated" });
   const [model, setModel] = createSignal<Pick<SessionLaunchSettings, "defaultModel" | "defaultReasoningEffort" | "defaultContextTier">>({});
-  const [modelOpen, setModelOpen] = createSignal(false);
   const [error, setError] = createSignal("");
   const [loading, setLoading] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
@@ -98,7 +97,6 @@ export function SessionLaunchSettingsPanel(props: {
     const token = ++version;
     cancelTimer();
     controller?.abort();
-    setModelOpen(false);
     queue = {};
     display(id ? confirmed.get(id) : undefined);
     setSaving(false); setConflict(false); setError(""); setLoading(Boolean(id));
@@ -123,7 +121,7 @@ export function SessionLaunchSettingsPanel(props: {
     } catch (failure) { if (token === version && !controller.signal.aborted) setError(machineError(failure)); }
     finally { if (token === version) setLoading(false); }
   }
-  createEffect(on(activeId, id => void load(id)));
+  createEffect(on([activeId, () => props.modelRevision], ([id]) => void load(id)));
   createEffect(() => {
     if (!view.signedIn) { confirmed.clear(); writes.clear(); }
   });
@@ -184,32 +182,8 @@ export function SessionLaunchSettingsPanel(props: {
     if (changedMode) save();
     else timer = window.setTimeout(save, 450);
   }
-  const modelId = () => model().defaultModel ?? "__default";
   const canEditModel = () => props.online && !loading() && !conflict() && settings()?.defaultModel !== undefined;
   const hasModelOptions = () => settings()?.defaultContextTier !== undefined && settings()?.defaultReasoningEffort !== undefined;
-  const modelOptions = createMemo((): ModelOption[] => {
-    const available = new Map<string, ModelOption>([["__default", { id: "__default", name: "Copilot default" }], ["auto", { id: "auto", name: "Auto" }]]);
-    for (const row of props.models ?? []) {
-      if (row.id !== "auto" && launchModelSchema.safeParse(row.id).success) available.set(row.id, hasModelOptions() ? {
-        ...row, supportedReasoningEfforts: row.supportedReasoningEfforts?.filter(level => launchEffortSchema.safeParse(level).success),
-      } : { id: row.id, name: row.name });
-    }
-    const current = modelId();
-    if (!available.has(current)) {
-      const { defaultReasoningEffort: effort, defaultContextTier: tier } = model();
-      available.set(current, { id: current, name: current,
-        supportedReasoningEfforts: effort ? [effort] : undefined, contextTiers: tier ? [{ id: tier }] : undefined });
-    }
-    return [...available.values()];
-  });
-  createEffect(() => { if (!canEditModel()) setModelOpen(false); });
-  const catalog = {
-    get binding() { return props.machineId; },
-    get rows() { return modelOptions(); },
-    get loading() { return !!props.modelsLoading; },
-    get loaded() { return !props.modelsLoading; },
-    supported: true, online: true, error: "", truncated: false,
-  };
   const launcherOptions = [{ value: "tmux" as const, label: "tmux" }, { value: "herdr" as const, label: "Herdr" }];
   const launcherDisabled = () => loading() || conflict() || settings()?.defaultLauncher === undefined;
   function changeLauncher(value: string | undefined) {
@@ -235,25 +209,14 @@ export function SessionLaunchSettingsPanel(props: {
       </Show>
       <Show when={settings() && settings()?.defaultLauncher === undefined}><p class="field-help">Update this machine's daemon to save a default launcher.</p></Show>
       <Show when={props.models}>
-        <PreferenceRow label="Default model" for="settings-launch-model">
-          <div class="select-control">
-            <PickerPopover id="settings-launch-model" label="Default model" class="select-control-trigger"
-              contentLabel="Default model selection" contentClass="composer-popover model-popover" arrowClass="composer-popover-arrow"
-              open={modelOpen()} onOpenChange={setModelOpen} placement="bottom-end" disabled={!canEditModel()}
-              trigger={<><span>{settings()?.defaultModel !== undefined ? modelOptions().find(row => row.id === modelId())?.name
-                : loading() ? "Loading..." : "Unavailable"}</span><Icon name="chevron" /></>}>
-              {close => <div class="model-picker"><ModelChoices catalog={catalog} active enabled={canEditModel()}
-                saved={{ id: modelId(), effort: model().defaultReasoningEffort, tier: model().defaultContextTier ?? undefined }}
-                apply={(id, effort, tier) => {
-                  const parsed = launchEffortSchema.safeParse(effort);
-                  setModel({ defaultModel: id === "__default" ? null : id, ...(hasModelOptions() ? {
-                    defaultReasoningEffort: parsed.success ? parsed.data : null, defaultContextTier: tier ?? null,
-                  } : {}) });
-                  close();
-                  save();
-                }} /></div>}
-            </PickerPopover>
-          </div>
+        <PreferenceRow label="Copilot launch model" for="settings-launch-model">
+          <DefaultModelPicker launch machineId={props.machineId} models={props.models ?? []} loading={props.modelsLoading}
+            disabled={!canEditModel()} unavailable={settings()?.defaultModel !== undefined ? undefined : loading() ? "Loading..." : "Unavailable"}
+            model={model().defaultModel} effort={model().defaultReasoningEffort} tier={model().defaultContextTier}
+            apply={(defaultModel, defaultReasoningEffort, defaultContextTier) => {
+              setModel({ defaultModel, ...(hasModelOptions() ? { defaultReasoningEffort, defaultContextTier } : {}) });
+              save();
+            }} />
         </PreferenceRow>
         <Show when={settings() && !hasModelOptions()}
           fallback={<Show when={settings() && props.modelHint}><p class="field-help">{props.modelHint}</p></Show>}>

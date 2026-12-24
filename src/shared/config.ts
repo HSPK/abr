@@ -16,7 +16,9 @@ export const configSchema = z.object({
   server: endpointSchema.extend({ loginTokenFile: z.string().refine(isAbsolute, "Login token file must be an absolute path").optional() }),
 });
 export type Config = z.infer<typeof configSchema>;
-const extensionSettingsSchema = z.object({ version: z.literal(1), captureToolDetails: z.boolean() });
+const extensionSettingsSchema = z.object({
+  version: z.literal(1), captureToolDetails: z.boolean(), autoAgents: z.boolean().optional(),
+});
 export type ExtensionSettings = z.infer<typeof extensionSettingsSchema>;
 
 export { configHome };
@@ -154,11 +156,19 @@ export async function loadExtensionSettings(home = configHome()): Promise<Extens
 }
 
 export async function setToolDetailCapture(enabled: boolean, home = configHome()): Promise<void> {
-  await loadExtensionSettings(home);
+  await updateExtensionSettings({ captureToolDetails: enabled }, home);
+}
+
+export async function setAutoAgents(enabled: boolean, home = configHome()): Promise<void> {
+  await updateExtensionSettings({ autoAgents: enabled }, home);
+}
+
+async function updateExtensionSettings(patch: Partial<Omit<ExtensionSettings, "version">>, home: string) {
+  const settings = await loadExtensionSettings(home);
   const path = join(home, "extension-settings.json");
   const temporary = join(home, `.extension-settings-${randomUUID()}.tmp`);
   try {
-    await writeFile(temporary, `${JSON.stringify({ version: 1, captureToolDetails: enabled })}\n`, { mode: 0o600, flag: "wx" });
+    await writeFile(temporary, `${JSON.stringify({ ...settings, ...patch })}\n`, { mode: 0o600, flag: "wx" });
     await rename(temporary, path);
   } finally {
     await unlink(temporary).catch((error: unknown) => {

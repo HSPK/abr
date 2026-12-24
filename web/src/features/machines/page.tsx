@@ -8,7 +8,7 @@ import { Button, EmptyState, Icon, Modal } from "../../components/index.ts";
 import { ActiveFilterChips, RemovableChip } from "../../components/chips.tsx";
 import { InventoryToolbar, inventoryScrollEdges } from "../../components/inventory.tsx";
 import { FilterMenu } from "../../components/filter-menu.tsx";
-import { view, setView, openDialog, closeDialog } from "../../app/state.ts";
+import { view, setView, openDialog, closeDialog, visibleWorkspacePage } from "../../app/state.ts";
 import { commandId } from "../../shared/command-id.ts";
 import type { WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
 import { MachineList } from "./list.tsx";
@@ -205,7 +205,7 @@ export function MachinesPage(props: { actions: MachineActions }) {
     if (next >= 0) { event.preventDefault(); elements[next]!.click(); elements[next]!.focus(); }
   }
   return <section id="machines-page" class="page-panel machine-workspace" aria-labelledby="machines-tab"
-    hidden={view.page !== "machines"} data-compact={view.compact} data-detail={Boolean(selected())}>
+    hidden={visibleWorkspacePage() !== "machines"} data-compact={view.compact} data-detail={Boolean(selected())}>
     <h1 class="visually-hidden">Machines</h1>
     <section id="machine-detail" class="machine-detail" aria-label="Machine details" data-active-kind={tabs().find(tab => tab.id === currentTab())?.kind ?? currentTab()}>
       <Show when={machine()} fallback={<div class="machine-empty"><Icon name="machines" /><span class="field-help">Select a machine</span></div>}>

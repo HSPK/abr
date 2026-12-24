@@ -9,10 +9,25 @@ that user. A process running under the same OS account is inside that boundary.
 
 ## Install and remove
 
+Run `erga ext auto on` once before starting the erga daemon to manage both
+Claude Code and [Codex](codex.md). Start **`claude`** normally or run
+`/reload-plugins` in existing terminals. Check `claude plugin list` for
+`erga@skills-dir`. No shell alias or model configuration is needed.
+
+At startup erga links `skills/erga` under the user's Claude config directory
+to a versioned copy of the bundled Mod in the private erga home. It refreshes
+its own link on upgrades and leaves unrelated skills and manual installations
+alone. `erga ext auto off` removes only that link at the next daemon start.
+Use the same `CLAUDE_CONFIG_DIR` and `ERGA_HOME` for both processes if customized.
+The Mod also recognizes `ABR_HOME` and the legacy `~/.config/abr/config.json`.
+
+### Manual installation
+
+To manage the Mod yourself instead of using automatic mode:
+
 1. Use matching builds of erga server, web and daemon. Set `ERGA_CLAUDE=1` on
    the **daemon** at startup. The default is off. Give Claude and the daemon
-   the same absolute `ERGA_HOME` (default `~/.config/erga`; set it explicitly
-   for legacy `~/.config/abr`) and, if customized, `CLAUDE_CONFIG_DIR`.
+   the same absolute `ERGA_HOME` and, if customized, `CLAUDE_CONFIG_DIR`.
    Keep `ERGA_HOME` owned by you, mode 0700, and the full `claude.sock` path
    within 100 bytes. The daemon creates this socket with mode 0600.
 2. From the checkout or installed `erga-cli` package root, copy the complete
@@ -90,8 +105,12 @@ that user. A process running under the same OS account is inside that boundary.
   a server and daemon that support the timing handshake. The daemon checks the
   remaining server budget once and deducts the full check round trip using its
   own monotonic clock. Missing, mismatched or expired timing information rejects
-  an unsent Stop. A local daemon request uses its own deadline. This does not
-  change prompt delivery or require a newer Mod. No model changes, fork, launch,
+  an unsent Stop. If the server connection drops before the daemon receives
+  confirmation, the daemon rejects the Stop. Once confirmed and queued, it can
+  still reach the Mod once during a server disconnect or after reconnect, but
+  only for the original turn and generation before the original deadline.
+  `delivery_unknown` does not cancel or retry it. A local daemon request uses
+  its own deadline. No model changes, fork, launch,
   Teams or Copilot-specific inspection.
 - Only new root `classic.PermissionRequest` hooks not already decided below
   the Mod can be answered. The exact request, generation and fingerprint are

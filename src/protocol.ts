@@ -311,6 +311,7 @@ export const wireSchema = z.discriminatedUnion("type", [
     historyCapabilities: z.object({ userNavigation: z.literal(true), images: z.literal(true).optional() }).optional(),
     workspace: z.literal(true).optional(),
     workspaceVersion: z.literal(2).optional(),
+    agentSettings: z.literal(true).optional(),
     fileTools: z.literal(true).optional(),
     fileUploads: z.literal(true).optional(),
     gitDiff: z.literal(true).optional(),

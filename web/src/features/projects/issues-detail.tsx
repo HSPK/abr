@@ -12,7 +12,7 @@ import { sameOrder } from "../../shared/inventory-reorder.ts";
 import { stabilizeMenuPointer } from "../../shared/menu-pointer.ts";
 import { Picker, SearchSelectControl, SelectControl } from "../../components/select-control.tsx";
 import { SessionDot } from "../sessions/session-choice.tsx";
-import { issueChoice, IssueDescription, IssueLabelChips, IssueLabelInput, IssueMenus, IssueMilestone, IssueStatusIcon, parentChoices, QuickIssueStatus } from "./issues-fields.tsx";
+import { issueChoice, IssueDescription, IssueLabelChips, IssueLabelInput, IssueMenus, IssueMilestone, IssueStatusIcon, parentChoices, QuickIssueStatus, readIssueTitle } from "./issues-fields.tsx";
 import { IssueDiscussion, IssueSessions, watchIssueAgent } from "./issues-discussion.tsx";
 import { CreateIssue, IssueConfirmation } from "./issue-create.tsx";
 import { countSubIssue, dependents, issueIndex, issueSubtree, recordActivity, removeIssue, updateIssue } from "./issues-model.ts";
@@ -24,7 +24,6 @@ import type { PlanningProps } from "./plan.ts";
 interface DetailProps {
   planning: PlanningProps;
   id: number;
-  full: boolean;
   mount: HTMLElement;
   childrenOpen: boolean;
   setChildrenOpen(open: boolean): void;
@@ -526,10 +525,8 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
               });
             }}
             onInput={event => {
-              const field = event.currentTarget;
-              if (field.value.includes("\n")) field.value = field.value.replace(/\n/g, " ");
               beginEdit();
-              setDraftTitle(field.value);
+              setDraftTitle(readIssueTitle(event.currentTarget));
               queue();
             }}
             onBlur={() => { if (!composing) void save(); }}
@@ -619,7 +616,7 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
             </Show>
             <Button ref={addChild} class="button chip sub-issue-add" classList={{ "icon-button": !!children().length }}
               aria-label="Add sub-issue" aria-expanded={addingChild()}
-              disabled={disabled() || props.full || !saved()}
+              disabled={disabled() || !saved()}
               onClick={() => {
                 props.setChildrenOpen(true);
                 if (addingChild()) document.getElementById("sub-issue-title")?.focus();

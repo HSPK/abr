@@ -21,12 +21,14 @@ import { inventoryAliasKey, inventoryAliasSchema, inventoryAliasesSchema, type I
 import { projectColorMutationSchema, projectColorSchema, projectColorsSchema, type ProjectColorMutation } from "../protocol/project-colors.js";
 import { readMarkerSchema, type ReadMarkerMutation } from "../protocol/read-markers.js";
 import { changeIssueSession, issueLead, issueSessionLinkSchema, projectSchema, projectTargetSchema, recordActivity, type IssueSessionLink, type Project, type ProjectTarget } from "../protocol/projects.js";
-import { readProject, type ProjectRead } from "../protocol/project-context.js";
+import type { ProjectRead } from "../protocol/project-context.js";
+import { mergeProject, type ProjectPatch, type ProjectView } from "../protocol/project-changes.js";
+import { ProjectRecords, projectTables } from "./project-records.js";
 
 const LIFECYCLE_REPROJECT_TYPES = new Set(["session.shutdown", "bridge.detached", "session.title_changed"]);
 const LIFECYCLE_REPROJECT_SQL = [...LIFECYCLE_REPROJECT_TYPES].map((type) => `'${type}'`).join(",");
 const MACHINE_CONTACT_PERSIST_MS = 60000;
-export const RETAINED_TABLES = ["sessions", "machines", "commands", "permission_claims", "connection_deliveries", "browser_sessions", "store_meta", "session_annotations", "session_read_markers", "message_pins", "favorites", "inventory_aliases", "project_colors", "projects"] as const;
+export const RETAINED_TABLES = ["sessions", "machines", "commands", "permission_claims", "connection_deliveries", "browser_sessions", "store_meta", "session_annotations", "session_read_markers", "message_pins", "favorites", "inventory_aliases", "project_colors", "projects", "project_records"] as const;
 
 export function commandMetadata(command: Command | CommandMetadata): CommandMetadata {
   const { id, sessionId, generation, kind } = command;
@@ -273,6 +275,7 @@ export class BridgeStore {
       CREATE TABLE IF NOT EXISTS inventory_aliases (key TEXT PRIMARY KEY, body TEXT NOT NULL, revision INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS project_colors (machine_id TEXT NOT NULL, cwd TEXT NOT NULL, color TEXT NOT NULL, revision INTEGER NOT NULL, icon TEXT NOT NULL DEFAULT 'cube', PRIMARY KEY(machine_id, cwd));
       CREATE TABLE IF NOT EXISTS projects (key TEXT PRIMARY KEY, body TEXT NOT NULL, revision INTEGER NOT NULL);
+      ${projectTables}
       DROP TABLE IF EXISTS focus_receipts;
       DROP TABLE IF EXISTS focus_state;
     `);
@@ -452,14 +455,15 @@ export class BridgeStore {
   }
 
   getProject(target: ProjectTarget): Project {
-    const { machineId, cwd } = projectTargetSchema.parse(target);
-    const row = this.statement("SELECT body FROM projects WHERE key=?").get(projectKey(machineId, cwd));
-    return row ? projectSchema.parse(JSON.parse(String(row.body)))
-      : { machineId, cwd, revision: 0, status: "Planned", progress: 0, documents: [] };
+    return new ProjectRecords(this.db, projectTargetSchema.parse(target)).full();
+  }
+
+  syncProject(target: ProjectTarget, view: ProjectView) {
+    return new ProjectRecords(this.db, projectTargetSchema.parse(target)).sync(view);
   }
 
   readProject({ machineId, cwd, query }: ProjectRead) {
-    return readProject(this.getProject({ machineId, cwd }), query);
+    return new ProjectRecords(this.db, { machineId, cwd }).read(query);
   }
 
   linkIssueSession(input: IssueSessionLink) {
@@ -467,22 +471,71 @@ export class BridgeStore {
     const session = this.getSession(sessionId);
     if (!session?.connected || session.generation !== generation || session.adapter !== "extension" ||
         projectKey(session.machineId, session.cwd) !== projectKey(machineId, cwd)) return undefined;
-    const project = this.getProject({ machineId, cwd });
+    const project = new ProjectRecords(this.db, { machineId, cwd }).index();
     const plan = project.plan, issue = plan?.issues.find(item => item.id === issueId);
     if (!plan || !issue) return undefined;
     if (issue.sessionIds.includes(sessionId)) return { revision: project.revision, changed: false };
     if (issue.sessionIds.length >= 64) return undefined;
     const linked = recordActivity(changeIssueSession(issue, "link", sessionId),
       issueLead(issue) ? "Started collaborator session" : "Started lead session");
-    const saved = this.saveProject({ ...project, plan: { ...plan, issues: plan.issues.map(item => item === issue ? linked : item) } }, project);
+    const saved = this.saveProject({ ...project, plan: { ...plan, issues: plan.issues.map(item => item === issue ? linked : item) } }, project,
+      { issues: [{ ...linked, activity: [] }], append: [{ id: issueId, entries: linked.activity.slice(-1) }] });
     return saved && { revision: saved.revision, changed: true };
   }
 
   setProject(input: Project): Project | undefined {
-    return this.saveProject(input, this.getProject({ machineId: input.machineId, cwd: input.cwd }));
+    return this.saveProject(input, new ProjectRecords(this.db, input).index());
   }
 
-  private saveProject(input: Project, previous: Project): Project | undefined {
+  patchProject(input: ProjectPatch) {
+    const { machineId, cwd, patch, ...fields } = input;
+    const records = new ProjectRecords(this.db, { machineId, cwd });
+    const receipt = (revision: number) => ({ machineId, cwd, revision,
+      ...(patch.returnIssue && { issue: records.issueReceipt(patch.returnIssue) }) });
+    if (new Set(patch.append?.map(row => row.id)).size !== (patch.append?.length ?? 0)) return;
+    const revision = records.appendOnly(input);
+    if (revision) {
+      this.changed({ type: "projects" });
+      return receipt(revision);
+    }
+    const previous = records.index();
+    if (previous.revision !== input.revision) return;
+    const known = new Map(previous.plan?.issues.map(row => [row.id, row]));
+    const additions = new Map(patch.append?.map(row => [row.id, row.entries]));
+    const rows = new Map(patch.issues?.map(row => [row.id, row]));
+    if (rows.size !== (patch.issues?.length ?? 0)) return;
+    for (const [id, row] of rows) {
+      const prior = known.get(id);
+      if (prior && row.activity.length) return;
+      if (prior) rows.set(id, { ...row, activity: prior.activity });
+    }
+    for (const [id, entries] of additions) {
+      const prior = rows.get(id) ?? known.get(id);
+      if (!prior || !known.has(id)) return;
+      rows.set(id, { ...prior, activity: [...prior.activity, ...entries] });
+    }
+    if (patch.clearImages?.some(id => !rows.has(id) || rows.get(id)?.images)) return;
+    for (const [before, changed, order] of [
+      [previous.documents, patch.documents, patch.documentOrder],
+      [previous.plan?.issues, patch.issues, patch.issueOrder],
+      [previous.plan?.updates, patch.updates, patch.updateOrder],
+      [previous.plan?.milestones, patch.milestones, patch.milestoneOrder],
+    ] as const) {
+      const ids = new Set<number | string>(before?.map(item => item.id));
+      const next = order ? new Set<number | string>(order) : ids;
+      const edits = new Set<number | string>(changed?.map(item => item.id));
+      if (edits.size !== (changed?.length ?? 0) || changed?.some(item => !next.has(item.id)) ||
+          order?.some(id => !ids.has(id) && !edits.has(id))) return;
+    }
+    if (!fields.plan && (rows.size || patch.milestones || patch.resources || patch.updates)) return;
+    const merged = mergeProject(previous, { ...fields, machineId, cwd, changes: { ...patch, issues: [...rows.values()] } });
+    const parsed = projectSchema.safeParse(merged);
+    if (!parsed.success) return;
+    const saved = this.saveProject(parsed.data, previous, patch);
+    return saved && receipt(saved.revision);
+  }
+
+  private saveProject(input: Project, previous: Project, patch?: ProjectPatch["patch"]): Project | undefined {
     const next = projectSchema.parse({ ...input, revision: input.revision + 1 });
     const key = projectKey(next.machineId, next.cwd);
     if (previous.revision !== input.revision) return undefined;
@@ -509,10 +562,7 @@ export class BridgeStore {
         checked.add(id);
       }
     }
-    const result = input.revision === 0
-      ? this.run("INSERT INTO projects(key,body,revision) VALUES (?,?,1) ON CONFLICT DO NOTHING", key, JSON.stringify(next))
-      : this.run("UPDATE projects SET body=?,revision=? WHERE key=? AND revision=?", JSON.stringify(next), next.revision, key, input.revision);
-    if (!result.changes) return undefined;
+    if (!new ProjectRecords(this.db, next).save(next, previous, patch)) return undefined;
     this.changed({ type: "projects" });
     return next;
   }

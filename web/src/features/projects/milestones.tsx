@@ -370,7 +370,7 @@ export function Milestones(props: PlanningProps) {
           }} />;
       }}</For>
       <InventoryRow ref={add} class="plan-add" aria-label="New milestone" title="Milestone" leading={<Icon name="plus" />}
-        disabled={props.disabled || !!creating() || items().size >= 64} onClick={() => {
+        disabled={props.disabled || !!creating()} onClick={() => {
           if (props.editingMilestone) props.editMilestone();
           const id = commandId();
           setCreating(id);

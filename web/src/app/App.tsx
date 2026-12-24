@@ -7,7 +7,7 @@ import { projectFolderName } from "../domain/project-groups.ts";
 import { SessionList } from "../features/sessions/list.tsx";
 import { SessionTitle } from "../features/sessions/session-title.tsx";
 import { animateDisclosure, cancelDisclosure, InventorySidebar, InventoryToolbar, inventoryScrollEdges } from "../components/inventory.tsx";
-import { view, setView, isConversationPage, issueAgentOpen, pendingIssueWindow, notice } from "./state.ts";
+import { view, setView, isConversationPage, issueAgentOpen, pendingIssueWindow, notice, visibleWorkspacePage } from "./state.ts";
 import { startApplication } from "./controller.ts";
 import { connectingTheme } from "./page-state-storage.ts";
 import type { ApplicationActions } from "./contracts.ts";
@@ -214,7 +214,7 @@ export function App() {
       </section>
       <ContextSurface actions={callbacks} class={`app-shell app-layout${view.theme === "dark" ? " dark-workspace" : ""}${view.compact ? " mobile-merged-header" : ""}${view.sidebar ? " sidebar-open" : ""}${view.sidebarCollapsed ? " sidebar-collapsed" : ""}${view.sidebarPreview ? " sidebar-preview" : ""}`} hidden={!view.signedIn}>
           <SidebarToggle id="sidebar-trigger" actions={() => actions}
-            hidden={mobileMergedHeader() || !(view.compact || view.sidebarCollapsed)} />
+            hidden={mobileMergedHeader() || !(view.compact || view.sidebarCollapsed && view.page !== "settings")} />
           <div id="sidebar-backdrop" aria-hidden="true" />
           <InventorySidebar id="session-panel" class={`session-panel${view.sidebar ? " is-open" : ""}`} aria-label="Navigation" tabIndex="-1">
           <Navigation actions={() => actions}>
@@ -255,13 +255,13 @@ export function App() {
           </Navigation>
             <div id="sidebar-resize" class="sidebar-resize pane-resize" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-controls="session-panel" aria-valuemin="220" aria-valuemax="480" aria-valuenow="268" tabIndex="0" />
           </InventorySidebar>
-          <div id="workspace-pages" class="workspace-pages" classList={{ "with-issue-agent": issueAgentOpen() || !!preview() || leaving(), "agent-maximized": maximized() }}>
+          <div id="workspace-pages" class="workspace-pages" classList={{ "with-issue-agent": issueAgentOpen() || !!preview() || leaving(), "agent-maximized": maximized(), "with-settings": visibleWorkspacePage() === "settings" }}>
           <SettingsPage actions={() => actions} />
           <ConnectionsPage actions={() => actions} />
-          <Show keyed when={view.signedIn && view.page === "project" && view.projectId}>{id =>
+          <Show keyed when={view.signedIn && visibleWorkspacePage() === "project" && view.projectId}>{id =>
             <ProjectPage id={id} app={actions} documents={documents} actions={callbacks} selectCreation={selectCreation} />
           }</Show>
-          <section ref={sessionPage} id="sessions-page" class="session-page" aria-labelledby="sessions-tab" hidden={!windowVisible() && !leaving()}
+          <section ref={sessionPage} id="sessions-page" class="session-page" aria-labelledby="sessions-tab" hidden={!windowVisible() && !leaving() && visibleWorkspacePage() !== "sessions"}
             inert={!windowVisible()}
             style={{
               "--agent-width": view.issueWindow.width ? `${view.issueWindow.width}px` : undefined,

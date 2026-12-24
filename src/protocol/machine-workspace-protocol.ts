@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { agentSchema, agentSettingsQuery, agentSettingsReply, launchModelSchema } from "./agent-settings.js";
 import { FILE_SERVE_CHUNK_BYTES, FILE_UPLOAD_MAX_BYTES } from "./local-report-protocol.js";
 
 const path = z.string().max(4096).refine(value => !value.includes("\0"));
@@ -37,7 +38,7 @@ export const recentSessionSchema = resumeSourceSchema.extend({
   title: z.string().max(256), cwd: path.optional(), inUse: z.boolean(),
 }).strict();
 export type RecentSession = z.infer<typeof recentSessionSchema>;
-export const launchModelSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/);
+export { launchModelSchema };
 export const launchEffortSchema = z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
 export const sessionLaunchSettingsSchema = z.object({
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1), tmux: tmuxTargetSchema,
@@ -51,6 +52,7 @@ export const sessionLaunchSchema = z.object({
   id, cwd: path, nativeSessionId: id, launcher: sessionLauncherKindSchema, attach: z.string().min(1).max(8192),
 }).strict();
 export const workspaceQuerySchema = z.discriminatedUnion("operation", [
+  agentSettingsQuery,
   z.object({ operation: z.literal("info") }).strict(),
   z.object({ operation: z.literal("session-capabilities") }).strict(),
   z.object({ operation: z.literal("session-recents") }).strict(),
@@ -90,10 +92,11 @@ export const workspaceQuerySchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("search"), id, path: path.optional(), query: z.string().min(1).max(512).refine(value => !/[\0\r\n]/.test(value)),
     regex: z.boolean().optional(), caseSensitive: z.boolean().optional(), hidden: z.boolean().optional(), glob: z.string().max(256).refine(value => !value.includes("\0")).optional() }).strict(),
   z.object({ operation: z.literal("search-cancel"), id }).strict(),
-  z.object({ operation: z.literal("terminal-open"), id, cwd: path.optional(), ...size }).strict(),
+  z.object({ operation: z.literal("terminal-open"), id, cwd: path.optional(), loginAgent: agentSchema.optional(), ...size }).strict(),
   z.object({ operation: z.literal("terminal-close"), id }).strict(),
 ]);
 export const workspaceReplySchema = z.discriminatedUnion("operation", [
+  agentSettingsReply,
   z.object({ operation: z.literal("session-capabilities"), available: z.boolean(), root: path.optional(), reason: z.string().max(512).optional(),
     background: z.literal(true).optional(), fork: z.literal(true).optional(), resume: z.literal(true).optional(), herdrTargets: z.literal(true).optional(),
     herdrSessionSelection: z.literal(true).optional(), launchNames: z.literal(true).optional(), settings: sessionLaunchSettingsSchema.optional(),

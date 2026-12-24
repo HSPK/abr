@@ -5,11 +5,31 @@ This opt-in integration targets [Codex 0.180.0](https://github.com/openai/codex/
 It does not start a second writer, read rollout files, scan processes, capture a
 terminal, simulate keystrokes or open a network listener.
 
-**An embedded `codex` session is not attachable.** Start the terminal with
-`--remote` against the same private socket. Do not open the same conversation
-in a second standalone runtime to make it visible to erga.
-
 ## Connect
+
+Install Codex and run `erga ext auto on` once before starting the erga daemon.
+This also enables [Claude Code](claude-code.md). On startup and reconnect,
+erga runs the official idempotent `codex app-server daemon start`, then connects
+to the private socket returned by Codex. On Linux under systemd the command runs
+in an independent user scope. The official Codex daemon owns its installation,
+updates and lifetime. erga never runs `restart`, `stop` or `enable-remote-control`.
+
+Start **`codex`** as usual. Check `codex app-server daemon version` for the
+running server. Use the same user and `CODEX_HOME` in both places. Shared
+sessions use the environment of the App Server, not each new shell. No model,
+login, proxy or shell settings are rewritten. The first local message may be
+needed before Codex lets erga join the thread.
+
+**An embedded session is not attachable.** Already-running standalone terminals,
+`--no-daemon`, some CLI overrides and incompatible server setups can use an
+embedded server. Finish or exit that session before resuming it on the shared
+server. Do not open a second writer. Use `erga ext auto off` to disable automatic
+integration at the next erga daemon start. It does not terminate Codex.
+
+### Manual socket override
+
+`ERGA_CODEX_SOCKET` takes precedence over automatic management; erga connects to
+that socket without starting a server. For a dedicated server:
 
 1. Use a trusted single-user Unix account. Start a dedicated App Server in one
    terminal. Choose an unused directory and keep the server running:

@@ -29,7 +29,7 @@ interface CallJob extends BaseJob {
 type Job = MetadataJob | CallJob;
 interface Flight { id: number; jobs: Job[]; startedAt: number }
 const writeCall = (call: StoreCall) => call.method !== "flush" &&
-  call.method !== "getProject" && call.method !== "readProject" && !isReceiptRead(call.method);
+  call.method !== "getProject" && call.method !== "syncProject" && call.method !== "readProject" && !isReceiptRead(call.method);
 
 export class StorePersistence {
   private readonly worker: Worker;
@@ -171,7 +171,7 @@ export class StorePersistence {
     if (this.reader && isReceiptRead(method) && !this.closing) return this.reader.call(method, args);
     const call = { method, args } as StoreCall;
     const serialized = JSON.stringify(call), bytes = Buffer.byteLength(serialized);
-    if (call.method === "setProject" && bytes > this.maxBytes) {
+    if ((call.method === "setProject" || call.method === "patchProject") && bytes > this.maxBytes) {
       return this.stageProject(serialized, file => {
         const staged: StoreCall = { method: "setProjectFile", args: [file] };
         return this.enqueue<K>(staged, Buffer.byteLength(JSON.stringify(staged)), apply, settled);

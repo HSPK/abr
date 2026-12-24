@@ -1,5 +1,7 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show, type JSX } from "solid-js";
+import type { Agent } from "../../../../src/protocol/agent-settings.ts";
 import { Button, Icon, PreferenceRow } from "../../components/index.ts";
+import { ModalLayer } from "../../components/modal.tsx";
 import { SelectControl } from "../../components/select-control.tsx";
 import { bindSearchTimeZone, searchTimeZone, searchTimeZones } from "./search-time-zone.ts";
 import { view, type ModelOption } from "../../app/state.ts";
@@ -10,21 +12,26 @@ import { activeDraft } from "../sessions/conversation-drafts.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import "./settings.css";
 import { UpdateRow } from "./update-row.tsx";
+import { AgentSettingsPanel, type AgentDraft } from "./agent-settings.tsx";
+import { agentNames, SettingsNavigation, type Destination } from "./navigation.tsx";
 
 declare const __ABR_WEB_BUILD__: { version: string; git?: string; builtAt: string };
 const { version, git, builtAt } = __ABR_WEB_BUILD__;
 
-function SettingsSection(props: { id: string; title: string; children: JSX.Element }) {
-  return <section class="settings-group" aria-labelledby={props.id}>
-    <h2 id={props.id}>{props.title}</h2>
+function SettingsSection(props: { id: string; title: string; hidden?: boolean; joined?: boolean; children: JSX.Element }) {
+  return <section class="settings-group" aria-labelledby={props.id} hidden={props.hidden}>
+    <h2 id={props.id} classList={{ "visually-hidden": !!props.joined }}>{props.title}</h2>
     <div class="settings-rows">{props.children}</div>
   </section>;
 }
 
-function LauncherSettings(props: { actions: ApplicationActions }) {
+function LauncherSettings(props: { actions: ApplicationActions; active: Destination }) {
   const [selected, setSelected] = createSignal(activeDraft()?.machineId ?? view.target.machineId ?? view.selectedMachine ??
     view.machine.all.find(machine => machine.connected)?.id);
   const machine = () => view.machine.all.find(item => item.id === selected());
+  const [modelRevision, setModelRevision] = createSignal(0);
+  const drafts = new Map<string, AgentDraft>();
+  const agent = () => props.active in agentNames ? props.active as Agent : undefined;
   const catalog = createMemo(() => machine()?.connected ? props.actions.machineModelSource(selected()!) : undefined, undefined, {
     equals: (a, b) => a?.source?.id === b?.source?.id && a?.source?.generation === b?.source?.generation && a?.cached?.models === b?.cached?.models,
   });
@@ -48,17 +55,42 @@ function LauncherSettings(props: { actions: ApplicationActions }) {
       if (!controller.signal.aborted) setModelsLoading(false);
     });
   });
-  return <>
-    <PreferenceRow label="Launch machine" for="settings-launch-machine">
-      <SelectControl id="settings-launch-machine" label="Launch machine" value={selected()} onChange={setSelected} contentClass="form-select-menu"
-        options={view.machine.all.map(item => ({ value: item.id, label: item.alias || item.hostname || item.id }))} />
-    </PreferenceRow>
-    <SessionLaunchSettingsPanel launcherOnly machineId={selected() ?? ""} online={!!machine()?.connected}
-      active actions={props.actions} models={models()} modelsLoading={modelsLoading()} modelHint={modelHint()} />
-  </>;
+  return <SettingsSection id="settings-sessions-heading" title={agent() ? agentNames[agent()!] : "Sessions"} joined={props.active === "general"}
+    hidden={!agent() && props.active !== "general" && props.active !== "sessions"}>
+    <Show when={view.machine.all.length} fallback={<p class="field-help">No machines available.</p>}>
+      <PreferenceRow label={agent() ? "Machine" : "Launch machine"} for="settings-launch-machine">
+        <SelectControl id="settings-launch-machine" label="Launch machine" value={selected()} onChange={setSelected} contentClass="form-select-menu"
+          options={view.machine.all.map(item => ({ value: item.id, label: item.alias || item.hostname || item.id }))} />
+      </PreferenceRow>
+      <div hidden={!!agent()}>
+        <SessionLaunchSettingsPanel launcherOnly machineId={selected() ?? ""} online={!!machine()?.connected}
+          active actions={props.actions} models={models()} modelsLoading={modelsLoading()} modelHint={modelHint()}
+          modelRevision={modelRevision()} />
+      </div>
+      <Show when={agent()} keyed>{item =>
+        <Show when={machine()?.id} keyed>{_id =>
+          <AgentSettingsPanel machine={machine()!} agent={item} actions={props.actions} drafts={drafts}
+            models={models()} modelsLoading={modelsLoading()}
+            refreshModel={() => setModelRevision(n => n + 1)} />
+        }</Show>
+      }</Show>
+    </Show>
+  </SettingsSection>;
 }
 
 export function SettingsPage(props: { actions: () => ApplicationActions }) {
+  const [active, setActive] = createSignal<Destination>("general");
+  const floating = () => view.page === "settings" && view.wideSettings;
+  const close = () => props.actions().closeSettings();
+  let panel!: HTMLElement;
+  let scroll!: HTMLDivElement;
+  function select(id: Destination) {
+    setActive(id);
+    scroll.scrollTop = 0;
+  }
+  createEffect(() => {
+    if (view.page !== "settings") select("general");
+  });
   const [zoneError, setZoneError] = createSignal("");
   const setTimeZone = bindSearchTimeZone(setZoneError);
   const https = location.protocol === "https:";
@@ -70,17 +102,16 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
     if (!pwaView.canPrompt) return "Use your browser menu to add erga to your home screen.";
   };
 
-  return <section id="settings-page" class="page-panel settings-page" role="region" aria-labelledby="settings-heading" hidden={view.page !== "settings"}>
-    <header class="panel-header inventory-heading settings-header">
-      <h1 id="settings-heading">Settings</h1>
-      <Button class="button icon-button" aria-label="Close settings" onClick={() => props.actions().closeSettings()}>
-        <Icon name="close" />
-      </Button>
-    </header>
-
-    <div class="settings-scroll">
-      <div class="settings-sections">
-        <SettingsSection id="settings-appearance-heading" title="Appearance">
+  const settings = <section ref={panel} id="settings-page" class="page-panel settings-page" classList={{ modal: floating() }}
+    role={floating() ? "dialog" : "region"} aria-modal={floating() || undefined} tabIndex="-1"
+    aria-labelledby="settings-heading" hidden={view.page !== "settings"}>
+    <h1 id="settings-heading" class="visually-hidden">Settings</h1>
+    <Show when={view.page === "settings"}>
+      <SettingsNavigation active={active()} select={select} close={close} />
+    </Show>
+    <div class="settings-scroll" ref={scroll}>
+      <div class="settings-sections" classList={{ "settings-overview": active() === "general" }}>
+        <SettingsSection id="settings-appearance-heading" title="General" hidden={active() !== "general"}>
           <PreferenceRow label="Theme" for="theme-toggle">
             <Button id="theme-toggle" class="button secondary"
               aria-label={view.theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}>
@@ -89,10 +120,6 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
               <span>{view.theme === "dark" ? "Dark" : "Light"}</span>
             </Button>
           </PreferenceRow>
-        </SettingsSection>
-
-        <SettingsSection id="settings-sessions-heading" title="Sessions">
-          <Show when={view.page === "settings" && view.machine.all.length}><LauncherSettings actions={props.actions()} /></Show>
           <PreferenceRow label="Search result time zone" for="search-time-zone"
             description={<Show when={zoneError()}><p class="field-help" role="alert">{zoneError()}</p></Show>}>
             <SelectControl id="search-time-zone" label="Search result time zone" options={searchTimeZones}
@@ -107,7 +134,9 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
           </label>
         </SettingsSection>
 
-        <SettingsSection id="settings-app-heading" title="Application">
+        <Show when={view.page === "settings"}><LauncherSettings actions={props.actions()} active={active()} /></Show>
+
+        <SettingsSection id="settings-app-heading" title="Application" hidden={active() !== "general" && active() !== "app"}>
           <UpdateRow request={action => props.actions().updateRequest(action)} webVersion={version} notify={message => props.actions().notify(message)} />
           <PreferenceRow label="Web version"
             description={<p class="field-help">Built <time dateTime={builtAt}>{builtAt.slice(0, 19).replace("T", " ")} UTC</time></p>}>
@@ -123,7 +152,7 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
           </PreferenceRow>
         </SettingsSection>
 
-        <SettingsSection id="settings-connection-heading" title="Connection">
+        <SettingsSection id="settings-connection-heading" title="Connection" hidden={active() !== "general" && active() !== "connection"}>
           <PreferenceRow label="Server" description={<p id="transport-status" class="field-help">
             {https ? "HTTPS / WSS · Encrypted in transit" : "HTTP · Not encrypted in transit"}
           </p>}>
@@ -145,4 +174,8 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
       </div>
     </div>
   </section>;
+  return <>
+    <Show when={floating()}><ModalLayer panel={() => panel} close={close} /></Show>
+    {settings}
+  </>;
 }

@@ -32,7 +32,6 @@ export interface ApplicationActions {
   setSessionFilter(kind: "machine" | "tag" | "sort" | "age" | "status" | "starred" | "reset", value?: string): void;
   toggleFavorite(target: import("../../../src/protocol/favorites.ts").FavoriteTarget): Promise<void>;
   teamsConnection: import("../features/sessions/teams.tsx").TeamsConnection;
-  sessionUserSwitch: import("../features/sessions/user-switch.tsx").SessionUserSwitch;
   sessionTools: import("../features/session-tools/controller.ts").SessionToolsController;
   sessionAvailable(id: string, generation?: string): boolean;
   images: import("../features/composer/images.ts").ImageDrafts;

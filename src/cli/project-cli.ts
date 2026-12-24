@@ -44,10 +44,7 @@ function checkIssueOwner(issue: ProjectIssue, options: Options) {
 async function readMarkdown() {
   if (process.stdin.isTTY) throw new Error("Pipe Markdown to --stdin.");
   let text = "";
-  for await (const chunk of process.stdin.setEncoding("utf8")) {
-    text += chunk;
-    if (text.length > 65536) throw new Error("Document exceeds 65,536 characters.");
-  }
+  for await (const chunk of process.stdin.setEncoding("utf8")) text += chunk;
   return text;
 }
 
@@ -143,14 +140,21 @@ export function registerProjectCommands(program: Command, clientFor: ClientFacto
       if (options.stdin) options.markdown = await readMarkdown();
       const target = await projectTarget(options);
       const client = await clientFor(options);
-      const project = await client.project(target);
+      const document = command.parent === documents && command.name() === "update" ? command.processedArgs[0] : undefined;
+      const commentTarget = command.parent === issues && command.name() === "comment" ? command.processedArgs[0] : undefined;
+      const base = await client.projectIndex(target, { document, commentTarget });
+      const project = write ? structuredClone(base) : base;
       if (options.revision !== undefined && options.revision !== project.revision) {
         throw new Error(`Project changed (revision ${project.revision}). Read it again before editing.`);
       }
       const view = handle(project, options, ...command.processedArgs);
-      const result = write ? await client.saveProject(project) : project;
+      const issueId = command.parent === issues && write && command.name() !== "delete"
+        ? command.name() === "create" ? project.plan!.nextIssue - 1 : findIssue(project, command.processedArgs[0]).id
+        : undefined;
+      const saved = write ? await client.patchProject(base, project, issueId) : undefined;
+      const result = saved?.project ?? project;
       display(command.description(), { machineId: result.machineId, cwd: result.cwd, revision: result.revision,
-        ...view(result) }, options.json);
+        ...(saved?.issue ? { issue: saved.issue } : view(result)) }, options.json);
     });
   }
 
@@ -295,10 +299,8 @@ export function registerProjectCommands(program: Command, clientFor: ClientFacto
   }
   edit(issues.command("comment <issue> <text>").description("Add a comment"), (project, _, id, text) => {
     const item = findIssue(project, id);
-    const next = recordActivity(item, text, "comment");
-    if (item === next) throw new Error("Comment limit reached");
     const items = project.plan!.issues;
-    items[items.indexOf(item)] = next;
+    items[items.indexOf(item)] = recordActivity(item, text, "comment");
     return detail(id);
   });
   edit(issues.command("delete <issue>").description("Delete issue and clean up links")

@@ -77,7 +77,11 @@ export const register: Register = on => {
   on("session.start", async ($, e, next) => {
     const result = await next(e);
     if (e.isInteractive && e.surface === "terminal") {
-      const home = await $.env.get("ERGA_HOME") || `${await $.env.get("HOME")}/.config/erga`;
+      let home = await $.env.get("ERGA_HOME") || await $.env.get("ABR_HOME");
+      if (!home) {
+        const root = `${await $.env.get("HOME")}/.config`;
+        home = await $.fs.exists(`${root}/abr/config.json`) ? `${root}/abr` : `${root}/erga`;
+      }
       socketPath = `${home}/claude.sock`;
       timer?.cancel();
       timer = $.clock.every(500, () => { void poll($); });

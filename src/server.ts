@@ -46,6 +46,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
   const navigationDaemons = new WeakSet<WebSocket>();
   const imageDaemons = new WeakSet<WebSocket>();
   const workspaceDaemons = new WeakSet<WebSocket>();
+  const agentSettingsDaemons = new WeakSet<WebSocket>();
   const fileToolDaemons = new WeakSet<WebSocket>();
   const fileUploadDaemons = new WeakSet<WebSocket>();
   const gitDiffDaemons = new WeakSet<WebSocket>();
@@ -98,6 +99,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
     interactionRead: options.interactionRead ?? interactionProxy.read, inspectionRead: options.inspectionRead ?? inspectionProxy.read,
     workspaceCall: options.workspaceCall ?? (async (machineId, query) => {
       const daemon = daemons.get(machineId);
+      if ((query.operation === "agent-settings" || query.operation === "terminal-open" && query.loginAgent) &&
+          daemon && !agentSettingsDaemons.has(daemon)) throw new HttpError(409, "Agent settings require an updated daemon connected over HTTPS or loopback.");
       if ((query.operation === "file-upload-chunk" || query.operation === "file-upload-abort" || query.operation === "file-mkdir") &&
           daemon?.readyState === WebSocket.OPEN && !fileUploadDaemons.has(daemon)) {
         throw new HttpError(409, "Update the owning daemon to upload files.");
@@ -238,6 +241,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
           else imageDaemons.delete(socket);
           if (message.workspace && message.workspaceVersion === 2) workspaceDaemons.add(socket);
           else workspaceDaemons.delete(socket);
+          if (message.agentSettings) agentSettingsDaemons.add(socket);
+          else agentSettingsDaemons.delete(socket);
           if (message.fileTools) fileToolDaemons.add(socket);
           else fileToolDaemons.delete(socket);
           if (message.fileUploads) fileUploadDaemons.add(socket);

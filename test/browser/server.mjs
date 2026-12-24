@@ -82,6 +82,7 @@ function fixtureAccounts(session) {
 const imagePayloads = new Map();
 const machineWorkspaces = new Map();
 const launchSettings = new Map();
+const agentSettings = new Map();
 const launchRecords = new Map();
 function rememberLaunch(machineId, reply) {
   launchRecords.set(`${machineId}:${reply.nativeSessionId}`, { launcher: reply.launcher, attach: reply.attach });
@@ -231,6 +232,28 @@ const serviceOptions = { host: "127.0.0.1", port: Number(new URL(fixtureOrigin).
     if (!sockets.has(id)) throw new HttpError(409, "Machine is offline");
     const workspace = machineWorkspaces.get(id);
     if (!workspace) throw new HttpError(409, "Machine workspace is not enabled");
+    if (query.operation === "agent-settings") {
+      const { agent, change, operation } = query;
+      const key = `${id}:${agent}`;
+      const accounts = agent === "copilot" && id === MACHINE ? [
+        { login: "fixture-user", host: "github.com", active: true },
+        { login: "other-user", host: "github.example.org", active: false },
+      ] : agent === "claude" ? [{ login: "claude@example.org", active: true }] : [];
+      const value = agentSettings.get(key) ?? { operation, agent, revision: "0".repeat(64), model: "",
+        protocol: agent === "claude" ? "anthropic" : "responses", signedIn: !!accounts.length, accounts,
+        access: "account", baseUrl: "", hasKey: false };
+      if (!change) return value;
+      if (change.revision !== value.revision) throw new HttpError(409, "Reload settings");
+      const { apiKey, clearKey, ...fields } = change;
+      const saved = { ...value, ...fields, revision: randomUUID().replaceAll("-", "").repeat(2),
+        hasKey: change.access === "api" && !clearKey && (!!apiKey || value.hasKey) };
+      agentSettings.set(key, saved);
+      return saved;
+    }
+    if (query.operation === "terminal-open" && query.loginAgent) {
+      const { loginAgent, ...terminal } = query;
+      return workspace.run(terminal);
+    }
     if (query.operation === "session-capabilities") return { operation: query.operation, available: true, background: true, fork: true, resume: true, herdrTargets: true, herdrSessionSelection: true, launchNames: true, root: workspace.root,
       settings: launchSettings.get(id) ?? { revision: 0, tmux: { mode: "isolated" }, defaultLauncher: "tmux",
         defaultModel: null, defaultReasoningEffort: null, defaultContextTier: null },
@@ -443,6 +466,7 @@ function event(id, type, content, extra = {}, timestamp = new Date().toISOString
 
 async function reset(options = {}) {
   launchSettings.clear();
+  agentSettings.clear();
   launchRecords.clear();
   const teamsHeaders = { authorization: `Bearer ${TEST_TOKEN}`, "content-type": "application/json" };
   const { teamsConnections = [] } = await (await fetch(`${fixtureOrigin}/api/sessions`, { headers: teamsHeaders })).json();
@@ -461,6 +485,7 @@ async function reset(options = {}) {
     database.exec(`DELETE FROM commands; DELETE FROM session_annotations; DELETE FROM session_read_markers; DELETE FROM favorites; DELETE FROM inventory_aliases;
       DELETE FROM project_colors; DELETE FROM message_pins;
       DELETE FROM projects;
+      DELETE FROM project_records;
       DELETE FROM sessions; DELETE FROM machines; COMMIT;`);
   } catch (error) {
     database.exec("ROLLBACK");

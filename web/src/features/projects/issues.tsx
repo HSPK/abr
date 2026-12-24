@@ -70,7 +70,6 @@ export function Issues(props: PlanningProps & {
   });
   const groupsView = createMemo(() => issueSections(tree(), list()?.milestones ?? [], sectionDisplay()));
   const groupKeys = createMemo(() => [...groupsView().sections.keys()], undefined, { equals: sameOrder });
-  const full = () => props.plan.issues.length >= 500 || props.plan.nextIssue >= 999999999;
   const emptyMessage = () => {
     if (!props.plan.issues.length) return "No issues yet";
     if (Object.values(filters()).some(Boolean) || display().completed !== "All" || !display().children) return "No matching issues";
@@ -110,7 +109,7 @@ export function Issues(props: PlanningProps & {
   createEffect(on(() => view.projectRoute, () => setCreating(undefined), { defer: true }));
 
   function create(initial: Partial<ProjectIssue> = {}) {
-    if (props.disabled || full()) return;
+    if (props.disabled) return;
     setCreating({ milestoneId: props.milestoneId, ...initial });
   }
 
@@ -286,7 +285,7 @@ export function Issues(props: PlanningProps & {
             <span>{section().count}</span>
           </Button></h3>
           <Button class="button chip icon-button" aria-label={`New issue in ${section().label}`}
-            disabled={props.disabled || full()} onClick={() => { folds.groups.setExpanded(groupId(), true); create(section().initial); }}><Icon name="plus" /></Button>
+            disabled={props.disabled} onClick={() => { folds.groups.setExpanded(groupId(), true); create(section().initial); }}><Icon name="plus" /></Button>
         </div>
         <div ref={body} class={board() ? "issue-cards fold-body" : "inventory-list issue-list fold-body"}
           inert={!expanded()} data-has-children={section().hasChildren} data-select-surface={board() ? "compact" : "row"}>
@@ -298,8 +297,8 @@ export function Issues(props: PlanningProps & {
 
   return <section class="project-issues" aria-label="Project issues">
     <Portal mount={props.toolbar}>
-      <Button class="button chip icon-button issue-new" aria-label="New issue" title={full() ? "Issue limit reached" : undefined}
-        disabled={props.disabled || full()} onClick={() => create()}><Icon name="plus" /></Button>
+      <Button class="button chip icon-button issue-new" aria-label="New issue"
+        disabled={props.disabled} onClick={() => create()}><Icon name="plus" /></Button>
       <Show when={props.active && visited()}>
         <IssueToolbar planning={props} display={display()} change={configure} filters={filters()} filter={setFilters} />
       </Show>
@@ -318,7 +317,7 @@ export function Issues(props: PlanningProps & {
       </div>
     </Show>
     <Show keyed when={props.ready && !creating() && props.issueId}>{id =>
-      <IssueDetail planning={props} id={id} close={close} full={full()} mount={props.issueHost}
+      <IssueDetail planning={props} id={id} close={close} mount={props.issueHost}
         childrenOpen={!folds.details.collapsed().has(id)} setChildrenOpen={open => folds.details.setExpanded(id, open)} />
     }</Show>
     <Show keyed when={creating()}>{draft =>

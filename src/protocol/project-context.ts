@@ -11,12 +11,12 @@ const { summary, description, status, priority, progress: storedProgress } = pro
 const overviewSchema = z.object({
   summary, description, status, priority, progress: storedProgress,
   health: projectPlanSchema.shape.health, targetDate: projectPlanSchema.shape.targetDate,
-  resources: projectPlanSchema.shape.resources, documents: z.array(documentHeader).max(32),
+  resources: projectPlanSchema.shape.resources, documents: z.array(documentHeader),
   issues: z.number().int(), milestones: z.number().int(), issueProgress: progress,
   currentMilestone: projectPlanSchema.shape.milestones.element.extend({ progress }).optional(),
   recentUpdates: z.array(projectPlanSchema.shape.updates.element.extend({ truncated: z.boolean() })).max(3),
 });
-const issueDetail = projectIssueSchema.omit({ images: true }).extend({
+export const issueDetail = projectIssueSchema.omit({ images: true }).extend({
   key: z.string(), effectiveMilestoneId: z.uuid().optional(), imageCount: z.number().int(),
   collaboratorSessionIds: projectIssueSchema.shape.sessionIds.optional(),
 }).transform(item => ({ ...item, ...issueAgents(item) }));
@@ -33,7 +33,7 @@ export const projectReadReplySchema = projectTargetSchema.extend({
   result: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("overview"), project: overviewSchema, latestUpdate: projectPlanSchema.shape.updates.element.optional() }),
     z.object({ kind: z.literal("issue"), project: overviewSchema, issue: issueDetail }),
-    z.object({ kind: z.literal("documents"), documents: z.array(documentHeader.extend({ excerpt: z.string().max(240).optional() })).max(32) }),
+    z.object({ kind: z.literal("documents"), documents: z.array(documentHeader.extend({ excerpt: z.string().max(240).optional() })) }),
     z.object({ kind: z.literal("document"), document: projectDocumentSchema }),
   ]),
 });
@@ -81,7 +81,8 @@ export function projectOverview(project: Project, milestoneId?: string) {
   };
 }
 
-export function readProject(project: Project, query: ProjectRead["query"]): ProjectReadReply | undefined {
+export function readProject(project: Project, query: ProjectRead["query"],
+  readMarkdown = (doc: Project["documents"][number]) => doc.markdown): ProjectReadReply | undefined {
   const { machineId, cwd, revision } = project;
   const target = { machineId, cwd, revision };
   const { kind } = query;
@@ -100,8 +101,10 @@ export function readProject(project: Project, query: ProjectRead["query"]): Proj
     }
     case "documents": {
       const search = query.search?.toLowerCase();
-      const documents = project.documents.flatMap(({ id, title, markdown }) => {
+      const documents = project.documents.flatMap(doc => {
+        const { id, title } = doc;
         if (!search) return [{ id, title }];
+        const markdown = readMarkdown(doc);
         const match = markdown.toLowerCase().indexOf(search);
         if (match < 0 && !title.toLowerCase().includes(search)) return [];
         const start = Math.max(0, match - 72);

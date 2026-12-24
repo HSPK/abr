@@ -7,7 +7,7 @@ import { InventoryRow, InventoryToolbar, inventoryScrollEdges, toggleInventorySe
 import { SelectControl } from "../../components/select-control.tsx";
 import { sessionChoice, SessionDot } from "../sessions/session-choice.tsx";
 import type { ApplicationActions } from "../../app/contracts.ts";
-import { setView, view } from "../../app/state.ts";
+import { setView, view, visibleWorkspacePage } from "../../app/state.ts";
 import { TEAMS_BOT_PACKAGE } from "../../../../src/protocol/teams-protocol.ts";
 import type { ConnectionsController } from "./controller.ts";
 import "./connections.css";
@@ -15,9 +15,9 @@ import "./connections.css";
 export function ConnectionsPage(props: { actions: () => ApplicationActions }) {
   const controller = () => props.actions().teamsConnection.panel;
   return <section id="connections-page" class="page-panel connections-page" aria-labelledby="connections-tab"
-    data-compact={view.compact} data-detail={Boolean(view.selectedAccount)} hidden={view.page !== "connections"}>
+    data-compact={view.compact} data-detail={Boolean(view.selectedAccount)} hidden={visibleWorkspacePage() !== "connections"}>
     <h1 class="visually-hidden">Connections</h1>
-    <Show when={view.signedIn && view.page === "connections"}>
+    <Show when={view.signedIn && visibleWorkspacePage() === "connections"}>
       <section id="connection-detail" class="connection-detail" aria-label="Connection details">
         <Show when={view.selectedAccount && controller().row(view.selectedAccount) && view.selectedAccount} keyed
           fallback={<EmptyState class="connection-empty" icon="plug" message="Select a connection" />}>

@@ -61,7 +61,7 @@
 }
 :is(.project-heading, .issue-list .issue-row):has(> .inventory-row:active) { background: var(--selected); }
 :where(button, .button, .project-inline, .issue-row, .message-citation):hover:where(:not(:disabled, .pane-resize, .composer-resize,
-    .select-control-trigger, .context-item, .select-control-option, .menu-row, .slash-option, .user-switch-option)),
+    .select-control-trigger, .context-item, .select-control-option, .menu-row, .slash-option)),
 .project-appearance label::before {
   border-radius: var(--highlight-radius) !important;
 }
@@ -131,7 +131,7 @@ button.context-item { width: 100%; border-inline: 0; color: inherit; background-
   [data-select-surface]:where(:not(.quick-issue-status)) .select-control-trigger:hover:not(:disabled) { background: var(--hover); }
   [data-select-surface="row"] .select-control-trigger:hover:not(:disabled) { background: var(--selected); }
 }
-.form-field :is(.select-control-trigger, input[type="text"]) {
+.form-field :is(.select-control-trigger, input[type="text"], input[type="url"], input[type="password"]) {
   min-height: var(--field-height);
   padding: 7px var(--field-padding);
   font-size: var(--text-list);
@@ -142,11 +142,14 @@ button.context-item { width: 100%; border-inline: 0; color: inherit; background-
   transition: border-color var(--motion-hover), background-color var(--motion-hover);
 }
 @media (hover: hover) and (pointer: fine) {
-  .form-field :is(.select-control-trigger, input[type="text"]):hover:where(:not(:disabled)) { border-color: var(--field-edge); }
+  .form-field :is(.select-control-trigger, input[type="text"], input[type="url"], input[type="password"]):hover:where(:not(:disabled)) { border-color: var(--field-edge); }
 }
-.form-field :is(.select-control-trigger, input[type="text"]):is(:focus-visible, [data-expanded]) {
+.form-field :is(.select-control-trigger, input[type="text"], input[type="url"], input[type="password"]):is(:focus-visible, [data-expanded]) {
   border-color: var(--muted);
   background: var(--hover);
+}
+@media (any-pointer: coarse), (max-width: 820px) {
+  .form-field input:is([type="text"], [type="url"], [type="password"]) { font-size: var(--text-input); }
 }
 .form-field .select-control-trigger > span:first-child {
   display: -webkit-box;

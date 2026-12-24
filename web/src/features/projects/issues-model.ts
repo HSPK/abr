@@ -1,6 +1,10 @@
 import { effectiveMilestone, type ProjectIssue, type ProjectPlan } from "../../../../src/protocol/projects.ts";
 export { recordActivity, removeIssue } from "../../../../src/protocol/projects.ts";
 
+export function singleLineIssueText(value: string) {
+  return value.replace(/[\u0000-\u001f\u007f]/g, " ");
+}
+
 const emptyProgress = { total: 0, done: 0, started: 0, percent: 0 };
 
 export function countSubIssue(progress: { total: number; done: number }, issue: Pick<ProjectIssue, "status">) {

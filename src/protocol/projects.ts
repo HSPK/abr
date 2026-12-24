@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { imageAttachmentsSchema } from "../protocol.js";
+import { binaryBytes, imageInfo } from "../../extensions/copilot/image-input.mjs";
 import { projectPath } from "./favorites.js";
 
 export const projectTargetSchema = z.object({
@@ -12,7 +12,7 @@ export const issueStatuses = ["Backlog", "Todo", "In progress", "In review", "Do
 export const issuePriorities = ["None", "Urgent", "High", "Medium", "Low"] as const;
 export const issueRelations = ["Blocked by", "Related", "Duplicate"] as const;
 const title = z.string().trim().min(1).max(160).regex(/^[^\u0000-\u001f\u007f]+$/);
-const issueId = z.number().int().positive().max(999999999);
+const issueId = z.number().int().positive();
 export const issueSessionLinkSchema = projectTargetSchema.extend({
   issueId, sessionId: z.string().min(1).max(512), generation: z.string().min(1).max(128),
 });
@@ -32,16 +32,29 @@ const milestoneSchema = z.object({
 const updateSchema = z.object({
   id: z.uuid(), at: z.iso.datetime(), text: z.string().trim().min(1).max(8192), health,
 }).strict();
+const activityEntrySchema = z.object({
+  at: z.iso.datetime(), text: z.string().trim().min(1).max(4096), kind: z.enum(["comment", "change"]),
+}).strict();
+// Issue originals are not command attachments. Apply adapter budgets only at handoff.
+export const issueImageSchema = z.object({
+  mimeType: z.enum(["image/png", "image/jpeg"]), data: z.string(),
+  name: z.string().min(1).max(128).regex(/^[^\u0000-\u001f\u007f/\\]+$/).optional(),
+}).strict().refine(image => {
+  try {
+    const binary = atob(image.data);
+    const info = imageInfo(binaryBytes(binary));
+    return info?.mimeType === image.mimeType && !!info.width && !!info.height && btoa(binary) === image.data;
+  } catch { return false; }
+}, "Invalid issue image.");
+
 export const projectIssueSchema = z.object({
   id: issueId, title, description: z.string().max(32768), status: z.enum(issueStatuses), priority: z.enum(issuePriorities),
-  images: imageAttachmentsSchema.optional(),
+  images: z.array(issueImageSchema).min(1).optional(),
   labels: z.array(title.max(40)).max(20), parentId: issueId.optional(), milestoneId: z.uuid().optional(),
   dueDate: z.iso.date().optional(), sessionIds: z.array(z.string().min(1).max(512)).max(64),
   leadSessionId: z.string().min(1).max(512).optional(),
   relations: z.array(z.object({ type: z.enum(issueRelations), issueId }).strict()).max(64),
-  activity: z.array(z.object({
-    at: z.iso.datetime(), text: z.string().trim().min(1).max(4096), kind: z.enum(["comment", "change"]),
-  }).strict()).max(100),
+  activity: z.array(activityEntrySchema),
 }).strict();
 export type ProjectIssue = z.infer<typeof projectIssueSchema>;
 export type ProjectMilestone = z.infer<typeof milestoneSchema>;
@@ -92,25 +105,25 @@ function validLinks(issues: ProjectIssue[], milestones: ProjectMilestone[], next
 }
 
 function acyclic(edges: Map<number, number[]>) {
-  const visiting = new Set<number>();
-  function cyclic(id: number): boolean {
-    if (visiting.has(id)) return true;
-    const next = edges.get(id);
-    if (!next) return false;
-    visiting.add(id);
-    if (next.some(cyclic)) return true;
-    visiting.delete(id);
-    edges.delete(id);
-    return false;
+  const incoming = new Map<number, number>();
+  for (const targets of edges.values()) {
+    for (const id of targets) incoming.set(id, (incoming.get(id) ?? 0) + 1);
   }
-  for (const id of edges.keys()) if (cyclic(id)) return false;
-  return true;
+  const queue = [...edges.keys()].filter(id => !incoming.has(id));
+  for (const source of queue) {
+    for (const id of edges.get(source) ?? []) {
+      const remaining = incoming.get(id)! - 1;
+      if (remaining) incoming.set(id, remaining);
+      else { incoming.delete(id); queue.push(id); }
+    }
+  }
+  return !incoming.size;
 }
 
 export const projectPlanSchema = z.object({
-  nextIssue: issueId, issues: z.array(projectIssueSchema).max(500), milestones: z.array(milestoneSchema).max(64),
-  updates: z.array(updateSchema).max(128), health, targetDate: z.iso.date().optional(),
-  resources: z.array(z.object({ title, url: resourceUrl }).strict()).max(32),
+  nextIssue: issueId, issues: z.array(projectIssueSchema), milestones: z.array(milestoneSchema),
+  updates: z.array(updateSchema), health, targetDate: z.iso.date().optional(),
+  resources: z.array(z.object({ title, url: resourceUrl }).strict()),
 }).strict().refine(plan => new Set(plan.updates.map(update => update.id)).size === plan.updates.length &&
   validLinks(plan.issues, plan.milestones, plan.nextIssue), "Check issue hierarchy, dependencies, lead and milestone links.");
 export type ProjectPlan = z.infer<typeof projectPlanSchema>;
@@ -132,11 +145,6 @@ export function effectiveMilestone(issue: ProjectIssue | undefined, byId: Readon
 
 export function recordActivity(issue: ProjectIssue, text: string, kind: "comment" | "change" = "change"): ProjectIssue {
   const activity = [...issue.activity, { at: new Date().toISOString(), kind, text }];
-  if (activity.length > 100) {
-    const firstChange = activity.findIndex(entry => entry.kind === "change");
-    if (firstChange < 0) return issue;
-    activity.splice(firstChange, 1);
-  }
   return { ...issue, activity };
 }
 
@@ -185,7 +193,7 @@ export function milestoneProgress(plan: ProjectPlan, id?: string) {
 export const projectDocumentSchema = z.object({
   id: z.string().uuid(),
   title: z.string().trim().min(1).max(128).regex(/^[^\u0000-\u001f\u007f]+$/),
-  markdown: z.string().max(65536),
+  markdown: z.string(),
 }).strict();
 export const projectSchema = projectTargetSchema.extend({
   revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER - 1),
@@ -195,8 +203,8 @@ export const projectSchema = projectTargetSchema.extend({
   status: z.enum(projectStatuses),
   progress: z.number().int().min(0).max(100),
   plan: projectPlanSchema.optional(),
-  documents: z.array(projectDocumentSchema).max(32).refine(docs => new Set(docs.map(doc => doc.id)).size === docs.length),
-}).refine(value => new TextEncoder().encode(JSON.stringify(value.documents)).length <= 256 * 1024);
+  documents: z.array(projectDocumentSchema).refine(docs => new Set(docs.map(doc => doc.id)).size === docs.length),
+});
 
 export type ProjectTarget = z.infer<typeof projectTargetSchema>;
 export type Project = z.infer<typeof projectSchema>;

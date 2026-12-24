@@ -31,7 +31,7 @@ export function applySidebarState(ui: UIElements, state: { sidebarOpen: boolean;
 
 export function bindSidebarPreview(ui: UIElements, update: () => void) {
   const trigger = ui["sidebar-trigger"], panel = ui["session-panel"];
-  const enabled = () => view.signedIn && !view.compact && view.sidebarCollapsed && !Object.values(view.dialogs).some(Boolean);
+  const enabled = () => view.signedIn && view.page !== "settings" && !view.compact && view.sidebarCollapsed && !Object.values(view.dialogs).some(Boolean);
   const blocked = () => view.contextOpen || view.filtersOpen || view.machine.filtersOpen;
   const hover = matchMedia("(hover: hover) and (pointer: fine)");
   let timer: ReturnType<typeof setTimeout> | undefined;

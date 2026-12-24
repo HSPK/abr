@@ -25,7 +25,7 @@ export class MachineTerminal {
   inputSequence = 0;
   lastUsed = Date.now();
 
-  constructor(readonly process: IPty, readonly cwd: string, readonly signature: string) {
+  constructor(readonly process: IPty, readonly cwd: string, readonly signature: string, readonly login = false) {
     this.screen = new headless.Terminal({ cols: process.cols, rows: process.rows, scrollback: 200, allowProposedApi: true });
     this.screen.loadAddon(this.serializer);
     this.listeners.push(this.screen.onData(data => {

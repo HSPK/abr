@@ -198,7 +198,8 @@ for (const destination of ["machines", "settings"]) test(`refreshing ${destinati
   await expect(page.locator("#connection-status")).toHaveClass(/connected/);
   await page.waitForTimeout(150);
   expect(reads).toEqual([]);
-  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  if (destination === "settings") await page.getByRole("button", { name: "Close settings" }).click();
+  else await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#events")).toContainText("Retry strategy");
   await expect(page.locator("#message")).toHaveValue("Keep this draft while restoring authentication.");
   expect(reads.filter(path => path.endsWith("/bootstrap"))).toHaveLength(1);

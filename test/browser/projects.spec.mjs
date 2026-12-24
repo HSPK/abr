@@ -1891,8 +1891,8 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
   test("long issue activity scrolls with the issue and keeps the comment editor reachable", async ({ page, request }, info) => {
     const data = await (await request.get(projectUrl, { headers })).json();
     const activity = Array.from({ length: 100 }, (_, i) => ({
-      kind: i % 4 === 1 ? "comment" : "change",
-      text: i === 1 ? `Checked the preview\n${"A".repeat(240)}` : i % 4 === 1 ? "Ready for review" : "Updated status to In progress",
+      kind: "comment",
+      text: i === 0 ? `Checked the preview\n${"A".repeat(240)}` : `Ready for review ${i}`,
       at: new Date(Date.UTC(2026, 0, 1, 10, i)).toISOString(),
     }));
     const labels = phone ? [] : Array.from({ length: 20 }, (_, i) => `Release candidate review ${i}`);
@@ -1960,13 +1960,18 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     if (!phone) await submit.hover();
     expect((await submit.boundingBox()).width).toBe(arrow.width);
     await page.screenshot({ path: info.outputPath("comment-ready.png"), animations: "disabled" });
+    const posting = page.waitForRequest(request => request.url().endsWith("/api/project") && request.method() === "PUT");
     if (phone) {
       const box = await submit.boundingBox();
       await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height + 6);
     } else await input.press("Control+Enter");
     await expect(input).toHaveText("");
+    const payload = (await posting).postDataJSON();
+    expect(Object.keys(payload.patch)).toEqual(["append"]);
+    expect(payload.patch.append[0].entries).toHaveLength(1);
     expect((await bar.boundingBox()).height).toBe(compact.height);
     await expect(submit).toBeDisabled();
+    await expect(entries.locator(".activity-comment")).toHaveCount(101);
     await expect(entries.locator("li").last()).toHaveText(/Verified on desktop\s+and mobile\./, { useInnerText: true });
     await expect(entries.locator("li").last().getByRole("link", { name: "mobile" })).toHaveAttribute("href", "https://example.org/phone");
     await expect(entries.locator("li").last()).toBeInViewport({ ratio: 1 });
@@ -3494,7 +3499,8 @@ test("leaving for a session saves the document; Settings and sign out protect un
   await expect(body.locator("strong")).toHaveText("First release");
   await project.getByLabel("Document title").fill("");
   await page.locator("#workspace-menu-toggle").click();
-  await expect(page.getByText(/Document not saved/)).toBeVisible();
+  await expect(page.locator("#settings-page")).toBeVisible();
+  await expect(project.locator("#project-document")).toHaveAttribute("data-dirty", "true");
   expect(await page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })))).toBe(true);
   const confirmation = page.waitForEvent("dialog");
   const signOut = page.locator("#disconnect").click();

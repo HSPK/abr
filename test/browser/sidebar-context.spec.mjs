@@ -66,18 +66,19 @@ test("one sidebar keeps the active draft across independent groups and project d
   await page.screenshot({ path: info.outputPath("workspace-active.png"), animations: "disabled" });
 });
 
-test("Escape dismisses the sidebar preview before leaving Settings", async ({ page }) => {
+test("Settings replaces the workspace sidebar and restores its collapsed state on Escape", async ({ page }) => {
   await login(page);
-  await page.locator("#workspace-menu-toggle").click();
   await page.locator("#session-pin").click();
   await expect(page.locator("#session-panel")).toBeHidden();
   await page.locator("#sidebar-trigger").hover();
   await expect(page.locator("#session-panel")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.locator("#session-panel")).toBeHidden();
+  await page.locator("#workspace-menu-toggle").click();
   await expect(page.locator("#settings-page")).toBeVisible();
+  await expect(page.locator("#session-panel")).toBeHidden();
+  await expect(page.getByRole("navigation", { name: "Settings navigation" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator("#message")).toBeVisible();
+  await expect(page.locator("#sidebar-trigger")).toBeFocused();
 });
 
 test("collapsing the sidebar leaves only the workspace and hover previews the complete sidebar", async ({ page }) => {

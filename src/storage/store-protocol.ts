@@ -34,6 +34,8 @@ export interface ResultWriteOutcome {
 }
 export interface StoreCalls {
   getProject: { args: [target: ProjectTarget]; result: Project };
+  syncProject: { args: Parameters<BridgeStore["syncProject"]>; result: ReturnType<BridgeStore["syncProject"]> };
+  patchProject: { args: Parameters<BridgeStore["patchProject"]>; result: ReturnType<BridgeStore["patchProject"]> };
   readProject: { args: [input: ProjectRead]; result: ProjectReadReply | undefined };
   linkIssueSession: { args: [link: IssueSessionLink]; result: ReturnType<BridgeStore["linkIssueSession"]> };
   setProject: { args: [project: Project]; result: Project | undefined };
@@ -70,7 +72,7 @@ export class PendingInputError extends Error {}
 type MaybePromise<T> = T | Promise<T>;
 export type StoreAccess = Pick<BridgeStore, "getSession" | "sessions" | "sessionName" | "annotations" | "readMarkers" | "machines" | "hasMachine" | "hasProject" |
   "onChange" | "notifyHistoryChanged" | "pendingPayloadBytes" | "validBrowserSession" | "persistenceStatus" | "favorites" | "aliases" | "projectColors" | "messagePins"> & {
-  [K in "getProject" | "readProject" | "setProject" | "linkIssueSession" | "command" | "commandReceipt" | "addCommand" | "setResult" | "connectionDelivery" | "claimConnectionDelivery" |
+  [K in "getProject" | "syncProject" | "patchProject" | "readProject" | "setProject" | "linkIssueSession" | "command" | "commandReceipt" | "addCommand" | "setResult" | "connectionDelivery" | "claimConnectionDelivery" |
     "settleConnectionDelivery" | "setAnnotations" | "saveBrowserSession" | "revokeBrowserSession" | "setFavorite" | "setAlias" | "setReadMarker" | "setProjectColor" | "setMessagePin"]:
     (...args: StoreCalls[K]["args"]) => MaybePromise<StoreCalls[K]["result"]>;
 };

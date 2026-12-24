@@ -18,8 +18,8 @@ export function loadIssueImages(doc: Node, images: ImageAttachment[]) {
   const unused = new Set(images.keys());
   doc.descendants((node, pos) => {
     if (node.type.name !== "image") return;
-    const index = images.findIndex((_, i) => reference(i) === node.attrs.src);
-    if (index < 0) return;
+    const index = Number(/^abr-image:([1-9]\d*)$/.exec(node.attrs.src)?.[1]) - 1;
+    if (!images[index]) return;
     unused.delete(index);
     tr.setNodeMarkup(pos, undefined, { ...node.attrs, attachment: images[index] });
   });
@@ -59,12 +59,14 @@ export function syncIssueImages(tr: Transaction) {
     }
   }
   const images: ImageAttachment[] = [];
+  const indexes = new Map<ImageAttachment, number>();
   tr.doc.descendants((node, pos) => {
     const image: ImageAttachment | undefined = node.attrs.attachment;
     if (!image) return;
-    let index = images.indexOf(image);
-    if (index === -1) {
+    let index = indexes.get(image);
+    if (index === undefined) {
       index = images.length;
+      indexes.set(image, index);
       images.push(image);
     }
     const src = reference(index);

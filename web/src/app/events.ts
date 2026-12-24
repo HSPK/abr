@@ -236,7 +236,7 @@ export function bindEvents(context: EventContext) {
         target?.focus();
       }
     }
-    if (event.key === "/" && state.authenticated && !Object.values(view.dialogs).some(Boolean) &&
+    if (event.key === "/" && state.page !== "settings" && state.authenticated && !Object.values(view.dialogs).some(Boolean) &&
         event.target instanceof Element && !event.target.closest("input,textarea,select,[contenteditable]")) {
       event.preventDefault();
       showSessions();

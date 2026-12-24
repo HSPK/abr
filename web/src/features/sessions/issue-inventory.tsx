@@ -98,7 +98,7 @@ export function createIssueInventory(actions: () => ApplicationActions) {
     const target = { machineId: group.machineId, cwd: group.path };
     const previous = writes().findLast(edit => edit.key === key);
     if (!previous && actions().projectRequest.planFor(key)) return saveStatus(key, target, row, status, note);
-    // Without a mounted editor, serialize whole-project writes while showing each change immediately.
+    // Without a mounted editor, serialize revision-bound writes while showing each change immediately.
     const write: Promise<void> = (previous?.write ?? Promise.resolve()).then(async () => {
       if (!writes().includes(edit)) return;
       if (!await saveStatus(key, target, row, status, note)) {
@@ -128,7 +128,7 @@ export function createIssueInventory(actions: () => ApplicationActions) {
       if (owner) {
         if (!await owner.save(next)) return;
         saved = owner.project;
-      } else saved = await client(target, { ...project, plan: next });
+      } else saved = await client(project, { ...project, plan: next });
       if (rows().has(key)) receive(key, client.cached(key) ?? saved);
       return true;
     } catch (error) {
@@ -168,7 +168,7 @@ export function createIssueInventory(actions: () => ApplicationActions) {
       const activeProject = view.page === "project" ? view.projectId : undefined;
       const activeIndex = activeProject ? pending.indexOf(activeProject) : -1;
       if (activeIndex > 0) pending.unshift(...pending.splice(activeIndex, 1));
-      // The project API returns full documents and attachments. Limit parallel reads and retain only sidebar fields.
+      // Limit parallel index reads and retain only sidebar fields.
       let cursor = 0;
       async function read() {
         while (!signal.aborted && cursor < pending.length) {

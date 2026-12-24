@@ -1,16 +1,25 @@
 import { For, Show, createMemo, createSignal, createUniqueId, onCleanup, type JSX } from "solid-js";
 import { Selection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
-import { MAX_IMAGES } from "../../../../extensions/copilot/image-input.mjs";
 import { issueKey, issuePriorities, issueStatuses, type ProjectIssue, type ProjectPlan, type ProjectTarget } from "../../../../src/protocol/projects.ts";
 import { RemovableChip } from "../../components/chips.tsx";
 import { DeferredSelect, Picker, SearchSelectControl } from "../../components/select-control.tsx";
 import { FormattedBody } from "./document-editor.tsx";
 import { insertIssueImages } from "./issue-images.tsx";
-import { issueProgress } from "./issues-model.ts";
+import { issueProgress, singleLineIssueText } from "./issues-model.ts";
 import { milestoneChoices, MilestoneMark } from "./milestones.tsx";
-import { prepareImage } from "../composer/images.ts";
+import { prepareIssueImage } from "../composer/images.ts";
 import "./issue-tree.css";
+
+export function readIssueTitle(field: HTMLTextAreaElement) {
+  const text = singleLineIssueText(field.value);
+  if (text !== field.value) {
+    const { selectionStart, selectionEnd, selectionDirection } = field;
+    field.value = text;
+    field.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+  }
+  return text;
+}
 
 const labelsByIssues = new WeakMap<ProjectIssue[], { value: string; label: string }[]>();
 export function labelChoices(issues: ProjectIssue[]) {
@@ -58,7 +67,7 @@ export function IssueLabelInput(props: {
       class: props.creating ? "project-inline create-label" : "project-inline",
       icon: props.creating && !props.subIssue ? "tag" : "label", maxLength: 840,
       get invalid() { return props.invalid; },
-      input: props.input, commit: props.commit, blur: props.creating ? undefined : props.commit,
+      input: value => props.input(singleLineIssueText(value)), commit: props.commit, blur: props.creating ? undefined : props.commit,
     }}
     onChange={value => {
       props.input(props.value.slice(0, props.value.lastIndexOf(",") + 1) + value);
@@ -233,10 +242,6 @@ export function IssueDescription(props: {
   async function attach(files: File[], pos?: number) {
     if (!files.length || props.preparing || props.disabled) return;
     const count = props.images?.length ?? 0;
-    if (count + files.length > MAX_IMAGES) {
-      setError(`Attach up to ${MAX_IMAGES} images.`);
-      return;
-    }
     const { doc } = editor.state;
     const selection = pos === undefined ? editor.state.selection : Selection.near(doc.resolve(pos));
     if (selection.$from.parent.type.spec.code) {
@@ -248,7 +253,7 @@ export function IssueDescription(props: {
     try {
       const images = [];
       for (const file of files) {
-        images.push(await prepareImage(file, 96 * 1024, 1024));
+        images.push(await prepareIssueImage(file));
         if (disposed || props.disabled) return;
       }
       if (editor.state.doc !== doc) { setError("The description changed. Insert the images again."); return; }

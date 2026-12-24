@@ -13,7 +13,7 @@ export class IssueLaunches {
   constructor(private readonly store: StoreAccess) {}
 
   async open(machineId: string, issue: string | string[], query: WorkspaceQuery, launch: WorkspaceCall) {
-    if (query.operation !== "session-open" || typeof issue !== "string" || !/^[1-9]\d{0,8}$/.test(issue))
+    if (query.operation !== "session-open" || typeof issue !== "string" || !/^[1-9]\d*$/.test(issue) || !Number.isSafeInteger(Number(issue)))
       throw new HttpError(400, "Invalid issue launch");
     const target = projectTargetSchema.safeParse({ machineId, cwd: query.cwd });
     if (!target.success) throw new HttpError(400, "An issue launch requires a project directory");

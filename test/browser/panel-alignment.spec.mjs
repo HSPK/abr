@@ -376,6 +376,7 @@ test("all panel headers share consistent height and spacing across desktop panel
   expect(settings.paddingTop).toBe(0);
   expect(settings.paddingBottom).toBe(0);
   expect(settings.paddingLeft).toBe(conversation.paddingLeft);
+  await page.getByRole("button", { name: "Close settings" }).click();
 
   const projectToggle = page.locator("#session-list .project-toggle").first();
   const projectH = (await projectToggle.boundingBox()).height;

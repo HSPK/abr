@@ -5,6 +5,7 @@ import type { ApplicationActions } from "../../app/contracts.ts";
 import { closeDialog, view } from "../../app/state.ts";
 import { Button } from "../../components/index.ts";
 import { CreateIssue } from "./issue-create.tsx";
+import { singleLineIssueText } from "./issues-model.ts";
 
 export interface IssueSource extends ProjectTarget { id: string; generation: string }
 type IssueLink = { session: IssueSource; id: number; title: string };
@@ -26,7 +27,7 @@ export function MessageIssueDialog(props: Props) {
     if ("target" in initial) return <CreateIssue request={props.actions().projectRequest} notify={props.actions().notify}
       target={initial.target} initial={{}} originRoute={initial.originRoute} close={close} />;
     const { source, text } = initial;
-    const title = text.split("\n", 1)[0]!.replace(/^#{1,6}\s+/, "").replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 160);
+    const title = singleLineIssueText(text.split("\n", 1)[0]!.replace(/^#{1,6}\s+/, "")).slice(0, 160);
     const current = () => draft() === initial && view.signedIn && view.inventorySessions.some(item =>
       item.id === source.id && item.generation === source.generation && item.machineId === source.machineId && item.cwd === source.cwd);
     return <CreateIssue request={props.actions().projectRequest} notify={props.actions().notify} target={source} current={current}

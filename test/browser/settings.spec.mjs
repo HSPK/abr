@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 import { spawnSync } from "node:child_process";
 import manifest from "../../package.json" with { type: "json" };
 import { expandSessionProjects } from "./fixtures.mjs";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, OTHER_MACHINE_HOSTNAME } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -15,6 +15,142 @@ async function login(page) {
   await expect(page.locator("#events")).toContainText("Retry strategy");
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
+
+test("desktop Settings keeps the resized sidebar and switches layout without rebuilding the editor", async ({ page }, info) => {
+  await login(page);
+  const sidebar = page.locator("#session-panel");
+  const grip = page.locator("#sidebar-resize");
+  await grip.press("Shift+ArrowRight");
+  const width = (await sidebar.boundingBox()).width;
+  await page.locator("#workspace-menu-toggle").click();
+  const panel = page.locator("#settings-page");
+  const navigation = panel.locator(".settings-sidebar");
+  await expect(panel).toHaveAttribute("aria-modal", "true");
+  await expect(sidebar).toHaveCSS("width", `${width}px`);
+  await expect(navigation).toHaveCSS("width", `${width}px`);
+  await expect(sidebar).toHaveAttribute("aria-hidden", "true");
+  await panel.locator(".settings-back").press("Shift+Tab");
+  await expect(panel.locator("#disconnect")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(panel.locator(".settings-back")).toBeFocused();
+  await page.keyboard.press("/");
+  await expect(panel.getByRole("searchbox", { name: "Search settings" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await panel.getByRole("button", { name: "Codex", exact: true }).click();
+  const model = panel.locator("#agent-model");
+  await model.fill("draft");
+  await page.setViewportSize({ width: 1000, height: 790 });
+  await expect(panel).toHaveAttribute("role", "region");
+  await expect(sidebar).toBeHidden();
+  await expect(navigation).toHaveCSS("width", `${width}px`);
+  await expect(model).toBeFocused();
+  await page.screenshot({ path: info.outputPath("settings-sidebar.png"), animations: "disabled", fullPage: true });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(panel).toHaveAttribute("role", "dialog");
+  await expect(model).toHaveValue("draft");
+  await expect(model).toBeFocused();
+  await expect(navigation).toHaveCSS("width", `${width}px`);
+  await page.mouse.click(12, 300);
+  await expect(panel).toBeHidden();
+  await expect(sidebar).toHaveCSS("width", `${width}px`);
+  await expect(page.locator("#workspace-menu-toggle")).toBeFocused();
+});
+
+for (const width of [1440, 360]) test.describe(`Agent settings at ${width}px`, () => {
+  test.use({ viewport: { width, height: 820 }, hasTouch: width === 360 });
+  test("isolates credentials, models and the login terminal by machine and agent", async ({ page }, info) => {
+    const activate = locator => width === 360 ? locator.tap() : locator.click();
+    await login(page);
+    if (width === 360) await activate(page.locator("#conversation-nav-toggle"));
+    await activate(page.locator("#workspace-menu-toggle"));
+    const nav = page.getByRole("navigation", { name: "Settings navigation" });
+    const configure = name => activate(nav.getByRole("button", { name, exact: true }));
+    const panel = page.locator(".agent-settings");
+    const model = panel.locator("#agent-model"), key = panel.locator("#agent-key");
+    await activate(page.getByRole("button", { name: "Search settings" }));
+    const search = page.getByRole("searchbox", { name: "Search settings" });
+    await expect(search).toBeFocused();
+    await search.fill("no matches");
+    await expect(nav.getByRole("status")).toBeVisible();
+    await search.press("Escape");
+    await expect(search).toHaveValue("");
+    await search.fill("openai key");
+    await expect(nav.getByRole("button")).toHaveCount(1);
+    await search.press("Enter");
+    await expect(nav.getByRole("button", { name: "Codex" })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("dialog")).toHaveCount(width === 1440 ? 1 : 0);
+    const opened = page.waitForRequest(req => req.url().endsWith("/workspace") && req.postDataJSON()?.loginAgent === "codex");
+    await activate(panel.getByRole("button", { name: "Sign in" }));
+    const id = (await opened).postDataJSON().id;
+    await expect(panel.locator(".machine-terminal")).toHaveAttribute("data-terminal-ready", "true");
+    await page.screenshot({ path: info.outputPath("agent-login.png"), fullPage: true });
+    const closed = page.waitForRequest(req => req.url().endsWith("/workspace") && req.postDataJSON()?.operation === "terminal-close");
+    await activate(panel.getByRole("button", { name: "Back to settings" }));
+    expect((await closed).postDataJSON().id).toBe(id);
+    await activate(panel.locator("#agent-access"));
+    await activate(page.getByRole("option", { name: "Custom API" }));
+    await panel.locator("#agent-url").fill("https://example.org/v1");
+    await key.fill("fixture-only");
+    await model.fill("fixture-model");
+    await configure("Claude Code");
+    await expect(model).toHaveValue("");
+    await configure("Codex");
+    await expect(model).toHaveValue("fixture-model");
+    await expect(key).toHaveValue("");
+    await key.fill("fixture-only");
+    const save = panel.getByRole("button", { name: "Save", exact: true });
+    await activate(save);
+    await expect(key).toHaveAttribute("placeholder", /Saved/);
+    await configure("General");
+    await configure("Codex");
+    await expect(model).toHaveValue("fixture-model");
+    await expect(key).toHaveValue("");
+    await expect(key).toHaveAttribute("placeholder", /Saved/);
+    await page.screenshot({ path: info.outputPath("agent-api.png"), fullPage: true, animations: "disabled" });
+    await panel.locator("#agent-url").fill("https://other.example/v1");
+    await activate(save);
+    await expect(panel.getByRole("alert")).toContainText("new key");
+    await activate(panel.getByLabel("Remove saved key"));
+    await activate(save);
+    await expect(panel.getByLabel("Remove saved key")).toHaveCount(0);
+    await configure("Claude Code");
+    await expect(panel.getByRole("button", { name: "Switch account" })).toBeVisible();
+    await expect(model).toHaveValue("");
+    await model.fill("sonnet");
+    await activate(save);
+    await configure("GitHub Copilot");
+    await expect(model).toHaveValue("");
+    await model.fill("discard");
+    await activate(panel.getByRole("button", { name: "Cancel" }));
+    await expect(model).toHaveValue("");
+    await activate(page.locator("#settings-launch-machine"));
+    await activate(page.getByRole("option", { name: OTHER_MACHINE_HOSTNAME }));
+    await configure("Codex");
+    await expect(page.locator("#settings-launch-machine")).toContainText(OTHER_MACHINE_HOSTNAME);
+    await expect(model).toHaveValue("");
+    await expect(key).toHaveCount(0);
+    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    if (width === 360) {
+      await page.setViewportSize({ width, height: 450 });
+      await model.fill("mobile-draft");
+      await expect(model).toBeInViewport();
+      await page.setViewportSize({ width: 930, height: 530 });
+      await expect(model).toHaveValue("mobile-draft");
+      await expect(page.locator("#session-panel")).toBeHidden();
+      await page.setViewportSize({ width, height: 820 });
+      await expect(model).toHaveValue("mobile-draft");
+    }
+    await configure("Connection");
+    await expect(page.locator("#disconnect")).toBeVisible();
+    await expect(panel).toHaveCount(0);
+    await configure("Application");
+    await expect(page.locator("#install-app")).toBeVisible();
+    await expect(page.locator("#disconnect")).toBeHidden();
+    await configure("Sessions");
+    await expect(page.locator("#settings-launcher")).toBeVisible();
+    await expect(page.locator("#theme-toggle")).toBeHidden();
+  });
+});
 
 for (const width of [1440, 320]) test(`Settings updates connected machines and recovers after restart at ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 850 });
@@ -157,7 +293,20 @@ for (const width of [1440, 390, 320]) test(`settings is an independent panel and
   if (width <= 820) await page.locator("#conversation-nav-toggle").click();
   await page.locator("#workspace-menu-toggle").click();
   await expect(page.locator("#settings-page")).toBeVisible();
-  await expect(page.locator("#sessions-page")).toBeHidden();
+  if (width === 1440) {
+    await expect(page.getByRole("dialog", { name: "Settings", exact: true })).toBeVisible();
+    await expect(page.locator("#session-panel")).toBeVisible();
+    await expect(page.locator("#sessions-page")).toHaveAttribute("inert", "");
+  } else {
+    await expect(page.locator("#session-panel")).toBeHidden();
+    await expect(page.locator("#sessions-page")).toBeHidden();
+  }
+  const close = await page.getByRole("button", { name: "Close settings" }).boundingBox();
+  expect(close.x - (await page.locator("#settings-page").boundingBox()).x).toBeLessThan(70);
+  if (width < 821) {
+    const trigger = await page.locator("#sidebar-trigger").boundingBox();
+    expect(close.x).toBeGreaterThanOrEqual(trigger.x + trigger.width);
+  }
   await expect(page.locator("#workspace-controls")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Notifications" })).toHaveCount(0);
   await expect(page.locator("#install-app")).toBeVisible();
@@ -180,7 +329,7 @@ for (const width of [1440, 390, 320]) test(`settings is an independent panel and
     [sessions.locator('label[for="settings-launch-machine"]'), machine],
     [sessions.getByText("Default launcher", { exact: true }), launcher],
     [sessions.locator('label[for="settings-launch-model"]'), model],
-    [sessions.locator('label[for="search-time-zone"]'), sessions.locator("#search-time-zone")],
+    [page.locator('label[for="search-time-zone"]'), page.locator("#search-time-zone")],
   ];
   const rightEdge = await machine.boundingBox();
   const column = rightEdge.x + rightEdge.width;
@@ -207,7 +356,7 @@ for (const width of [1440, 390, 320]) test(`settings is an independent panel and
   }
   await launcher.press("Enter");
   await expect(page.getByRole("option", { name: "Herdr" })).toBeVisible();
-  expect((await page.locator(".form-select-menu").boundingBox()).width).toBeCloseTo(rightEdge.width, 0);
+  expect((await page.locator(".form-select-menu").boundingBox()).width).toBeCloseTo((await launcher.boundingBox()).width, 0);
   await page.keyboard.press("Escape");
   await expect(launcher).toBeFocused();
   await model.press("Enter");

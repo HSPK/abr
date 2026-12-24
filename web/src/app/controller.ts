@@ -61,7 +61,6 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   const inventoryRequest = new InventoryRequest(state, request, renderRefresh, () => requestSync({ sessions: true }, 0));
   sessionViewport.addEventListener("scroll", () => inventoryRequest.scrolled(), { passive: true });
   const pwa = new BrowserPwa();
-  let settingsReturnPage: Exclude<Page, "settings"> = "sessions";
   const favorites = createFavorites({ state, request, notify, disconnect, refresh: () => { rebuildInventory(); renderSessions(); } });
   const projectColors = createProjectColors({ state, request, notify, disconnect });
   const messagePins = createMessagePins({ state, request, notify, disconnect, refresh: () => requestSync({ sessions: true }, 0) });
@@ -197,13 +196,13 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   const { updateCommand, refreshCommands, dismissCommand, retryCommand, sendCommand, sendFirst, submitModel, settleDeferredModel } = createCommands({
     timeline, state, ui, input, images, layout, request, safe, notice, notify, confirmedTarget,
     controls, storeDraft, renderDraftIndicator, requestSync, disconnect, refreshBinding,
-    onCommand: (record, result) => { sessionUserSwitch.command(record, result); sessionRestart.command(record, result); },
+    onCommand: (record, result) => sessionRestart.command(record, result),
   });
   const inspector = createInspectorController({
     state, ui, layout, safe, machineLabel, setSidebar, notice, notify, copy: render.copy,
   });
   const machineRequest = createMachineRequest(request, disconnect);
-  const { closeSelection, messageControls, teamsConnection, issueAgent, sessionCreations, sessionRestart, sessionUserSwitch, openMode, openModel, toggleUsage, closeComposerPanel, applyMode, applyModel, beginTitleEdit, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu, markSessionRead } = createSessionActions({
+  const { closeSelection, messageControls, teamsConnection, issueAgent, sessionCreations, sessionRestart, openMode, openModel, toggleUsage, closeComposerPanel, applyMode, applyModel, beginTitleEdit, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu, markSessionRead } = createSessionActions({
     setMessagePinned: messagePins.setPinned,
     state, aliases, setProjectColor: projectColors.save, setRead: readMarkers.set, setStarred: favorites.setStarred, ui, layout, render, request, input, timeline, storeDraft, confirmedTarget, notice, notify, disconnect,
     rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, manualRefresh, submitModel, updateCommand, openInspector: inspector.open,
@@ -212,10 +211,6 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     syncLifecycle: () => requestSync({ sessions: true, commands: true }, 0),
     restartChanged: () => { rebuildInventory(); renderSessions(); renderTarget(); },
     openSessionFiles: id => { selectSession(id); sessionTools.setPanel("files"); },
-    refreshAccount: target => {
-      if (target) sessionTools.invalidateAccount(target);
-      requestSync({ sessions: true, events: true, commands: true }, 0);
-    },
     closeSidebar: () => { setView("sidebarPreview", false); setSidebar(false); }, persist: () => pageState?.schedule(),
   });
   watchDraftModels(state, request);
@@ -304,7 +299,6 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
         ...readMarkers.status(session) };
     });
     state.inventory = new SessionInventory(state.sessions, state.machineRegistry.map(machine => ({ ...machine, alias: aliases.name({ kind: "machine", machineId: machine.id }) })));
-    sessionUserSwitch.syncSessions();
   }
 
   function currentSession(id = state.selection?.id) {
@@ -357,7 +351,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     if (state.page === page) return;
     if (activeDraft()) state.revision++;
     if (!activeDraft() || activeDraft()?.issue || page !== "settings" && !(state.page === "settings" && page === "sessions")) setView("activeCreation", "");
-    if (page === "settings" && state.page !== "settings") settingsReturnPage = state.page;
+    if (page === "settings" && state.page !== "settings") setView("settingsReturnPage", state.page);
     storeDraft();
     layout.close();
     input.close();
@@ -377,11 +371,12 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     if ((nextConversation && !wasConversation) || (conversationVisible() && !wasVisible)) {
       layout.resizeComposer(); updateReaders(); markCurrentResponseRead(); requestSync({ events: true });
     } else if (wasVisible && !conversationVisible()) updateReaders();
-    if (focus) ui[page === "settings" ? "workspace-menu-toggle" : page === "project" ? "project-heading" : `${page}-tab`].focus({ preventScroll: true });
+    if (focus && page === "settings") ui["workspace-pages"].querySelector<HTMLElement>(".settings-navigation [aria-current]")?.focus({ preventScroll: true });
+    else if (focus) ui[page === "project" ? "project-heading" : `${page}-tab`].focus({ preventScroll: true });
   }
 
   function closeSettings() {
-    setPage(settingsReturnPage, false);
+    setPage(view.settingsReturnPage, false);
     focusNavigationTrigger(ui);
   }
 
@@ -745,7 +740,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     ui["event-announcement"].textContent = "";
     ui["machine-search"].value = "";
     setView("signedIn", false);
-    for (const id of ["inspector-dialog", "annotation-dialog", "session-close-dialog", "teams-dialog", "user-switch-dialog"]) closeDialog(id);
+    for (const id of ["inspector-dialog", "annotation-dialog", "session-close-dialog", "teams-dialog"]) closeDialog(id);
     resetView();
     state.status = "all"; state.starredOnly = false; state.sessionAge = "all"; state.sessionSort = "manual";
     ui["session-search"].value = "";
@@ -792,6 +787,6 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     machineModelSource: id => { view.inventoryRevision; return machineModelSource(state, id); },
     machineModels: (source, cached, signal) => machineModels(request, source, cached, signal),
     ...createGlobalSearchActions({ state, timeline, request }),
-    messageControls, teamsConnection, issueAgent, sessionCreations, sessionUserSwitch, beginTitleEdit, saveAnnotations, reloadAnnotations, copy: render.copy, openMode, openModel, toggleUsage, closeComposerPanel, applyMode, applyModel, copyInspectorField: inspector.copyField,
+    messageControls, teamsConnection, issueAgent, sessionCreations, beginTitleEdit, saveAnnotations, reloadAnnotations, copy: render.copy, openMode, openModel, toggleUsage, closeComposerPanel, applyMode, applyModel, copyInspectorField: inspector.copyField,
     respondToInteraction: (item, response) => interactions.respond(item, response), refreshInteractions: () => interactions.refresh() };
 }

@@ -16,6 +16,8 @@ import { commandResult, existingCommand } from "../../dist/sessions/commands.js"
 import type { Command, Session } from "../../dist/protocol.js";
 import type { ConnectionDelivery } from "../../dist/protocol/connection-delivery.js";
 import { emptyProjectPlan, milestoneProgress, projectPlanSchema, type ProjectIssue } from "../../dist/protocol/projects.js";
+import { projectKey } from "../../dist/protocol/favorites.js";
+import { blankProject, mergeProject, projectPatch } from "../../dist/protocol/project-changes.js";
 
 const makeSession = (): Session => {
   const machineId = randomUUID();
@@ -79,6 +81,55 @@ function task(id: number, changes: Partial<ProjectIssue> = {}): ProjectIssue {
   return { id, title: `Task ${id}`, description: "", labels: [], status: "Todo", priority: "None",
     relations: [], sessionIds: [], activity: [], ...changes };
 }
+
+test("legacy projects migrate atomically, keep a rollback snapshot and sync only changed records", async t => {
+  const home = await mkdtemp(join(tmpdir(), "erga-records-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const path = join(home, "server.sqlite");
+  const target = { machineId: randomUUID(), cwd: "/example" };
+  const key = projectKey(target.machineId, target.cwd);
+  const image = { mimeType: "image/png" as const, data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB" };
+  const document = { id: randomUUID(), title: "Design", markdown: "Original" };
+  const entries = Array.from({ length: 100 }, (_, i) => ({ kind: "change" as const, text: `Changed ${i}`, at: new Date().toISOString() }));
+  const original = { ...blankProject(target), revision: 12, documents: [document],
+    plan: { ...emptyProjectPlan(), nextIssue: 3, issues: [task(1, { images: [image], activity: entries }), task(2)] } };
+  const legacy = new DatabaseSync(path);
+  legacy.exec("CREATE TABLE projects(key TEXT PRIMARY KEY, body TEXT NOT NULL, revision INTEGER NOT NULL)");
+  legacy.prepare("INSERT INTO projects VALUES (?,?,?)").run(key, JSON.stringify(original), original.revision);
+  legacy.close();
+  const store = new BridgeStore(path, { history: false });
+  try {
+    assert.deepEqual(store.getProject(target), original);
+    const view = mergeProject(blankProject(target), store.syncProject(target, {}));
+    assert.equal(view.documents[0]!.markdown, "");
+    assert.equal(view.plan!.issues[0]!.images, undefined);
+    const next = structuredClone(view);
+    const entry = { kind: "comment" as const, at: new Date().toISOString(), text: "Reviewed" };
+    next.plan!.issues[0]!.activity.push(entry);
+    const patch = projectPatch(view, next);
+    assert.deepEqual(Object.keys(JSON.parse(JSON.stringify(patch.patch))), ["append"]);
+    assert.deepEqual(store.patchProject(patch), { ...target, revision: 13 });
+    assert.equal(store.patchProject(patch), undefined);
+    const sync = store.syncProject(target, { since: 12 });
+    assert.deepEqual(Object.keys(sync.changes), ["issues"]);
+    assert.deepEqual(sync.changes.issues?.map(row => row.id), [1]);
+    const detail = store.syncProject(target, { since: 12, issue: 1 });
+    assert.deepEqual(detail.changes.issues?.[0]?.activity, [entry]);
+    assert.equal(detail.changes.issues?.[0]?.images, undefined);
+    assert.deepEqual(store.syncProject(target, { since: 13 }).changes, {});
+    const full = store.getProject(target);
+    assert.deepEqual(mergeProject(original, detail), full);
+    assert.deepEqual(full.documents, [document]);
+    assert.deepEqual(full.plan!.issues[0]!.activity, [...entries, entry]);
+    assert.deepEqual(full.plan!.issues[0]!.images, [image]);
+  } finally { store.close(); }
+  const check = new DatabaseSync(path, { readOnly: true });
+  try {
+    assert.equal(check.prepare("SELECT body FROM projects WHERE key=?").get(key)!.body, JSON.stringify(original));
+    assert.deepEqual(check.prepare("SELECT kind FROM project_records WHERE revision=13 ORDER BY kind").all().map(row => row.kind),
+      ["activity", "header", "issues"]);
+  } finally { check.close(); }
+});
 
 test("issue launches bind out-of-order registrations without a browser and ignore mismatched targets", async t => {
   const store = new BridgeStore(":memory:", { history: false });
@@ -299,7 +350,7 @@ test("offline compaction drops duplicate bodies while preserving metadata, login
   for (const result of results) {
     assert.ok(result.afterBytes < result.beforeBytes / 4);
     assert.deepEqual(result.retainedRows, { sessions: 1, machines: 1, commands: 2, browser_sessions: 1, session_annotations: 1, session_read_markers: 1, connection_deliveries: 1, favorites: 2, inventory_aliases: 1,
-      project_colors: 1, projects: 1, message_pins: 1, permission_claims: 1 });
+      project_colors: 1, projects: 0, project_records: 7, message_pins: 1, permission_claims: 1 });
     const path = join(home, result.database);
     assert.equal((await stat(path)).mode & 0o777, 0o600);
     const current = new BridgeStore(path, { history: false });

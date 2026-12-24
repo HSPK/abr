@@ -28,7 +28,7 @@ test("image-only input is bounded and requires advertised image capability", () 
   assert.equal(commandSchema.safeParse({ ...prompt, kind: "slash", text: "/help", attachments: [image] }).success, false);
 });
 
-test("Codex accepts a multi-image batch within the wire budget without relaxing Copilot or project limits", () => {
+test("Codex accepts a multi-image batch within the wire budget without relaxing Copilot limits", () => {
   const attachments = Array(17).fill(image);
   assert.equal(imageAttachmentsSchema.safeParse(attachments).success, false);
   assert.ok(imageInputError(attachments));

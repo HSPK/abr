@@ -34,12 +34,16 @@ Open [127.0.0.1:7789](http://127.0.0.1:7789/) and sign in with the output of
 
 ## Native integrations
 
-- [Claude Code](docs/claude-code.md): set `ERGA_CLAUDE=1` on the daemon and install
-  the erga Mod. Start `claude` or run `/reload-plugins` in an existing session.
-- [Codex](docs/codex.md): connect the terminal and erga to the same App Server
-  over a private Unix socket. Set `ERGA_CODEX_SOCKET` on the daemon to the
-  **absolute socket path**, not a `unix://` URL. erga cannot attach to an
-  embedded `codex` session.
+Run `erga ext auto on` once on each agent machine before starting the erga
+daemon. Then use **`codex`** or **`claude`** normally in any project.
+erga starts or reuses the [Codex shared App Server](docs/codex.md) and manages
+the [Claude Code Mod](docs/claude-code.md). No proxy or model changes are needed.
+
+Existing Claude terminals need `/reload-plugins`. Codex terminals already
+running in embedded mode cannot be attached. erga does not import old sessions.
+
+In **[Settings](docs/guide.md#agent-settings)**, select GitHub Copilot,
+Codex or Claude Code, then choose the machine to configure.
 
 ## Documentation
 

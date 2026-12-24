@@ -221,6 +221,8 @@ export class WorkspaceLayout {
     const width = Math.round(Math.max(min, Math.min(max, this.sidebarWidth ?? standard)));
     const root = document.documentElement;
     const value = `${width}px`;
+    // Reserve room for the editor and dialog margins without shrinking the user's sidebar.
+    setView("wideSettings", innerWidth >= Math.max(1100, width + 720));
     if (root.style.getPropertyValue("--sidebar-width") !== value) {
       this.changeViewport(() => {
         root.style.setProperty("--sidebar-width", value);

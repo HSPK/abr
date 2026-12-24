@@ -110,6 +110,8 @@ export interface RegistryView {
 }
 export interface UIState {
   compact: boolean;
+  wideSettings: boolean;
+  settingsReturnPage: Exclude<WorkspacePage, "settings">;
   page: WorkspacePage;
   projectId: string;
   projectRoute: string;
@@ -169,6 +171,8 @@ export interface UIState {
 
 function initialView(): UIState { return {
   compact: false,
+  wideSettings: false,
+  settingsReturnPage: "sessions",
   page: "sessions",
   sidebar: false,
   sidebarCollapsed: false,
@@ -293,5 +297,8 @@ export function isConversationPage(page: string) {
   return page === "project" && issueAgentOpen() && !!agent && (agent.generation
     ? view.selectedId === agent.id && view.target.generation === agent.generation
     : view.activeCreation === agent.id);
+}
+export function visibleWorkspacePage() {
+  return view.page === "settings" && view.wideSettings ? view.settingsReturnPage : view.page;
 }
 export function dialogOpen(id: string) { return view.dialogs[id] === true; }

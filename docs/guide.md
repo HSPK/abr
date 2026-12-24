@@ -29,7 +29,9 @@ and language.
 
 ### Projects
 
-Under **Projects**, click a project name to open its overview or the icon to expand or collapse its sessions in place. Click the icon above the overview title to change the project's icon and color. Edit the name or summary directly in the overview. Press **Enter** or leave the field to save, or **Esc** to cancel. Choosing a status saves it immediately. Use **+** beside the project properties to create a Markdown document, open an existing document, or add a link. Open a saved document to edit it or delete it from the **…** menu. The server stores documents by machine and working directory, not in the project files. Each project supports 32 documents, up to 65,536 characters each and 256 KB combined.
+Under **Projects**, click a project name to open its overview or the icon to expand or collapse its sessions in place. Click the icon above the overview title to change the project's icon and color. Edit the name or summary directly in the overview. Press **Enter** or leave the field to save, or **Esc** to cancel. Choosing a status saves it immediately. Use **+** beside the project properties to create a Markdown document, open an existing document, or add a link. Open a saved document to edit it or delete it from the **…** menu. The server stores documents by machine and working directory, not in the project files.
+
+Project collections and document bodies have no fixed product quota. The browser loads document bodies and issue attachments on demand and saves changes against the project revision. On first access the server imports older project snapshots into separate SQLite records in one transaction. The original `projects` rows remain as a rollback snapshot, not a live mirror: an older server will not see later edits. Before rolling back, stop the server and preserve the current database with its WAL.
 
 Use **Description** in **Overview** for formatted project notes, separate from the short summary. Type or paste Markdown directly; edits save automatically (up to 8,192 Markdown characters).
 
@@ -42,6 +44,8 @@ Use **Description** in **Overview** for formatted project notes, separate from t
 **New issue** opens a compact composer on desktop and a full-screen editor on phones. Type or paste Markdown directly into the formatted description. Choose status, priority, linked session, project, labels and milestone, or open **More properties** for due dates, parents and relations. **Create more** keeps the selected properties for the next issue without copying its title, description, images, session or relations.
 
 In an issue’s **Activity**, type or paste Markdown into a comment to see the formatting as you write, just like in project, milestone and issue descriptions. Click the send arrow or press **Ctrl+Enter** (**Cmd+Enter** on Mac) to post up to 4,096 Markdown characters.
+
+Issue images keep their original PNG or JPEG data. Other supported image formats are converted to PNG. If the agent cannot accept all the images in one message, **New** opens an editable draft instead of starting a session. Remove or resize attachments in the draft before sending; the saved issue stays intact.
 
 Under **Agent** on an issue or sub-issue, the first linked session is the lead. Open the chevron to add **Collaborators**. **Assign session** opens an existing project session without sending anything. **New** starts a session and sends the saved issue automatically. For a collaborator it requests an independent review by default; use **Edit before sending** for a specific task. Click a session pill to open its conversation.
 
@@ -111,23 +115,52 @@ and Codex are opt-in and use local Unix sockets, not ACP.
 | Agent | Integration | Status |
 | --- | --- | --- |
 | **GitHub Copilot CLI** | Official Copilot extension | **Supported now** |
-| **Claude Code (`claude`)** | [Official Mod API](claude-code.md) | Opt-in: `ERGA_CLAUDE=1` |
-| **OpenAI Codex (`codex`)** | [Shared App Server](codex.md) | Opt-in: `ERGA_CODEX_SOCKET` |
+| **Claude Code (`claude`)** | [Official Mod API](claude-code.md) | `erga ext auto on` |
+| **OpenAI Codex (`codex`)** | [Shared App Server](codex.md) | `erga ext auto on` |
 | **Pi (`pi`)** | Agent Client Protocol (ACP) | **Planned** |
 
-**Claude Code:** Enable the daemon setting and install the [erga Mod](claude-code.md).
-Start `claude` normally or run `/reload-plugins` in an existing interactive terminal.
+Enable both once with `erga ext auto on` before starting the daemon. Use
+`erga ext auto` to read the setting and `erga ext auto off` to disable it.
+Changes apply at the next daemon start. Save work in independent erga terminals
+before restarting a running daemon: restarting ends those terminals.
 
-**Codex:** Connect the terminal with `codex --remote` to the [shared App Server](codex.md#connect).
-Set `ERGA_CODEX_SOCKET` in the daemon environment to the **absolute filesystem path**
-of the same private Unix socket, for example `"$HOME/.codex-erga/app.sock"`.
-Only the Codex commands use the `unix://` prefix. erga joins loaded threads by
-ID; it cannot take over a standalone embedded `codex` session.
+Run `claude` or `codex` normally. Existing Claude terminals can run
+`/reload-plugins`; Codex terminals using an embedded server must be reopened
+on the shared server. Only live sessions are discovered, not previously
+unregistered history. Automatic integration does not change model providers or sign you in.
 
 Both integrations share the terminal's session with the web UI and CLI.
 Disconnecting erga does not stop the terminal. Check `erga session info <id> --json`
 for available controls. Background launch, fork, model switching and Teams
 remain Copilot-specific.
+
+### Agent settings
+
+Open **Settings** and choose **GitHub Copilot**, **Codex** or **Claude Code**
+in the navigation. Select the machine at the top of the page. Use a machine with workspace access
+and an updated daemon connected over HTTPS or loopback. Install the corresponding
+CLI on that machine. Saving changes its user configuration for new native sessions,
+not existing conversations. Project settings, profiles, environment variables and
+explicit CLI arguments can override these defaults.
+
+- **Official account:** leave **Default model** blank for the CLI default or
+  enter a model ID. **Sign in** opens the official login flow in a temporary
+  terminal on that machine. **Accounts** lists the users reported by the CLI,
+  marking the current identity when available. Copilot can list multiple users
+  without an open conversation. **Switch account** starts the CLI's own login
+  flow. Complete it before returning to settings to reload the account list.
+- **Custom API:** enter the provider's base URL (HTTPS or loopback HTTP), model
+  ID and API key. Codex uses OpenAI Responses. Copilot also supports Chat
+  Completions and Anthropic Messages; Claude Code accepts an Anthropic API key
+  or bearer token. Use the unqualified provider model ID, not an `erga-api/`
+  prefix. A blank key retains the saved key; changing the URL requires replacing
+  or removing it. Saving **Official account** removes the managed API connection.
+
+Keys are stored as plaintext in private native configuration files on the
+selected machine: Copilot `providers.json`, Codex `config.toml` or Claude Code
+`settings.json`. Settings returns only whether a key is present. Saving Copilot
+also updates erga's **Copilot launch model**; changing that launch override
+separately affects only erga launches.
 
 ## Quick Start
 
@@ -171,8 +204,8 @@ and credentials. `ERGA_HOME`, `ERGA_STORAGE_HOME`, `ERGA_SERVER_TOKEN` and
 
 ### 2. Connect an agent
 
-For [Claude Code](claude-code.md) or [Codex](codex.md), follow the linked setup
-before starting the daemon. On each machine running Copilot CLI:
+For [Claude Code](claude-code.md) or [Codex](codex.md), install the desired
+CLI and run `erga ext auto on` on that machine. For Copilot CLI:
 
 ```sh
 erga ext install
@@ -242,7 +275,7 @@ connects. The header shows **Restarting** with a pulsing gray dot (static with
 reduced motion). Other states retain screen-reader announcements and a compact-layout dot.
 **Close session** exits the CLI process and all sessions it hosts. To skip its
 confirmation on this browser, choose **Don't ask again** when confirming. Restore it
-in **Settings → Sessions → Confirm before closing a session**.
+in **Settings → General → Confirm before closing a session**.
 
 ## Multi-Machine & Remote Setup
 
@@ -366,9 +399,10 @@ When a leading slash could be a command, type `\/` in the composer or CLI:
 `erga session send <session> '\/my folder/file'` sends `/my folder/file`.
 Unescaped commands such as `/model /tmp/file` never fall back to prompts.
 
-In the browser, **Session actions → Switch user** lists accounts already signed in
-to the targeted Copilot session. Select an available account and confirm. **Info → User**
-shows the reported identity. This does not change your erga sign-in or Teams connection.
+Use **Settings → GitHub Copilot** to manage sign-in on a machine. **Info → User**
+shows the identity reported by an existing session, which may differ from the
+machine's current account. Settings does not send commands to running sessions
+or change your erga sign-in or Teams connection.
 
 </details>
 

@@ -327,6 +327,43 @@ for (const width of [1440, 390]) test.describe(`issue sidebar at ${width}px`, ()
     await search.fill("");
     await expect(rows.first()).toBeHidden();
   });
+  test("pasting table cells into an issue title keeps the description table and saves clean text", async ({ page, context, request }, info) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await login(page);
+    const activate = locator => width < 820 ? locator.tap() : locator.click();
+    await activate(page.locator("#filter-toggle"));
+    await activate(page.locator("#registry-options").getByRole("button", { name: "Issues", exact: true }));
+    await activate(page.locator("#session-add"));
+    const dialog = page.locator("#message-issue-dialog");
+    const title = dialog.getByLabel("Issue title");
+    const body = dialog.getByLabel("Issue description");
+    const paste = async (field, text) => {
+      await page.evaluate(value => navigator.clipboard.writeText(value), text);
+      await field.press("Control+v");
+    };
+    await paste(title, "ModelRequestTimeoutError\t25\tModelConnectionError\n调研一下");
+    const expected = "ModelRequestTimeoutError 25 ModelConnectionError 调研一下";
+    await expect(title).toHaveValue(expected);
+    await activate(body);
+    await paste(body, "| Error | Count |\n| --- | --- |\n| `ModelConnectionError` | 11 |");
+    await expect(body.locator("table code")).toHaveText("ModelConnectionError");
+    await paste(dialog.getByLabel("Issue labels"), "API\t错误");
+    await activate(title);
+    await page.screenshot({ path: info.outputPath("pasted-issue.png"), fullPage: true });
+    await activate(dialog.getByRole("button", { name: "Create issue" }));
+    await expect(dialog).toBeHidden();
+    const url = `/api/project?${new URLSearchParams({ machineId: MACHINE, cwd: "/workspace/services/payments-api" })}`;
+    const read = async () => (await (await request.get(url, { headers: { authorization: `Bearer ${TEST_TOKEN}` } })).json()).plan?.issues[0];
+    await expect.poll(read).toMatchObject({ title: expected, labels: ["API 错误"], description: expect.stringContaining("`ModelConnectionError`") });
+    await activate(page.locator('#sidebar-issues [data-issue-key="PAYMENTS-1"]'));
+    const edit = page.locator("#issue-detail #issue-title");
+    await edit.press("Control+Home");
+    await paste(edit, "API\t");
+    await page.keyboard.insertText("错误 ");
+    await edit.press("Enter");
+    await expect.poll(read).toMatchObject({ title: `API 错误 ${expected}` });
+  });
+
   test("sidebar compose creates an unlinked issue in the current project and preserves the session draft", async ({ page, request }) => {
     await login(page);
     const add = page.locator("#session-add"), popup = page.locator("#registry-options");

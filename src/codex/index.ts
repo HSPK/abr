@@ -219,7 +219,8 @@ class Histories {
   clear() { this.cache.clear(); }
 }
 
-export function startCodex(host: NativeHost, secrets: string[] = [], canReadTools = async () => false): NativeAdapter {
+export function startCodex(host: NativeHost, secrets: string[] = [], canReadTools = async () => false,
+  ensureServer?: () => Promise<string>): NativeAdapter {
   const path = process.env.ERGA_CODEX_SOCKET;
   const threads = new Map<string, Thread>();
   const histories = new Histories(secrets, canReadTools);
@@ -303,8 +304,8 @@ export function startCodex(host: NativeHost, secrets: string[] = [], canReadTool
     }
   }
 
-  function connect() {
-    if (!path || closed) return;
+  async function connect() {
+    if (closed || (!path && !ensureServer)) return;
     const connection = new CodexRpc(receive, () => {
       clearTimeout(timer);
       rpc = undefined;
@@ -316,7 +317,15 @@ export function startCodex(host: NativeHost, secrets: string[] = [], canReadTool
       }
     });
     rpc = connection;
-    void connection.open(path).then(() => discover(connection)).catch(() => connection.close());
+    try {
+      const socket = path || await ensureServer?.();
+      if (!socket || closed || rpc !== connection) return;
+      await connection.open(socket);
+      await discover(connection);
+    } catch {
+      if (!closed && retry === 500) console.error("[erga-daemon] Codex unavailable; check the CLI and private App Server socket. Retrying.");
+      connection.close();
+    }
   }
 
   function target(id: string, generation: string) {
@@ -324,7 +333,7 @@ export function startCodex(host: NativeHost, secrets: string[] = [], canReadTool
     return thread?.session.connected && thread.session.id === id && thread.session.generation === generation ? thread : undefined;
   }
 
-  connect();
+  void connect();
   return {
     close() {
       closed = true;

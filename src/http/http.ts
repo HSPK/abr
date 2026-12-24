@@ -34,6 +34,7 @@ import { userOverviewResponseSchema, userWindowResponseSchema } from "../protoco
 import { PersistenceError } from "../storage/store-persistence.js";
 import { extensionReloadRequestSchema, type ExtensionReloadReply } from "../protocol/session-extension-protocol.js";
 import { issueSessionLinkSchema, projectSchema, projectTargetSchema } from "../protocol/projects.js";
+import { projectPatchSchema, projectViewSchema } from "../protocol/project-changes.js";
 import { projectReadSchema } from "../protocol/project-context.js";
 import { sendFileDownload } from "./file-download.js";
 import { version } from "../shared/version.js";
@@ -345,15 +346,23 @@ export function createHttpService(options: HttpOptions): Server {
       return json(response, 200, { ...link.data, revision: saved.revision }, redact);
     }
     if (options.web && url.pathname === "/api/project" && (request.method === "GET" || request.method === "PUT")) {
-      const update = request.method === "PUT"
-        ? projectSchema.safeParse(await readJson(request).catch(() => { throw new HttpError(400, "Invalid JSON body"); }))
-        : undefined;
+      const input: unknown = request.method === "PUT"
+        ? await readJson(request).catch(() => { throw new HttpError(400, "Invalid JSON body"); }) : undefined;
+      const update = request.method === "GET" ? undefined : input && typeof input === "object" && "patch" in input
+        ? projectPatchSchema.safeParse(input) : projectSchema.safeParse(input);
       const parsed = update ?? projectTargetSchema.safeParse(Object.fromEntries(url.searchParams));
       if (!parsed.success) throw new HttpError(400, "Invalid project or document");
       const { machineId, cwd } = parsed.data;
       if (!options.store.hasProject(machineId, cwd)) throw new HttpError(404, "Project is no longer available");
-      const project = update?.success ? await options.store.setProject(update.data)
-        : await options.store.getProject({ machineId, cwd });
+      const mode = request.headers["x-erga-project-view"];
+      if (request.method === "GET" && typeof mode === "string") {
+        let view;
+        try { view = projectViewSchema.parse(JSON.parse(mode)); }
+        catch { throw new HttpError(400, "Invalid project view"); }
+        return json(response, 200, await options.store.syncProject({ machineId, cwd }, view), redact, request);
+      }
+      const project = !update?.success ? await options.store.getProject({ machineId, cwd })
+        : "patch" in update.data ? await options.store.patchProject(update.data) : await options.store.setProject(update.data);
       if (!project) throw new HttpError(409, "Project changed. Reload it before saving.");
       return json(response, 200, project, redact, request);
     }
