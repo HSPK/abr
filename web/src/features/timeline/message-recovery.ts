@@ -15,6 +15,7 @@ export class MessageRecovery {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private wakeAt = Infinity;
   private resolvedReply: string | null = null;
+  private pendingPaint = false;
   private readonly timeline: TimelineController;
   constructor(timeline: TimelineController) { this.timeline = timeline; }
 
@@ -35,6 +36,7 @@ export class MessageRecovery {
     this.timer = undefined;
     this.wakeAt = Infinity;
     this.resolvedReply = null;
+    this.pendingPaint = false;
   }
   reconnect() {
     this.clear();
@@ -79,6 +81,10 @@ export class MessageRecovery {
     else this.load(item);
   }
   refresh() {
+    if (this.pendingPaint && !this.timeline.list.interacting) {
+      this.pendingPaint = false;
+      this.timeline.schedulePaint();
+    }
     this.refreshMessages();
     this.timeline.updateLoading();
   }
@@ -118,7 +124,7 @@ export class MessageRecovery {
     const loading = { ...(offset !== undefined ? cached : {}), loading: true, failures };
     t.fullEvents.set(id, loading);
     t.fullEventsVersion++;
-    t.schedulePaint();
+    if (cached?.error) t.schedulePaint();
     t.queueDetail(`event:${id}`, async () => {
       try {
         if (!current()) return;
@@ -185,7 +191,13 @@ export class MessageRecovery {
         }
       } finally {
         if (!current() && t.fullEvents.peek(id) === loading) { t.fullEvents.delete(id); t.fullEventsVersion++; }
-        if (current()) t.schedulePaint();
+        if (current()) {
+          // Keep fetching visible previews, but publish their new heights once
+          // per gesture rather than rebuilding the history window for each read.
+          if (item && !item.isUserMessage && offset === undefined && t.visible && !t.list.following && t.list.interacting) {
+            this.pendingPaint = true;
+          } else t.schedulePaint();
+        }
         t.updateLoading();
       }
     });

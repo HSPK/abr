@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { agentSchema, agentSettingsQuery, agentSettingsReply, launchModelSchema } from "./agent-settings.js";
+import { agentSchema, agentSettingsQuery, agentSettingsReply, launchModelSchema, nativeAgentSchema, nativeLaunchSchema } from "./agent-settings.js";
 import { FILE_SERVE_CHUNK_BYTES, FILE_UPLOAD_MAX_BYTES } from "./local-report-protocol.js";
 
 const path = z.string().max(4096).refine(value => !value.includes("\0"));
@@ -60,7 +60,7 @@ export const workspaceQuerySchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("herdr-workspaces"), session: herdrSessionSchema }).strict(),
   z.object({ operation: z.literal("herdr-sessions") }).strict(),
   z.object({ operation: z.literal("session-launch-settings"), settings: sessionLaunchSettingsSchema }).strict(),
-  z.object({ operation: z.literal("session-open"), id, cwd: path.optional(), launcher: sessionLauncherKindSchema.default("tmux"),
+  z.object({ operation: z.literal("session-open"), id, cwd: path.optional(), native: nativeLaunchSchema.optional(), launcher: sessionLauncherKindSchema.default("tmux"),
     tmux: tmuxTargetSchema.optional(), herdr: herdrTargetSchema.optional(), names: launchNamesSchema.optional() }).strict(),
   z.object({ operation: z.literal("session-fork"), id, source: forkSourceSchema, launcher: sessionLauncherKindSchema.default("tmux"),
     tmux: tmuxTargetSchema.optional(), herdr: herdrTargetSchema.optional(), names: launchNamesSchema.optional() }).strict(),
@@ -106,7 +106,8 @@ export const workspaceReplySchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("herdr-sessions"),
     sessions: z.array(z.object({ name: herdrSessionSchema, running: z.boolean() }).strict()).max(256) }).strict(),
   z.object({ operation: z.literal("session-launch-settings"), settings: sessionLaunchSettingsSchema }).strict(),
-  sessionLaunchSchema.extend({ operation: z.literal("session-open") }),
+  sessionLaunchSchema.extend({ operation: z.literal("session-open"), agent: nativeAgentSchema.optional(),
+    launcher: z.union([sessionLauncherKindSchema, z.literal("app-server")]) }),
   sessionLaunchSchema.extend({ operation: z.literal("session-fork") }),
   sessionLaunchSchema.extend({ operation: z.literal("session-resume") }),
   z.object({ operation: z.literal("session-launch-info"), nativeSessionId: id,

@@ -109,6 +109,62 @@ setInterval(()=>{},1000);
   return { root, cwd, home, nativeHome, executable, options, launcher, workspace, workspaces, ids, sockets, launch, started, environment };
 }
 
+test("agent launches recheck exact settings and replay the real Codex ID without starting twice", async t => {
+  const home = await mkdtemp(join(tmpdir(), "erga-native-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const thread = randomUUID(), revision = "a".repeat(64);
+  let starts = 0;
+  const launcher = new SessionLauncher(home, {
+    adapter: () => ({
+      canLaunch: () => true,
+      async openThread(cwd, model, custom) {
+        assert.deepEqual([cwd, model, custom], [home, "test-model", true]);
+        starts++;
+        return thread;
+      },
+      close() {}, async dispatch() { throw Error(); }, async read() { throw Error(); }, async interactions() { throw Error(); },
+    }),
+  });
+  let ready = false;
+  launcher.preferences.check = async agent => ({ operation: "agent-settings", agent, revision, launchReady: ready,
+    protocol: "responses", model: "test-model", hasKey: true, access: "api", baseUrl: "https://example.invalid/v1" });
+  const workspace = await MachineWorkspace.create(home, launcher);
+  t.after(() => workspace.close());
+  const native = { agent: "codex", revision } as const;
+  const query = { operation: "session-open", id: randomUUID(), cwd: home, native, launcher: "tmux" } as const;
+  await assert.rejects(workspace.run(query), /settings changed/);
+  ready = true;
+  await assert.rejects(workspace.run({ ...query, native: { ...native, revision: "b".repeat(64) } }), /settings changed/);
+  assert.equal(starts, 0);
+  const result = await workspace.run(query);
+  assert.equal(result.operation, "session-open");
+  if (result.operation !== "session-open") throw Error();
+  assert.equal(result.nativeSessionId, thread);
+  assert.equal(result.launcher, "app-server");
+  assert.equal(result.agent, "codex");
+  assert.deepEqual(await workspace.run(query), result);
+  await assert.rejects(workspace.run({ ...query, native: undefined }), /another request/);
+  assert.equal(starts, 1);
+});
+
+test("Claude launches in the manager with its own default and no Copilot flags", async t => {
+  const f = await fixture(t); if (!f) return;
+  const id = randomUUID(), revision = "c".repeat(64);
+  f.ids.push(id); f.sockets.add(sessionManagerName(id));
+  const executable = join(f.root, "fake-claude");
+  await writeFile(executable, `#!${process.execPath}
+require("node:fs").writeFileSync("launched-"+process.argv[3]+".json", JSON.stringify({pid:process.pid,args:process.argv.slice(2)}));
+setInterval(()=>{},1000);`, { mode: 0o700 });
+  const launcher = new SessionLauncher(f.home, { ...f.options, executables: { claude: executable } });
+  launcher.checkAgent = async agent => ({ operation: "agent-settings", agent, revision, launchReady: true,
+    protocol: "anthropic", model: "sonnet", hasKey: false, access: "account", baseUrl: "" });
+  const workspace = await MachineWorkspace.create(f.root, launcher);
+  f.workspaces.push(workspace);
+  const result = await workspace.run({ operation: "session-open", id, launcher: "tmux", cwd: f.cwd, native: { agent: "claude", revision } });
+  assert.ok(result.operation === "session-open" && result.agent === "claude" && result.nativeSessionId === id);
+  assert.deepEqual((await f.started(id)).args, ["--session-id", id, "--model", "sonnet"]);
+});
+
 test("shared Herdr starts an isolated test server then adds tabs without touching its configuration", async t => {
   const f = await fixture(t, "herdr"); if (!f) return;
   const session = `abr-test-${randomUUID().slice(0, 8)}`;

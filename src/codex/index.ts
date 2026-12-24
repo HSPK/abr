@@ -65,9 +65,9 @@ class Thread {
     return this.histories.get(this.rpc, this.session, this.paginated);
   }
 
-  async join(current: () => boolean) {
+  async join(current: () => boolean, started?: Fields) {
     const threadId = this.session.nativeSessionId;
-    const resumed = await this.rpc.call("thread/resume", {
+    const resumed = started ?? await this.rpc.call("thread/resume", {
       threadId, excludeTurns: true,
       ...(this.state !== "idle" && { initialTurnsPage: { limit: 1, sortDirection: "desc", itemsView: "notLoaded" } }),
     });
@@ -231,6 +231,7 @@ export function startCodex(host: NativeHost, secrets: string[] = [], canReadTool
   let serverIdentity: string | undefined;
   let scan = 0;
   let rpc: CodexRpc | undefined;
+  let ready = false;
   let timer: NodeJS.Timeout | undefined;
   let retry = 500;
   let closed = false;
@@ -311,6 +312,7 @@ export function startCodex(host: NativeHost, secrets: string[] = [], canReadTool
     if (closed || (!path && !ensureServer)) return;
     const connection = new CodexRpc(receive, () => {
       clearTimeout(timer);
+      ready = false;
       rpc = undefined;
       for (const id of threads.keys()) remove(id);
       histories.clear();
@@ -324,6 +326,7 @@ export function startCodex(host: NativeHost, secrets: string[] = [], canReadTool
       const socket = path || await ensureServer?.();
       if (!socket || closed || rpc !== connection) return;
       await connection.open(socket);
+      ready = true;
       await discover(connection);
     } catch {
       if (!closed && retry === 500) console.error("[erga-daemon] Codex unavailable; check the CLI and private App Server socket. Retrying.");
@@ -338,6 +341,34 @@ export function startCodex(host: NativeHost, secrets: string[] = [], canReadTool
 
   void connect();
   return {
+    canLaunch: () => ready && !closed,
+    async openThread(cwd, model, custom) {
+      const connection = rpc;
+      if (closed || !ready || !connection) throw new CodexRejected("Codex App Server unavailable");
+      const modelProvider = custom ? "erga-api" : "openai";
+      const result = await connection.call("thread/start", {
+        cwd, ...(model && { model }), modelProvider, allowProviderModelFallback: false,
+      });
+      const meta = fields(result.thread), id = meta.id;
+      if (connection !== rpc || closed || !identifier(id) || !loaded(meta, id) || meta.cwd !== cwd ||
+          meta.parentThreadId || fields(meta.source).subAgent || meta.canAcceptDirectInput === false ||
+          model && result.model !== model || result.modelProvider !== modelProvider || threads.has(id)) {
+        throw new Error("Codex did not confirm the new thread");
+      }
+      // thread/start already subscribed this connection. A fresh thread has
+      // no saved turns to resume until the first user command is accepted.
+      const thread = new Thread(host, connection, id, meta, answered, secrets, histories);
+      thread.seen = scan;
+      threads.set(id, thread);
+      try {
+        await thread.join(() => threads.get(id) === thread, result);
+        if (!thread.session.connected || threads.get(id) !== thread) throw new Error("Codex disconnected");
+        return id;
+      } catch (error) {
+        if (threads.get(id) === thread) remove(id);
+        throw error;
+      }
+    },
     close() {
       closed = true;
       clearTimeout(timer);

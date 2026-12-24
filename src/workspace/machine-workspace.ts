@@ -9,7 +9,6 @@ import { MachineTerminal, type OutputChannel } from "./machine-terminal.js";
 import type { TerminalControl, TerminalSink } from "../protocol/machine-terminal-protocol.js";
 import type { SessionLauncher } from "../sessions/session-launcher.js";
 import { gitDiff, gitLines, gitStatus } from "./machine-git.js";
-import { AgentPreferences } from "./agent-settings.js";
 
 const TERMINAL_LIMIT = 8;
 const loginCommands = {
@@ -24,7 +23,6 @@ export class MachineWorkspace {
   private readonly opening = new Set<string>();
   private readonly backgroundIds = new Set<string>();
   private readonly files: MachineFiles;
-  private readonly preferences?: AgentPreferences;
   private readonly search: MachineFileSearch;
   private readonly sweep: NodeJS.Timeout;
   private busy = 0;
@@ -37,7 +35,6 @@ export class MachineWorkspace {
   }
   setUpdating(value: boolean) { this.updating = value; }
   private constructor(readonly root: string, readonly shell: string, private readonly canSearch: boolean, private readonly launcher?: SessionLauncher) {
-    if (launcher) this.preferences = new AgentPreferences(launcher.settings);
     this.files = new MachineFiles(root);
     this.search = new MachineFileSearch(path => this.files.resolve(path));
     this.sweep = setInterval(() => {
@@ -93,8 +90,12 @@ export class MachineWorkspace {
   private async execute(query: WorkspaceQuery): Promise<WorkspaceReply> {
     const operation = query.operation;
     if (operation === "agent-settings") {
-      if (!this.preferences) throw new HttpError(409, "Agent settings unavailable on this machine.");
-      return this.preferences.run(query.agent, query.change);
+      if (!this.launcher) throw new HttpError(409, "Agent settings unavailable on this machine.");
+      if (query.agent !== "copilot") {
+        if (query.checkLaunch) return this.launcher.checkAgent(query.agent);
+        if (query.test) return this.launcher.preferences.check(query.agent, query.test);
+      }
+      return this.launcher.preferences.run(query.agent, query.change);
     }
     if (operation === "session-capabilities") {
       if (!this.launcher) return { operation, root: this.root, available: false, reason: "Session creation is unavailable on this daemon." };
@@ -130,7 +131,8 @@ export class MachineWorkspace {
       if (!this.backgroundIds.has(query.id) && this.backgroundIds.size >= 4096) throw new HttpError(429, "Background launch handle limit reached");
       this.backgroundIds.add(query.id);
       return this.launcher.launch(query.id, cwd, query.launcher, query.tmux, source, query.herdr,
-        query.operation === "session-resume" ? query.source : undefined, query.operation === "session-resume" ? undefined : query.names);
+        query.operation === "session-resume" ? query.source : undefined, query.operation === "session-resume" ? undefined : query.names,
+        query.operation === "session-open" ? query.native : undefined);
     }
     if (operation === "info") return { operation, root: this.root, shell: this.shell, hostname: hostname(),
       platform: platform(), arch: arch(), uptimeSeconds: uptime(), terminalLimit: TERMINAL_LIMIT,
@@ -171,7 +173,7 @@ export class MachineWorkspace {
       return { operation, id: query.id };
     }
     if (this.backgroundIds.has(query.id)) throw new HttpError(409, "This ID belongs to a background session, not a terminal.");
-    if (query.loginAgent && (!this.preferences || query.cwd)) throw new HttpError(400, "Invalid agent login request");
+    if (query.loginAgent && (!this.launcher || query.cwd)) throw new HttpError(400, "Invalid agent login request");
     const signature = JSON.stringify([operation, query.cwd ?? this.root, query.loginAgent]);
     const existing = this.terminals.get(query.id);
     if (existing) {

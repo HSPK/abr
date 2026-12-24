@@ -15,7 +15,8 @@ const unavailable = () => new HttpError(502, "Codex settings unavailable. Check 
 // Use the native TOML editor, including its expectedVersion check. This short-lived
 // stdio client never starts or resumes a thread and never returns raw CLI output.
 export async function codexSettings(change: AgentChange | undefined,
-  keyFor: (change: AgentChange, current: AgentSettings, key: string) => string | undefined): Promise<AgentSettings> {
+  keyFor: (change: AgentChange, current: AgentSettings, key: string) => string | undefined,
+  inspect?: (current: AgentSettings, key: string) => Promise<AgentSettings>): Promise<AgentSettings> {
   const path = resolve(process.env.CODEX_HOME || resolve(homedir(), ".codex"), "config.toml");
   const child = spawn("codex", ["app-server", "--listen", "stdio://"], {
     cwd: homedir(), stdio: ["pipe", "pipe", "ignore"], windowsHide: true,
@@ -74,10 +75,12 @@ export async function codexSettings(change: AgentChange | undefined,
     }
     const { current, key, expectedVersion } = await read();
     if (!change) {
+      if (inspect && current.access === "api") return inspect(current, key);
       const reply = await request("account/read", { refreshToken: false }).catch(() => undefined);
-      if (!reply || !("account" in reply)) return current;
+      if (!reply || !("account" in reply)) return inspect ? inspect(current, key) : current;
       const account = fields(reply.account);
-      return { ...current, ...singleAccount(!!reply.account, account.email, account.type === "apiKey") };
+      const settings = { ...current, ...singleAccount(!!reply.account, account.email, account.type === "apiKey") };
+      return inspect ? inspect(settings, key) : settings;
     }
     if (current.revision !== change.revision) throw new HttpError(409, "Codex settings changed. Reload before saving.");
     const api = change.access === "api", nextKey = keyFor(change, current, key);

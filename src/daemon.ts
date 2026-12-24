@@ -63,10 +63,12 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
   await requirePrivate(directory, true);
   const store = await RuntimeStore.open(join(directory, "daemon.sqlite"), options.persistence);
   const extensions = new Map<string, WebSocket>();
+  const adapters = new Map<Session["adapter"], NativeAdapter>();
   let workspace: MachineWorkspace | undefined;
   let launcher: SessionLauncher | undefined;
   try {
     launcher = options.workspaceRoot ? new SessionLauncher(options.home, {
+      adapter: agent => adapters.get(agent),
       isSessionConnected: nativeId => extensions.get(sessionKey(options.machineId, "extension", nativeId))?.readyState === WebSocket.OPEN,
       currentTitle: nativeId => {
         const session = store.getSession(sessionKey(options.machineId, "extension", nativeId));
@@ -87,7 +89,6 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
   const update = new RuntimeUpdate("daemon", options);
   let preparedFor: WebSocket | undefined;
   const deliveryTimers = new Set<NodeJS.Timeout>();
-  const adapters = new Map<Session["adapter"], NativeAdapter>();
   function adapterHost(adapter: "claude" | "codex"): NativeHost {
     return {
       machineId: options.machineId,
@@ -561,7 +562,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
         type: "snapshot" as const, machineId: options.machineId, hostname: hostname(), receiptAcknowledgements: true as const,
         abrVersion: version, stopCheck: true as const,
         historyCapabilities: { userNavigation: true as const, images: true as const },
-        ...(workspace && allowAgentSettings ? { agentSettings: true as const } : {}),
+        ...(workspace && allowAgentSettings ? { agentSettings: true as const, agentLaunch: true as const } : {}),
         ...(workspace ? { workspace: true as const, workspaceVersion: 2 as const, terminalStream: true as const, fileTools: true as const, fileUploads: true as const, gitDiff: true as const, fileRevisions: true as const, backgroundSessions: true as const, forkSessions: true as const, sessionLaunchInfo: true as const } : {}),
         sessions: [] as Session[],
       };

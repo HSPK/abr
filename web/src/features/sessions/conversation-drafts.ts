@@ -18,10 +18,12 @@ import { machineError } from "../machines/types.ts";
 import type { IssueLaunch } from "../projects/issue-launch.ts";
 import type { TimelineController } from "../timeline/controller.ts";
 import { BoundedCache, estimatedBytes } from "../timeline/state.ts";
+import type { AgentChoice } from "./agent-choice.tsx";
 
 interface Destination { machineId: string; cwd: string }
 interface DraftModel { option: ModelOption; reasoningEffort?: string; contextTier?: "default" | "long_context" }
 interface ConversationDraft extends Destination, SessionTarget {
+  native?: AgentChoice;
   issue?: Pick<IssueLaunch, "issueId" | "title"> & { direct: boolean };
   queued?: boolean;
   agentMode?: AgentMode;
@@ -88,6 +90,10 @@ export function updateDraftControls(state: RuntimeState, input: InputComposer, i
     setView("controls", { hasDraft, canSend: state.canSend, showCharacters, charactersLeft });
 }
 export function draftMetadata(draft: ConversationDraft, writing: boolean) {
+  if (draft.native) return {
+    agentMode: undefined, model: draft.native.model || "CLI default", modelId: draft.native.model,
+    reasoningEffort: undefined, contextTier: undefined, canChangeMode: false, canChangeModel: false, modelEnabled: false,
+  };
   const model = draft.selection ?? draft.inherited;
   return {
     agentMode: draft.agentMode ?? "interactive" as const, model: model?.option.name ?? "auto", modelId: model?.option.id ?? "auto",
@@ -242,7 +248,8 @@ export class ConversationDrafts {
       if (id !== view.activeCreation) state.revision++;
       setView({ activeCreation: id, sessionPanel: "", composerPanel: "", sidebarPreview: false });
       message.value = draft.busy ? "" : draft.text;
-      input.configure(draftKey(draft), { modes: [inputModes.immediate, inputModes.enqueue], defaultMode: "immediate", commands: [] },
+      input.configure(draftKey(draft), { adapter: draft.native?.agent ?? "extension",
+        modes: [inputModes.immediate, inputModes.enqueue], defaultMode: "immediate", commands: [] },
         draft.queued ? "enqueue" : "immediate");
       revealDraft(draft);
       input.update();
@@ -255,12 +262,18 @@ export class ConversationDrafts {
     });
   }
 
-  change(patch: Partial<Pick<ConversationDraft, "machineId" | "cwd" | "launcher">>) {
+  change(patch: Partial<Pick<ConversationDraft, "machineId" | "cwd" | "launcher" | "native">>) {
     const draft = activeDraft();
     if (!draft || draft.busy || draft.issue && Object.keys(patch).length) return;
     setView("composerPanel", "");
     const changedMachine = patch.machineId && patch.machineId !== draft.machineId;
-    setDrafts(draft.id, { ...patch, ...(changedMachine && { selection: undefined, inherited: undefined }), error: "", uncertain: false });
+    setDrafts(draft.id, { ...patch, ...(changedMachine && { selection: undefined, inherited: undefined, native: undefined }),
+      error: "", uncertain: false });
+    if (changedMachine || "native" in patch) {
+      this.context.input.configure(draftKey(draft), { adapter: draft.native?.agent ?? "extension",
+        modes: [inputModes.immediate, inputModes.enqueue], defaultMode: "immediate", commands: [] });
+      this.context.input.update();
+    }
     revealDraft(draft);
     this.context.refresh();
   }
@@ -281,12 +294,17 @@ export class ConversationDrafts {
   private async launch(draft: ConversationDraft) {
     const { state, machineRequest, aliases, images } = this.context;
     const { id, machineId } = draft;
+    const native = draft.native && { agent: draft.native.agent, revision: draft.native.revision };
+    const codex = native?.agent === "codex";
     const attachments = images.attachments(draft);
-    const imageError = attachments?.length && imageInputError(attachments);
+    if (attachments?.length && native?.agent === "claude")
+      return notice("action-error", "Claude Code does not accept image attachments through erga.");
+    const imageError = attachments?.length && imageInputError(attachments, codex ? "codex" : undefined);
     if (imageError && !draft.issue) return notice("action-error", `${imageError} Remove or resize images before sending.`);
     if (imageError && attachments.length > MAX_IMAGES)
       return notice("action-error", `${imageError} Remove extra images before sending.`);
-    const nativeId = commandId(), sessionId = sessionKey(machineId, "extension", nativeId);
+    const nativeId = commandId();
+    let sessionId = sessionKey(machineId, native?.agent ?? "extension", nativeId);
     const issueId = draft.issue?.issueId;
     const current = () => drafts[id] === draft && state.authenticated;
     const prepared = this.prepared;
@@ -330,9 +348,9 @@ export class ConversationDrafts {
       const preferred = draft.launcher ?? caps.settings?.defaultLauncher ?? "tmux";
       const option = caps.launchers?.find(item => item.id === preferred);
       const available = (draft.issue || draft.launcher || option?.available) ? option : caps.launchers?.find(item => item.available);
-      if (!caps.background || !caps.available || !available?.available)
+      if (!caps.background || !native && !caps.available || !codex && !available?.available)
         throw new Error(caps.reason || option?.reason || "No background launcher is available on this machine.");
-      const launcher = available.id;
+      const launcher = codex ? "tmux" : available!.id;
       const path = draft.cwd.trim() || caps.root || "";
       const cwd = draft.issue ? draft.cwd : normalizeAbsolutePath(path) ?? (caps.root && normalizeAbsolutePath(`${caps.root}/${path}`));
       if (!cwd) throw new Error("Choose a project or enter an absolute working directory.");
@@ -360,11 +378,17 @@ export class ConversationDrafts {
       }
       requested = true;
       try {
-        const reply = await machineRequest(machineId, { operation: "session-open", id: nativeId, cwd, launcher, issueId,
+        const reply = await machineRequest(machineId, { operation: "session-open", id: nativeId, cwd, launcher, issueId, native,
           ...(caps.launchNames ? { names: { project, title } } : {}),
-          ...(herdr ? { herdr } : { tmux: caps.settings?.tmux ?? { mode: "isolated" } }) });
-        if (reply.operation !== "session-open" || reply.id !== nativeId || reply.nativeSessionId !== nativeId || reply.launcher !== launcher ||
+          ...(!codex && (herdr ? { herdr } : { tmux: caps.settings?.tmux ?? { mode: "isolated" } })) });
+        if (reply.operation !== "session-open" || reply.id !== nativeId || reply.agent !== native?.agent ||
+            !codex && reply.nativeSessionId !== nativeId || reply.launcher !== (codex ? "app-server" : launcher) ||
             projectKey(machineId, reply.cwd) !== key) throw new RequestFailure("protocol");
+        if (codex && current()) {
+          sessionId = sessionKey(machineId, "codex", reply.nativeSessionId);
+          setDrafts(id, "launchSessionId", sessionId);
+          setView("creations", row => row.draftId === id, "id", sessionId);
+        }
       } catch (error) {
         if (!draft.issue || !current() || state.signingOut || !(error instanceof RequestFailure) ||
             !(error.kind === "network" || error.status >= 500)) throw error;
@@ -429,7 +453,7 @@ export class ConversationDrafts {
         this.fail(draft, "The session registered outside this project. No issue draft or link was added.", true);
         continue;
       }
-      if (session.adapter !== "extension" || sessionKey(session.machineId, "extension", session.nativeSessionId) !== launch.sessionId ||
+      if (session.adapter !== (draft.native?.agent ?? "extension") || sessionKey(session.machineId, session.adapter, session.nativeSessionId) !== launch.sessionId ||
           !sameProject) {
         this.fail(draft, "The registered session or draft changed.", true);
         continue;
@@ -477,7 +501,7 @@ export class ConversationDrafts {
         inherited.contextTier && session.contextTier && session.contextTier !== inherited.contextTier);
       const model = draft.selection?.option.id === "auto" && !inherited ? undefined :
         draft.selection?.command ?? (mismatch && modelCommand(inherited.option.id, inherited.reasoningEffort, inherited.contextTier));
-      for (const text of [model, draft.agentMode && `/mode ${draft.agentMode}`]) {
+      for (const text of draft.native ? [] : [model, draft.agentMode && `/mode ${draft.agentMode}`]) {
         if (!text) continue;
         const target = current();
         if (!target?.capabilities.input?.slashCommands.some(item => text.startsWith(`/${item.name} `)))

@@ -245,7 +245,7 @@ export function createCommands(context: CommandContext) {
     const mode = draft.queued ? "enqueue" : modes?.includes("immediate") ? "immediate" : "auto";
     if (modes && !modes.includes(mode)) return;
     const command: Command = { id: commandId(), sessionId: session.id, generation: session.generation, kind: "prompt",
-      text: draft.text, ...(modes ? { mode } : {}), ...(attachments?.length ? { attachments } : {}) };
+      ...promptInput(session.adapter, draft.text), ...(modes ? { mode } : {}), ...(attachments?.length ? { attachments } : {}) };
     const record = pendingCommand(command, { origin: "session-launch" });
     if (pendingInputBytes(state.pendingCommands, record) > MAX_PENDING_INPUT_BYTES) return;
     const epoch = state.epoch;

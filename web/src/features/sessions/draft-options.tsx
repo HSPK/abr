@@ -10,6 +10,7 @@ import { stabilizeMenuPointer } from "../../shared/menu-pointer.ts";
 import { activeDraft } from "./conversation-drafts.ts";
 import { openNewSessionDialog } from "./create.tsx";
 import { machineChoices, projectChoices } from "./project-choices.tsx";
+import { AgentSelect } from "./agent-choice.tsx";
 import "./draft-options.css";
 
 const projectDialog = "draft-project-dialog";
@@ -43,6 +44,7 @@ export function DraftFeedback(props: DraftProps) {
 }
 
 export function DraftOptions(props: DraftProps) {
+  const offlineDraft = () => !view.machine.all.some(machine => machine.id === props.draft.machineId && machine.connected);
   const machines = createMemo(() => machineChoices(view.machine.all, () => <Icon name="machines" />));
   const projects = createMemo(() => projectChoices(view.inventorySessions.filter(row => row.machineId === props.draft.machineId)));
   const change = (patch: Parameters<ApplicationActions["conversations"]["change"]>[0]) => props.actions.conversations.change(patch);
@@ -64,9 +66,11 @@ export function DraftOptions(props: DraftProps) {
           const project = projects().find(option => option.value === value);
           if (project || value === "home") change({ cwd: project?.cwd ?? "" });
         }} />
-      <SelectControl {...destination("draft-launcher")} label="Launch in" value={props.draft.launcher ?? "default"} sameWidth={false}
+      <AgentSelect {...destination("draft-agent")} machine={props.draft.machineId} request={props.actions.machineRequest}
+        value={props.draft.native} change={native => change({ native })} disabled={props.draft.busy || offlineDraft()} />
+      <Show when={props.draft.native?.agent !== "codex"}><SelectControl {...destination("draft-launcher")} label="Launch in" value={props.draft.launcher ?? "default"} sameWidth={false}
         options={[{ value: "default", label: "Default" }, { value: "tmux", label: "tmux" }, { value: "herdr", label: "Herdr" }]}
-        disabled={props.draft.busy} onChange={value => change({ launcher: value === "tmux" || value === "herdr" ? value : undefined })} />
+        disabled={props.draft.busy} onChange={value => change({ launcher: value === "tmux" || value === "herdr" ? value : undefined })} /></Show>
     </div>
     <Modal id={projectDialog} title="New project" class="form-dialog new-session-dialog" initialFocus="draft-directory">
       <form class="modal-form new-session-form" autocomplete="off" onSubmit={event => {

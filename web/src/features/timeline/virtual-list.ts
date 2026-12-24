@@ -1,10 +1,12 @@
-import { lowerBound, mountedRowRange, packRows, updateRowOffsets } from "./state.ts";
+import { mountedRowRange, packRows, updateRowOffsets } from "./state.ts";
 import { cancelRowDisclosure } from "../../components/disclosure.ts";
 import type { Direction, PackedRow, RowInsets } from "./state.ts";
 import { applyRowGeometry, measureRows, measureViewport, pruneHeights, resizedBlocks, type RowMeasurement } from "./virtual-list-measurements.ts";
-import { gesturePrepend, retainMountedRows, visiblePrependAnchor } from "./virtual-list-prepend.ts";
+import { gesturePrepend, readingLine, retainMountedRows, visibleReadingAnchor } from "./virtual-list-prepend.ts";
 import type { CachedItem, ReadingAnchor, VirtualItem, VirtualListOptions } from "./virtual-list-types.ts";
 export type * from "./virtual-list-types.ts";
+
+const scrollIdleMs = 120;
 
 export class VirtualList<T extends VirtualItem = VirtualItem> {
   viewport: HTMLElement;
@@ -71,6 +73,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
   private scrollIdleTimer: ReturnType<typeof setTimeout> | undefined;
   private touching = false;
   private lastUserScroll = -Infinity;
+  private lastWheel = -Infinity;
   private touchX: number | null = null;
   private touchY: number | null = null;
   private touchAxis: "horizontal" | "vertical" | null = null;
@@ -207,7 +210,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     viewport.addEventListener("wheel", (event) => {
       if (!this.canLayout() || !event.deltaY) return;
       if (Math.abs(event.deltaX || 0) > Math.abs(event.deltaY)) return;
-      this.lastUserScroll = performance.now();
+      this.lastWheel = this.lastUserScroll = performance.now();
       this.scheduleScrollEnd();
       this.suppressedUntil = 0;
       this.scrollDirection = event.deltaY < 0 ? "older" : "newer";
@@ -255,7 +258,10 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     };
     viewport.addEventListener("touchend", touchEnd, { passive: true });
     viewport.addEventListener("touchcancel", touchEnd, { passive: true });
-    viewport.addEventListener("scrollend", () => this.finishInteraction(), { passive: true });
+    // A wheel burst can emit scrollend between ticks. Let the idle timer settle it.
+    viewport.addEventListener("scrollend", () => {
+      if (performance.now() - this.lastWheel >= scrollIdleMs) this.finishInteraction();
+    }, { passive: true });
     viewport.addEventListener("keydown", (event) => {
       if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key)) {
         this.lastUserScroll = performance.now();
@@ -298,19 +304,19 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     const maximum = this.scrollMaximum();
     return Math.max(0, Math.min(maximum, this.viewport.scrollTop + (this.origin === "end" ? maximum : 0)));
   }
-  get interacting() { return this.touching || performance.now() - this.lastUserScroll < 120; }
+  get interacting() { return this.touching || performance.now() - this.lastUserScroll < scrollIdleMs; }
   get hasPendingItems() { return this.pendingItems !== null; }
   private scheduleScrollEnd() {
     clearTimeout(this.scrollIdleTimer);
     this.scrollIdleTimer = setTimeout(() => {
       this.scrollIdleTimer = undefined;
       this.finishInteraction();
-    }, 120);
+    }, scrollIdleMs);
   }
   finishInteraction(force = false) {
     if (!force && this.touching) return;
     if (force) { this.touching = false; this.touchX = null; this.touchY = null; this.touchAxis = null; }
-    this.lastUserScroll = -Infinity;
+    this.lastWheel = this.lastUserScroll = -Infinity;
     clearTimeout(this.scrollIdleTimer);
     this.scrollIdleTimer = undefined;
     const update = this.pendingItems;
@@ -383,16 +389,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
       top = this.clampedTop();
       if (this.origin === "end" && !this.following && top === this.lastScrollTop && this.lastAnchor) return this.lastAnchor;
     }
-    if (!this.items.length || !this.layoutRows.length) return null;
-    const rowIndex = Math.min(this.layoutRows.length - 1, Math.max(0, lowerBound(this.prefix, top - this.leadingSpace + 1) - 1));
-    let index = this.layoutRows[rowIndex].start;
-    while (index < this.items.length && !this.canAnchor(this.items[index])) index++;
-    const item = this.items[index];
-    if (!item) return null;
-    const row = this.itemRows[index];
-    const inset = this.cache.get(item.key)?.anchorInset;
-    return { key: item.key, offset: top - this.leadingSpace - this.prefix[row] - this.layoutRows[row].gap - (inset ?? 0),
-      ...(inset === undefined ? {} : { inset }) };
+    return readingLine(this, top - this.leadingSpace);
   }
   requestLayout() {
     if (!this.canLayout() || this.measureFrame) return;
@@ -456,7 +453,9 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     this.pendingAnchor = anchor;
     if (!this.rebuild()) return;
     this.pendingAnchor = undefined;
-    if (prepend) anchor = visiblePrependAnchor(this) ?? anchor;
+    if (!follow && options.anchor === undefined && this.origin === "end") {
+      anchor = visibleReadingAnchor(this, prepend, anchor);
+    }
     if (anchor?.alignStart) anchor = { ...anchor, alignStart: false, offset: anchor.offset - this.startPadding };
     if (anchor && oldSequence !== undefined && !this.positions.has(anchor.key)) {
       // Prepending calls or folding a finished reply can replace the reading row with a disclosure.
@@ -604,9 +603,10 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
       this.restoreFocus(focused);
       return;
     }
-    const anchor = savedAnchor === undefined ? this.anchor(scrollTop) : savedAnchor;
     const previous = slackMode === "keep" && !pass && !remeasure && !this.endSlack && !this.startSlack &&
       !this.measureFrame && this.drawn?.rows === this.layoutRows ? this.drawn : undefined;
+    const anchor = savedAnchor === undefined ? readingLine(this, scrollTop - this.leadingSpace,
+      this.origin === "end" && this.scrollDirection === "older" ? previous?.first : undefined) : savedAnchor;
     const { first: firstRow, last: lastRow } = mountedRowRange(this.layoutRows, this.prefix, scrollTop - this.leadingSpace,
       this.viewport.clientHeight, this.overscan, this.maximum, previous);
     if (previous && previous.first === firstRow && previous.last === lastRow) {

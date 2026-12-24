@@ -57,6 +57,107 @@ for (const width of [1440, 390]) test(`first message starts exactly one session 
   await expect(message).toHaveValue("");
 });
 
+for (const width of [1440, 390]) test.describe(`Native agent at ${width}px`, () => {
+  test.use({ viewport: { width, height: 844 }, hasTouch: width === 390 });
+  test("only configured agents can receive the first message", async ({ page, request }, info) => {
+    await setup(page, request);
+    const activate = locator => width === 390 ? locator.tap() : locator.click();
+    await activate(page.locator("#session-add"));
+    await activate(page.locator("#draft-agent"));
+    await expect(page.getByRole("option", { name: /Codex/ })).toContainText("Unavailable");
+    await expect(page.getByRole("option", { name: /Codex/ })).toHaveAttribute("data-disabled", "");
+    const claude = page.getByRole("option", { name: /Claude Code/ });
+    await expect(claude).toContainText("CLI default");
+    await page.screenshot({ path: info.outputPath("agent-menu.png"), fullPage: true, animations: "disabled" });
+    await activate(claude);
+    await expect(page.locator("#draft-agent")).toContainText("Claude Code");
+    await expect(page.getByRole("button", { name: "Add images" })).toBeDisabled();
+    await expect(page.locator("#draft-launcher")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.locator("#message").fill("/tmp/example is an ordinary path");
+    const started = page.waitForRequest(r => r.url().endsWith("/workspace") && r.postDataJSON().operation === "session-open");
+    const sent = page.waitForRequest(r => r.url().endsWith("/api/commands") && r.method() === "POST");
+    await activate(page.locator("#send"));
+    const query = (await started).postDataJSON();
+    expect(query.native).toEqual({ agent: "claude", revision: "0".repeat(64) });
+    expect((await sent).postDataJSON()).toMatchObject({ sessionId: `${MACHINE}:claude:${query.id}`,
+      generation: "native-session", text: "/tmp/example is an ordinary path", kind: "prompt" });
+  });
+});
+
+test("Codex uses the saved API default and the exact App Server thread", async ({ page, request }) => {
+  await setup(page, request);
+  await page.locator("#workspace-menu-toggle").click();
+  await page.getByRole("navigation", { name: "Settings navigation" }).getByRole("button", { name: "Codex" }).click();
+  await page.locator("#agent-access").click();
+  await page.getByRole("option", { name: "Custom API" }).click();
+  await page.locator("#agent-url").fill("https://example.org/v1");
+  await page.getByRole("button", { name: "Test API", exact: true }).click();
+  await page.locator("#agent-model").click();
+  await page.getByRole("option", { name: "second-model" }).click();
+  await page.locator(".agent-form").getByRole("button", { name: "Save" }).click();
+  await expect(page.locator(".agent-actions")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.locator("#session-add").click();
+  await page.locator("#draft-agent").click();
+  const codex = page.getByRole("option", { name: /Codex/ });
+  await expect(codex).toContainText("second-model");
+  await codex.click();
+  await expect(page.locator("#draft-launcher")).toHaveCount(0);
+  await expect(page.locator("#composer-model")).toContainText("second-model");
+  const opened = page.waitForResponse(r => r.url().endsWith("/workspace") && r.request().postDataJSON().operation === "session-open");
+  const sent = page.waitForRequest(r => r.url().endsWith("/api/commands") && r.method() === "POST");
+  await page.locator("#message").fill("Start on Codex");
+  await page.locator("#send").click();
+  const response = await opened, launch = await response.json();
+  expect(launch.nativeSessionId).not.toBe(response.request().postDataJSON().id);
+  expect((await sent).postDataJSON()).toMatchObject({ sessionId: `${MACHINE}:codex:${launch.nativeSessionId}`,
+    generation: "native-session", kind: "prompt", text: "Start on Codex" });
+});
+
+test("the standalone launch dialog starts Claude Code without a Copilot prompt", async ({ page, request }) => {
+  await setup(page, request);
+  await openLaunchDialog(page);
+  await page.locator("#new-session-agent").click();
+  await page.getByRole("option", { name: /Claude Code/ }).click();
+  const started = page.waitForRequest(r => r.url().endsWith("/workspace") && r.postDataJSON().operation === "session-open");
+  await page.getByRole("button", { name: "Create session" }).click();
+  const query = (await started).postDataJSON();
+  expect(query.native.agent).toBe("claude");
+  await expect(page.locator("#new-session-dialog")).toBeHidden();
+  await expect(page.locator(`.session-card[data-session-id="${MACHINE}:claude:${query.id}"]`)).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".conversation-identity h1")).toHaveText("New claude session");
+});
+
+test("stale agent settings preserve the draft and require explicit reselection", async ({ page, request }) => {
+  await setup(page, request);
+  const launches = [], commands = [];
+  let revision = "0".repeat(64);
+  await page.route("**/api/machines/*/workspace", async route => {
+    const query = route.request().postDataJSON();
+    if (query.checkLaunch && query.agent === "claude") return route.fulfill({ json: { operation: query.operation,
+      agent: "claude", revision, access: "account", protocol: "anthropic", baseUrl: "", hasKey: false, signedIn: true,
+      launchReady: true, model: launches.length ? "sonnet" : "opus" } });
+    if (query.operation !== "session-open") return route.continue();
+    launches.push(query.native);
+    revision = "1".repeat(64);
+    return route.fulfill({ status: 400, json: { code: "machine_workspace", error: "Agent settings changed" } });
+  });
+  page.on("request", r => { if (r.url().endsWith("/api/commands") && r.method() === "POST") commands.push(r.postDataJSON()); });
+  await page.locator("#session-add").click();
+  await page.locator("#message").fill("Keep this draft");
+  for (const model of ["opus", "sonnet"]) {
+    await page.locator("#draft-agent").click();
+    await page.getByRole("option", { name: new RegExp(model) }).click();
+    await expect(page.locator("#composer-model")).toHaveText(model);
+    await page.locator("#send").click();
+    await expect(page.locator(".draft-options [role=alert]")).toContainText("Agent settings changed");
+    await expect(page.locator("#message")).toHaveValue("Keep this draft");
+  }
+  expect(launches).toEqual(["0", "1"].map(n => ({ agent: "claude", revision: n.repeat(64) })));
+  expect(commands).toEqual([]);
+});
+
 test("first message shares the pending capability read instead of starting a second one", async ({ page, request }) => {
   await setup(page, request);
   const held = Promise.withResolvers();
@@ -273,6 +374,8 @@ test("first message remains a draft if model confirmation overlaps a failed sign
   await expect(card).toHaveAttribute("data-draft-state", "draft");
   await pending.fulfill({ status: 503, json: { error: "Unavailable" } });
   await expect(page.locator("#disconnect")).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#settings-page")).toBeHidden();
   await card.click();
   await expect(page.locator("#message")).toHaveValue("Keep until reviewed");
   expect(commands.map(command => command.kind)).toEqual(["slash"]);

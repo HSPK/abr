@@ -3,11 +3,13 @@ import { constants } from "node:fs";
 import { mkdir, open, rename, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { agentEndpoint, agentSettingsReply, copilotApiProvider as provider, type Agent, type AgentChange, type AgentSettings } from "../protocol/agent-settings.js";
+import { agentEndpoint, agentSettingsReply, copilotApiProvider as provider, type Agent, type AgentChange,
+  type AgentSettings, type ApiTest, type NativeLaunch } from "../protocol/agent-settings.js";
 import type { SessionLaunchSettingsFile } from "../sessions/session-launch-settings.js";
 import { HttpError } from "../shared/service.js";
 import { codexSettings } from "../codex/settings.js";
 import { claudeAccounts, copilotAccounts } from "../sessions/agent-accounts.js";
+import { inspectAgent } from "./agent-models.js";
 
 const versionKey = randomBytes(32);
 type Row = Record<string, unknown>;
@@ -82,13 +84,18 @@ export class AgentPreferences {
     finally { this.reading.delete(agent); }
   }
 
-  private async execute(agent: Agent, change?: AgentChange): Promise<AgentSettings> {
+  async check(agent: NativeLaunch["agent"], test?: ApiTest) {
+    return this.execute(agent, undefined, (settings, key) => inspectAgent(settings, key, test));
+  }
+
+  private async execute(agent: Agent, change?: AgentChange,
+    inspect?: (settings: AgentSettings, key: string) => Promise<AgentSettings>): Promise<AgentSettings> {
     if (this.busy.has(agent)) throw new HttpError(409, "Agent settings are busy. Try again.");
     this.busy.add(agent);
     try {
       if (agent === "codex") {
         await checkDirectory(process.env.CODEX_HOME || join(homedir(), ".codex"));
-        return await codexSettings(change, keyFor);
+        return await codexSettings(change, keyFor, inspect);
       }
       const root = agent === "copilot" ? process.env.COPILOT_HOME || join(homedir(), ".copilot") :
         process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
@@ -114,7 +121,11 @@ export class AgentPreferences {
         protocol: catalog ? own?.type === "anthropic" ? "anthropic" : own?.wireApi === "completions" ? "completions" : "responses"
           : env.ANTHROPIC_AUTH_TOKEN ? "bearer" : "anthropic",
       });
-      if (!change) return { ...current, ...await (agent === "claude" ? claudeAccounts() : copilotAccounts()) };
+      if (!change) {
+        if (inspect && api) return await inspect(current, key);
+        const result = { ...current, ...await (agent === "claude" ? claudeAccounts() : copilotAccounts()) };
+        return inspect ? await inspect(result, key) : result;
+      }
       if (revision !== change.revision) throw changed();
       const nextKey = keyFor(change, current, key);
       const custom = change.access === "api";

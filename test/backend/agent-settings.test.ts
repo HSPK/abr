@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { once } from "node:events";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,6 +27,39 @@ async function fixture(t: TestContext) {
 const api = { access: "api", baseUrl: "https://example.invalid/v1", model: "fixture-model", protocol: "responses" } as const;
 const account = { access: "account", baseUrl: "", model: "", protocol: "responses" } as const;
 const json = async (path: string) => JSON.parse(await readFile(path, "utf8"));
+
+test("Claude API readiness requires an available default and never moves a saved key during a test", async t => {
+  const { home, file, prefs } = await fixture(t);
+  const calls: string[] = [];
+  const server = createServer((request, response) => {
+    calls.push(request.url!);
+    if (request.url === "/redirect/v1/models") return response.writeHead(302, { location: "/v1/models" }).end();
+    if (request.headers["x-api-key"] !== "fixture-only") return response.writeHead(401).end();
+    response.end(JSON.stringify({ data: [{ id: "first" }, { id: "first" }, { id: "second" }, { id: "--flag" }] }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server[Symbol.asyncDispose]());
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  await writeFile(join(home, "claude"), `#!/bin/sh\necho '{"loggedIn":true,"authMethod":"api_key"}'\n`, { mode: 0o700 });
+  const accountState = await prefs.check("claude");
+  assert.equal(accountState.launchReady, false);
+  const test = { baseUrl, protocol: "anthropic" as const, apiKey: "fixture-only", revision: accountState.revision };
+  const models = await prefs.check("claude", test);
+  assert.deepEqual(models.models, ["first", "second"]);
+  assert.doesNotMatch(JSON.stringify(models), /fixture-only/);
+  await assert.rejects(stat(file), { code: "ENOENT" });
+  await assert.rejects(prefs.check("claude", { ...test, baseUrl: `${baseUrl}/redirect` }), /Could not list/);
+  assert.deepEqual(calls, ["/v1/models", "/redirect/v1/models"]);
+  const saved = await prefs.run("claude", { ...test, access: "api", model: "absent" });
+  assert.equal((await prefs.check("claude")).launchReady, false);
+  await assert.rejects(prefs.check("claude", { baseUrl: `${baseUrl}/other`, revision: saved.revision, protocol: "anthropic" }), /new API key/);
+  await prefs.run("claude", { baseUrl, protocol: "anthropic", access: "api", revision: saved.revision, model: "second" });
+  assert.equal((await prefs.check("claude")).launchReady, true);
+  assert.equal(calls.length, 4);
+});
 
 test("Copilot lists machine accounts without opening a session or returning authentication material", async t => {
   const { home, prefs } = await fixture(t);
@@ -126,6 +161,7 @@ echo '{"loggedIn":true,"email":"example@fixture.invalid","orgId":"private","acce
   await writeFile(file, JSON.stringify({ env: { KEEP: "ok", ANTHROPIC_MODEL: "old" } }));
   const current = await prefs.run("claude");
   assert.equal(current.signedIn, true);
+  assert.equal((await prefs.check("claude")).launchReady, true);
   assert.deepEqual(current.accounts, [{ login: "example@fixture.invalid", active: true }]);
   assert.doesNotMatch(JSON.stringify(current), /private/);
   const saved = await prefs.run("claude", { ...api, protocol: "bearer", apiKey: "fixture-only", revision: current.revision });
@@ -188,6 +224,7 @@ rl.on("line", line => {
 });
 `, { mode: 0o700 });
   const { revision, accounts } = await prefs.run("codex");
+  assert.equal((await prefs.check("codex")).launchReady, true);
   assert.deepEqual(accounts, [{ login: "test@fixture.invalid", active: true }]);
   const change = { ...api, revision, apiKey: "fixture-only" };
   const saved = await prefs.run("codex", change);

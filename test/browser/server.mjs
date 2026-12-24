@@ -248,6 +248,9 @@ const serviceOptions = { host: "127.0.0.1", port: Number(new URL(fixtureOrigin).
       const value = agentSettings.get(key) ?? { operation, agent, revision: "0".repeat(64), model: "",
         protocol: agent === "claude" ? "anthropic" : "responses", signedIn: !!accounts.length, accounts,
         access: "account", baseUrl: "", hasKey: false };
+      const models = ["fixture-model", "second-model"];
+      if (query.test) return { ...value, models };
+      if (query.checkLaunch) return { ...value, launchReady: value.access === "api" ? models.includes(value.model) : value.signedIn };
       if (!change) return value;
       if (change.revision !== value.revision) throw new HttpError(409, "Reload settings");
       const { apiKey, clearKey, ...fields } = change;
@@ -280,6 +283,17 @@ const serviceOptions = { host: "127.0.0.1", port: Number(new URL(fixtureOrigin).
     }
     if (query.operation === "session-open") {
       const directory = await workspace.run({ operation: "directory", path: query.cwd });
+      if (query.native) {
+        const { agent, revision } = query.native;
+        const settings = agentSettings.get(`${id}:${agent}`);
+        if (revision !== (settings?.revision ?? "0".repeat(64))) throw new HttpError(400, "Agent settings changed");
+        const nativeSessionId = agent === "codex" ? randomUUID() : query.id;
+        putSession({ ...sessions().find(session => session.id === PAYMENTS), adapter: agent, machineId: id,
+          id: `${id}:${agent}:${nativeSessionId}`, nativeSessionId, generation: "native-session",
+          title: `New ${agent} session`, model: settings?.model || "default", cwd: directory.path, activity: "idle" });
+        return { operation: query.operation, agent, id: query.id, nativeSessionId, cwd: directory.path,
+          launcher: agent === "codex" ? "app-server" : query.launcher, attach: "fixture" };
+      }
       putSession({ ...sessions().find(session => session.id === PAYMENTS), id: `${id}:extension:${query.id}`, machineId: id,
         nativeSessionId: query.id, generation: "created-session", title: "New Copilot session", cwd: directory.path, activity: "idle" });
       return rememberLaunch(id, { operation: query.operation, id: query.id, nativeSessionId: query.id, cwd: directory.path, launcher: query.launcher,

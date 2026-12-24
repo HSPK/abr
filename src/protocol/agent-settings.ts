@@ -20,13 +20,29 @@ const fields = {
   baseUrl: z.union([z.literal(""), agentEndpoint]),
   protocol: z.enum(["responses", "completions", "anthropic", "bearer"]),
 };
+const credentials = {
+  apiKey: z.string().trim().min(1).max(8192).regex(/^[^\s\x00-\x1f\x7f]+$/).optional(),
+  clearKey: z.boolean().optional(),
+};
+export const nativeAgentSchema = z.enum(["codex", "claude"]);
+export const nativeLaunchSchema = z.object({ agent: nativeAgentSchema, revision: fields.revision }).strict();
+export type NativeLaunch = z.infer<typeof nativeLaunchSchema>;
+const apiTest = z.object({
+  revision: fields.revision, protocol: fields.protocol, baseUrl: agentEndpoint, ...credentials,
+}).strict();
+export type ApiTest = z.infer<typeof apiTest>;
+export const apiModel = fields.model.min(1);
 export const agentSettingsQuery = z.object({
   operation: z.literal("agent-settings"), agent: agentSchema,
-  change: z.object({
-    ...fields, apiKey: z.string().trim().min(1).max(8192).regex(/^[^\s\x00-\x1f\x7f]+$/).optional(),
-    clearKey: z.boolean().optional(),
-  }).strict().optional(),
-}).strict().refine(({ agent, change }) => {
+  change: z.object({ ...fields, ...credentials }).strict().optional(),
+  test: apiTest.optional(), checkLaunch: z.literal(true).optional(),
+}).strict().refine(({ agent, change, test, checkLaunch }) => {
+  if (test || checkLaunch) {
+    if (agent === "copilot" || change || test && checkLaunch) return false;
+    if (!test) return true;
+    return !(test.clearKey && test.apiKey) && (agent === "codex" ? test.protocol === "responses"
+      : test.protocol === "anthropic" || test.protocol === "bearer");
+  }
   if (!change) return true;
   if (agent === "copilot" && change.model) {
     const id = change.access === "api" ? `${copilotApiProvider}/${change.model}` : change.model;
@@ -49,6 +65,8 @@ export const agentSettingsReply = z.object({
   hasKey: z.boolean(), signedIn: z.boolean().optional(),
   accounts: z.array(agentAccountSchema).optional(),
   apiAuth: z.boolean().optional(),
+  models: z.array(apiModel).max(512).optional(),
+  launchReady: z.boolean().optional(),
 }).strict();
 export type AgentSettings = z.infer<typeof agentSettingsReply>;
 export type AgentChange = NonNullable<z.infer<typeof agentSettingsQuery>["change"]>;

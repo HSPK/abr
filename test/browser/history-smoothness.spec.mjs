@@ -26,6 +26,147 @@ async function nearOlderEdge(page) {
   await viewport.evaluate((element) => { element.scrollTop = element.clientHeight * 1.5 - element.scrollHeight; });
 }
 
+for (const width of [1440, 390]) test.describe(`upward reading at ${width}px`, () => {
+  test.use({ viewport: { width, height: 900 }, hasTouch: width === 390, isMobile: width === 390 });
+  test("fast scrolling through 10,000 events keeps the reading line and a steady frame cadence", async ({ page, request, browserName }, info) => {
+    test.setTimeout(60000);
+    await seed(request, { smoothHistory: 2500, longMessages: true });
+    await connect(page);
+    const viewport = page.locator("#events");
+    await expect(viewport).toContainText("End 2499.");
+    await expect(page.locator("#user-message-rail")).toHaveAttribute("data-total-users", "2500");
+    const cdp = browserName === "chromium" ? await page.context().newCDPSession(page) : null;
+    await cdp?.send("Performance.enable");
+    const counters = async () => Object.fromEntries((await cdp?.send("Performance.getMetrics"))?.metrics.map(m => [m.name, m.value]) ?? []);
+    const initial = await counters();
+    const metrics = await viewport.evaluate(async (el, touch) => {
+      const frame = () => new Promise(requestAnimationFrame);
+      await frame(); await frame();
+      const bounds = el.getBoundingClientRect(), x = bounds.left + bounds.width * .4, y = bounds.top + bounds.height * .5;
+      const times = [];
+      let maxShift = 0, gaps = 0, lost = 0, distance = 0, mounted = 0, stalls = 0;
+      const changes = [];
+      const point = clientY => new Touch({ identifier: 1, target: el, clientX: x, clientY });
+      for (const delta of [-160, 160, -240, 240]) {
+        let time = await frame();
+        if (touch) {
+          el.dispatchEvent(new TouchEvent("touchstart", { touches: [point(y)] }));
+          el.dispatchEvent(new TouchEvent("touchmove", { touches: [point(y - delta)] }));
+        }
+        for (let i = 0; i < (delta < 0 ? 120 : 60); i++) {
+          const row = document.elementFromPoint(x, y)?.closest(".virtual-item");
+          if (!row || !el.contains(row)) gaps++;
+          const before = row?.getBoundingClientRect().top;
+          if (!touch) el.dispatchEvent(new WheelEvent("wheel", { deltaY: delta }));
+          const start = el.scrollTop;
+          el.scrollTop += delta;
+          const movement = el.scrollTop - start;
+          distance += Math.abs(movement);
+          if (!movement) stalls++;
+          const now = await frame();
+          times.push(now - time);
+          time = now;
+          mounted = Math.max(mounted, Number(el.dataset.renderedItems));
+          if (row && !row.isConnected) lost++;
+          if (row?.isConnected) {
+            const shift = Math.abs(row.getBoundingClientRect().top - before + movement);
+            maxShift = Math.max(maxShift, shift);
+            if (shift > 2 && changes.length < 5) changes.push({ frame: times.length, delta, movement, shift });
+          }
+        }
+        const center = document.elementFromPoint(x, y)?.closest(".virtual-item");
+        const top = center?.getBoundingClientRect().top;
+        if (touch) el.dispatchEvent(new TouchEvent("touchend", { touches: [] }));
+        for (let i = 0; i < 18; i++) {
+          await frame();
+          if (!center?.isConnected) lost++;
+          else maxShift = Math.max(maxShift, Math.abs(center.getBoundingClientRect().top - top));
+        }
+      }
+      const fps = 1000 * times.length / times.reduce((a, b) => a + b, 0);
+      times.sort((a, b) => a - b);
+      return { fps, frames: times.length, p95: times[Math.ceil(times.length * .95) - 1], worst: times.at(-1),
+        slowFrames: times.filter(t => t > 25).length, distance, mounted, maxShift, gaps, lost, stalls,
+        buffered: Number(el.dataset.bufferedEvents), changes };
+    }, width === 390);
+    const final = await counters();
+    await cdp?.detach();
+    const work = Object.fromEntries(["LayoutCount", "RecalcStyleCount", "ScriptDuration", "LayoutDuration", "TaskDuration"]
+      .filter(name => name in final).map(name => [name, final[name] - initial[name]]));
+    await writeFile(info.outputPath("scroll-stress.json"), JSON.stringify({ ...metrics, work }, null, 2));
+    await page.screenshot({ path: info.outputPath("scroll-stress.png"), fullPage: true });
+    expect(metrics.buffered).toBeGreaterThan(80);
+    expect(metrics.mounted).toBeLessThan(100);
+    expect(metrics.gaps + metrics.lost + metrics.stalls).toBe(0);
+    expect(metrics.maxShift).toBeLessThan(2);
+    expect(metrics.p95).toBeLessThan(34);
+    expect(metrics.fps).toBeGreaterThan(50);
+  });
+
+  test("a long reply entering at the top does not push the next question away when its full body arrives", async ({ page, request }, info) => {
+    await seed(request, { smoothHistory: 120, longMessages: true });
+    const gate = Promise.withResolvers(), pending = Promise.withResolvers();
+    await page.route("**/events/*", async route => {
+      const response = await route.fetch();
+      if ((await response.json()).event?.data.content?.startsWith("## Response 0112")) {
+        pending.resolve();
+        await gate.promise;
+      }
+      await route.fulfill({ response });
+    });
+    try {
+      await connect(page);
+      const viewport = page.locator("#events");
+      const question = viewport.locator(".event.user").filter({ hasText: "User request 0113" });
+      const reply = viewport.locator(".markdown").filter({ hasText: "Response 0112" });
+      await expect(viewport).toContainText("End 0119.");
+      await viewport.evaluate(async (el, touch) => {
+        const frame = () => new Promise(requestAnimationFrame);
+        const point = clientY => new Touch({ identifier: 1, target: el, clientX: 160, clientY });
+        if (touch) {
+          el.dispatchEvent(new TouchEvent("touchstart", { touches: [point(200)] }));
+          el.dispatchEvent(new TouchEvent("touchmove", { touches: [point(300)] }));
+        }
+        for (let step = 0; step < 100; step++) {
+          const row = [...el.querySelectorAll(".event.user")].find(node => node.textContent.includes("User request 0113"));
+          const distance = row ? el.getBoundingClientRect().top + 72 - row.getBoundingClientRect().top : Infinity;
+          if (Math.abs(distance) < 1) return;
+          if (!touch) el.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
+          el.scrollTop -= Math.min(100, distance);
+          await frame(); await frame();
+        }
+        throw new Error("Question never reached the reading line");
+      }, width === 390);
+      await pending.promise;
+      await expect(question).toBeInViewport();
+      await expect(reply).not.toContainText("End 0112.");
+      await page.screenshot({ path: info.outputPath("before-body.png"), fullPage: true });
+      await question.evaluate(node => {
+        const top = node.getBoundingClientRect().top;
+        window.readingShift = 0;
+        const measure = () => {
+          window.readingShift = Math.max(window.readingShift, Math.abs(node.getBoundingClientRect().top - top));
+          window.readingFrame = requestAnimationFrame(measure);
+        };
+        measure();
+      });
+      gate.resolve();
+      await viewport.evaluate((el, touch) => {
+        if (touch) el.dispatchEvent(new TouchEvent("touchend", { touches: [] }));
+        el.dispatchEvent(new Event("scrollend"));
+      }, width === 390);
+      await expect(reply).toContainText("End 0112.");
+      await page.screenshot({ path: info.outputPath("after-body.png"), fullPage: true });
+      const shift = await page.evaluate(() => {
+        cancelAnimationFrame(window.readingFrame);
+        return window.readingShift;
+      });
+      await info.attach("maximum-shift-px", { body: String(shift), contentType: "text/plain" });
+      expect(shift).toBeLessThan(2);
+    } finally { gate.resolve(); }
+  });
+});
+
 for (const width of [1440, 390]) test(`sending keeps loaded history beyond the small live cache at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
   await seed(request, { smoothHistory: 120, longMessages: true });

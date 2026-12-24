@@ -12,6 +12,9 @@ import { HttpError } from "../shared/service.js";
 import { requirePrivate } from "../shared/config.js";
 import { herdrProfile, launchWrapper, managerWrapper, sessionManagerName, shellQuote } from "./session-launch-profiles.js";
 import { SessionLaunchSettingsFile } from "./session-launch-settings.js";
+import { AgentPreferences } from "../workspace/agent-settings.js";
+import type { NativeLaunch } from "../protocol/agent-settings.js";
+import type { NativeAdapter } from "./native-adapter.js";
 import { forkNativeSession } from "./session-fork.js";
 import { readNativeSessions } from "./session-recents.js";
 import { tmuxTargetSchema, herdrTargetSchema, herdrSessionSchema, launchNamesSchema, resumeSourceSchema, sessionLaunchSchema,
@@ -28,10 +31,11 @@ const tmuxLocationSchema = z.object({
 });
 const tmuxLabel = (title: string) => title.replaceAll("#", "＃").replaceAll(";", "；");
 interface LauncherOptions {
+  adapter?: (agent: NativeLaunch["agent"]) => NativeAdapter | undefined;
   executable?: string;
   copilotHome?: string;
   extensionInstalled?: () => Promise<boolean>;
-  executables?: Partial<Record<"tmux" | "herdr" | "systemd-run" | "systemctl", string>>;
+  executables?: Partial<Record<"tmux" | "herdr" | "systemd-run" | "systemctl" | "claude", string>>;
   serviceScope?: boolean;
   environment?: NodeJS.ProcessEnv;
   resolveForkSource?: (source: ForkSource) => { nativeSessionId: string; cwd: string; title?: string };
@@ -42,6 +46,7 @@ interface LauncherOptions {
 }
 export class SessionLauncher {
   readonly settings: SessionLaunchSettingsFile;
+  readonly preferences: AgentPreferences;
   private readonly home: string;
   private readonly nativeHome: string;
   private readonly queues = new Map<string, Promise<unknown>>();
@@ -53,6 +58,7 @@ export class SessionLauncher {
     this.home = resolve(home);
     this.nativeHome = resolve(options.copilotHome ?? process.env.COPILOT_HOME ?? join(homedir(), ".copilot"));
     this.settings = new SessionLaunchSettingsFile(this.home);
+    this.preferences = new AgentPreferences(this.settings);
   }
   /** Read only the latest committed launch receipt bound to this native session. */
   async launchInfo(nativeSessionId: string): Promise<Extract<WorkspaceReply, { operation: "session-launch-info" }>> {
@@ -71,6 +77,7 @@ export class SessionLauncher {
       reply.data.nativeSessionId.toLowerCase() !== nativeId) {
       throw new HttpError(409, "Invalid session launch receipt");
     }
+    if (reply.data.launcher === "app-server") return { operation: "session-launch-info", nativeSessionId, launch: null };
     return { operation: "session-launch-info", nativeSessionId, launch: { launcher: reply.data.launcher, attach: reply.data.attach } };
   }
   /** Bound receipt reads and reject non-private, non-regular or malformed files. */
@@ -123,7 +130,8 @@ export class SessionLauncher {
       const record = await this.readReceipt(join(directory, `${nativeId}.launch`));
       if (!record.autoTitle) return;
       const reply = workspaceReplySchema.parse(record.reply);
-      if (reply.operation !== "session-open" || reply.nativeSessionId !== nativeId || reply.id.toLowerCase() !== nativeId) return;
+      if (reply.operation !== "session-open" || reply.agent || reply.launcher === "app-server" ||
+          reply.nativeSessionId !== nativeId || reply.id.toLowerCase() !== nativeId) return;
       const pending = pendingSessionTitle(reply.id);
       const binary = await this.executable(reply.launcher);
       const closed = () => this.closed || !!this.options.currentTitle && this.options.currentTitle(nativeId) !== value;
@@ -143,7 +151,7 @@ export class SessionLauncher {
       }
     } catch { /* External sessions and closed windows have no live launch target. */ }
   }
-  private async executable(name: "copilot" | "tmux" | "herdr" | "systemd-run" | "systemctl" = "copilot") {
+  private async executable(name: "copilot" | "claude" | "tmux" | "herdr" | "systemd-run" | "systemctl" = "copilot") {
     const override = name === "copilot" ? this.options.executable : this.options.executables?.[name];
     const candidates = override ? [override] :
       [...new Set([...(process.env.PATH ?? "").split(delimiter), dirname(process.execPath), join(homedir(), ".local", "bin")])]
@@ -187,15 +195,22 @@ export class SessionLauncher {
     const base = { background: true as const, resume: true as const, herdrTargets: true as const, herdrSessionSelection: true as const,
       launchNames: true as const, ...(this.options.resolveForkSource ? { fork: true as const } : {}), settings, launchers };
     if (process.platform === "win32") return { ...base, available: false, reason: "Background session launching requires Linux or macOS." };
-    if (!await this.executable()) return { ...base, available: false, reason: "Install Copilot CLI on this machine." };
-    if (!await this.installed()) return { ...base, available: false, reason: "Install the erga extension for this machine's user first." };
     const [tmux, herdr, scope] = await Promise.all([this.executable("tmux"), this.executable("herdr"), this.userScope()]);
     for (const [index, binary] of [[0, tmux], [1, herdr]] as const) {
       const reason = await this.launcherReason(binary, scope, launchers[index]!.id);
       launchers[index]!.available = !reason;
       if (reason) launchers[index]!.reason = reason;
     }
+    if (!await this.executable()) return { ...base, available: false, reason: "Install Copilot CLI on this machine." };
+    if (!await this.installed()) return { ...base, available: false, reason: "Install the erga extension for this machine's user first." };
     return { ...base, available: launchers.some(item => item.available), reason: undefined };
+  }
+  async checkAgent(agent: NativeLaunch["agent"]) {
+    const adapter = this.options.adapter?.(agent);
+    if (!adapter || (agent === "codex" ? !adapter.canLaunch?.() : !await this.executable("claude"))) {
+      throw new HttpError(409, "Enable this agent on the selected machine and check its CLI.");
+    }
+    return this.preferences.check(agent);
   }
   forkSource(source: ForkSource) {
     if (!this.options.resolveForkSource) throw new HttpError(409, "Fork is unavailable on this daemon.");
@@ -257,20 +272,22 @@ export class SessionLauncher {
       return { operation: "herdr-sessions" as const, sessions: await new HerdrLauncher(binary, this.environment(), "").sessions() };
     } finally { this.listing--; }
   }
-  launch(id: string, cwd: string, launcher: SessionLauncherKind = "tmux", target?: TmuxTarget, source?: ForkSource, herdr?: HerdrTarget, resume?: ResumeSource, names?: LaunchNames): Promise<LaunchReply> {
+  launch(id: string, cwd: string, launcher: SessionLauncherKind = "tmux", target?: TmuxTarget, source?: ForkSource, herdr?: HerdrTarget, resume?: ResumeSource, names?: LaunchNames, native?: NativeLaunch): Promise<LaunchReply> {
     if (this.closed) return Promise.reject(new HttpError(409, "Session launcher is stopping"));
     if (this.work.size >= 8) return Promise.reject(new HttpError(429, "Too many session launches"));
-    const operation = this.start(id, cwd, launcher, target, source, herdr, resume, names).finally(() => this.work.delete(operation));
+    const operation = this.start(id, cwd, launcher, target, source, herdr, resume, names, native).finally(() => this.work.delete(operation));
     this.work.add(operation);
     return operation;
   }
-  private async start(id: string, cwd: string, launcher: SessionLauncherKind, target?: TmuxTarget, source?: ForkSource, herdr?: HerdrTarget, resume?: ResumeSource, names?: LaunchNames): Promise<LaunchReply> {
+  private async start(id: string, cwd: string, launcher: SessionLauncherKind, target?: TmuxTarget, source?: ForkSource, herdr?: HerdrTarget, resume?: ResumeSource, names?: LaunchNames, native?: NativeLaunch): Promise<LaunchReply> {
     const deadline = Date.now() + 40000;
     const checkDeadline = () => {
       if (Date.now() >= deadline || this.closed) throw new HttpError(409,
         `${resume ? "Resume launch" : "Session launch"} expired or stopped; no process was launched.`);
     };
     if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) throw new HttpError(400, "Invalid session ID");
+    const codex = native?.agent === "codex";
+    if (native && (source || resume || codex && (target || herdr || launcher !== "tmux"))) throw new HttpError(400, "Invalid agent launch target.");
     if (launcher !== "tmux" && launcher !== "herdr") throw new HttpError(400, "Choose tmux or Herdr");
     if (launcher !== "tmux" && target) throw new HttpError(400, "tmux settings cannot be used with Herdr");
     if (launcher !== "herdr" && herdr) throw new HttpError(400, "Herdr settings cannot be used with tmux");
@@ -281,12 +298,13 @@ export class SessionLauncher {
     const herdrTarget = parsedHerdr?.data;
     let nativeSessionId = resume?.nativeSessionId ?? id.toLowerCase();
     const operation = resume ? "session-resume" : source ? "session-fork" : "session-open";
-    const settings = launcher === "tmux" && !target ? await this.settings.read() : undefined;
+    const settings = !codex && launcher === "tmux" && !target ? await this.settings.read() : undefined;
     const tmux = tmuxTargetSchema.parse(target ?? settings?.tmux ?? { mode: "isolated" });
     const identity: unknown[] = [cwd, launcher, launcher === "tmux" ? tmux : herdrTarget ?? null];
     if (source) identity.push([source.sessionId, source.generation]);
     if (resume) identity.push(["resume", resume.nativeSessionId, resume.modifiedAt]);
     if (names) identity.push(launchNamesSchema.parse(names));
+    if (native) identity.push([native.agent, native.revision]);
     const signature = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
     const directory = join(this.home, "session-launches"), receipt = join(directory, `${id.toLowerCase()}.json`);
     await mkdir(directory, { recursive: true, mode: 0o700 }); await requirePrivate(directory, true);
@@ -299,25 +317,31 @@ export class SessionLauncher {
     } catch (error) {
       if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
     }
-    const defaults = operation === "session-open" ? settings ?? await this.settings.read() : undefined;
-    if (!resume) try {
+    const defaults = !native && operation === "session-open" ? settings ?? await this.settings.read() : undefined;
+    if (!resume && !native) try {
       await lstat(join(this.nativeHome, "session-state", nativeSessionId));
       throw new HttpError(409, "That session already exists. Open it from the session list.");
     } catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error; }
     if ((await readdir(directory)).filter(name => name.endsWith(".json")).length >= 4096) throw new HttpError(429, "Session launch receipt limit reached.");
     if (process.platform === "win32") throw new HttpError(409, "Background session launching requires Linux or macOS.");
+    const config = native ? await this.checkAgent(native.agent) : undefined;
+    if (native && (!config?.launchReady || config.revision !== native.revision)) {
+      throw new HttpError(400, "Agent settings changed or unavailable. Check the account or test the default model.");
+    }
     const [executable, manager, scope, installed] = await Promise.all([
-      this.executable(), this.executable(launcher), this.userScope(), this.installed(),
+      codex ? undefined : this.executable(native ? "claude" : "copilot"), codex ? undefined : this.executable(launcher),
+      codex ? null : this.userScope(), native ? true : this.installed(),
     ]);
-    if (!executable) throw new HttpError(409, "Install Copilot CLI on this machine.");
+    if (!codex && !executable) throw new HttpError(409, `Install ${native ? "Claude Code" : "Copilot CLI"} on this machine.`);
     if (!installed) throw new HttpError(409, "Install the erga extension for this machine's user first.");
-    const reason = await this.launcherReason(manager, scope, launcher);
-    if (reason || !manager || scope === undefined) throw new HttpError(409, reason ?? "Launch method is no longer available.");
-    const resumedTitle = resume ? await this.validateResume(executable, resume, cwd) : undefined;
+    const reason = codex ? undefined : await this.launcherReason(manager, scope, launcher);
+    if (reason || !codex && !manager || scope === undefined) throw new HttpError(409, reason ?? "Launch method is no longer available.");
+    const resumedTitle = resume ? await this.validateResume(executable!, resume, cwd) : undefined;
     if (this.closed) throw new HttpError(409, "Session launcher is stopping");
     const forkSource = source ? this.forkSource(source) : undefined;
     if (forkSource && await realpath(forkSource.cwd) !== cwd) throw new HttpError(409, "Fork source working directory changed.");
-    const record = { nativeSessionId: source ? undefined : nativeSessionId, cwd, launcher, fingerprint: signature,
+    const record = { nativeSessionId: source || codex ? undefined : nativeSessionId, cwd, launcher: codex ? "app-server" : launcher, fingerprint: signature,
+      ...(native && { agent: native.agent }),
       ...(herdrTarget ? { herdr: herdrTarget } : {}),
       ...(resume ? { resume } : {}),
       ...(source ? { source } : {}), createdAt: new Date().toISOString() };
@@ -329,6 +353,18 @@ export class SessionLauncher {
       throw error;
     }
     await this.syncDirectory(directory);
+    if (codex && config) {
+      checkDeadline();
+      const adapter = this.options.adapter?.("codex");
+      if (!adapter?.openThread) throw new HttpError(409, "Codex App Server unavailable.");
+      const thread = await adapter.openThread(cwd, config.model, config.access === "api");
+      const reply = workspaceReplySchema.parse({ operation: "session-open", agent: "codex", id, cwd,
+        nativeSessionId: thread, launcher: "app-server", attach: `codex resume ${thread}` });
+      if (reply.operation !== "session-open") throw new HttpError(502, "Invalid Codex receipt");
+      await this.saveReceipt(receipt, { ...record, nativeSessionId: thread, reply });
+      return reply;
+    }
+    if (!executable || !manager) throw new HttpError(409, "Launch method unavailable.");
     if (resume) {
       const revision = createHash("sha256").update(resume.modifiedAt).digest("hex").slice(0, 20);
       const claim = join(directory, `resume-${nativeSessionId}-${revision}.claim`);
@@ -343,8 +379,9 @@ export class SessionLauncher {
     }
     const env = this.environment();
     const instructions = resolve(import.meta.dirname, "../../docs/session-context");
-    const bridgeEnv = { ERGA_HOME: this.home, ABR_HOME: this.home, COPILOT_HOME: this.nativeHome,
-      ...(!instructions.includes(",") && {
+    const bridgeEnv = { ERGA_HOME: this.home, ABR_HOME: this.home,
+      ...(native ? { CLAUDE_CONFIG_DIR: env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude") } : { COPILOT_HOME: this.nativeHome }),
+      ...(!native && !instructions.includes(",") && {
         COPILOT_CUSTOM_INSTRUCTIONS_DIRS: [env.COPILOT_CUSTOM_INSTRUCTIONS_DIRS, instructions].filter(Boolean).join(","),
       }),
       PATH: [dirname(process.execPath), env.PATH ?? process.env.PATH ?? ""].join(delimiter) };
@@ -374,13 +411,14 @@ export class SessionLauncher {
         if (defaults.defaultContextTier) modelArgs.push(`--context=${defaults.defaultContextTier}`);
       }
     }
-    const wrapper = await launchWrapper(directory, launchId, cwd, executable,
-      [source || resume ? `--resume=${nativeSessionId}` : `--session-id=${nativeSessionId}`, ...modelArgs, "--yolo"], bridgeEnv);
+    const args = native ? ["--session-id", nativeSessionId, ...(config?.model ? ["--model", config.model] : [])]
+      : [source || resume ? `--resume=${nativeSessionId}` : `--session-id=${nativeSessionId}`, ...modelArgs, "--yolo"];
+    const wrapper = await launchWrapper(directory, launchId, cwd, executable, args, bridgeEnv);
     const namespace = sessionManagerName(launchId);
     const project = launchProject(cwd, names?.project);
     const title = launchLabel(names?.title ?? resumedTitle ?? "") ||
       (forkSource ? forkSessionTitle(forkSource.title ?? "") : pendingSessionTitle(id));
-    const autoTitle = !source && !resume && !names?.title && (!herdrTarget || !!names && herdrTarget.tab === pendingSessionTitle(id));
+    const autoTitle = !native && !source && !resume && !names?.title && (!herdrTarget || !!names && herdrTarget.tab === pendingSessionTitle(id));
     const beforeLaunch = async () => {
       checkDeadline();
       if (resume) await this.validateResume(executable, resume, cwd);
@@ -443,7 +481,7 @@ export class SessionLauncher {
       herdrLocation = await new HerdrLauncher(manager, env, namespace).createIsolated(cwd, project, title, () => this.closed);
       attach = ["herdr", "--session", namespace].map(shellQuote).join(" ");
     }
-    const reply: LaunchReply = { operation, id, cwd, nativeSessionId, launcher, attach };
+    const reply: LaunchReply = { operation, id, cwd, nativeSessionId, launcher, attach, ...(native && { agent: native.agent }) };
     await this.saveReceipt(receipt, { ...record, herdrLocation, tmuxLocation, autoTitle, reply });
     const registeredTitle = autoTitle && this.options.currentTitle?.(nativeSessionId);
     if (registeredTitle) void this.syncTitle(nativeSessionId, registeredTitle);

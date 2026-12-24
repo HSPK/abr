@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { chmod, lstat, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -99,6 +99,10 @@ async function fixture(t: TestContext, options: {
       switch (method) {
         case "initialize": return ok({ userAgent: "codex/0.180.0" });
         case "initialized": return;
+        case "thread/start": {
+          const id = randomUUID();
+          return ok({ thread: metadata(id), model: params.model, modelProvider: params.modelProvider });
+        }
         case "thread/loaded/list": {
           if (peer !== ws) { peer = ws; connections++; }
           const inventory = options.inventory ?? [threadId];
@@ -162,6 +166,21 @@ async function fixture(t: TestContext, options: {
   return { dir, defer, adapter, session, sessions, changes, calls, decisions, target, notify, read,
     disconnect: () => peer.terminate(), connections: () => connections, release: () => release?.() };
 }
+
+test("Codex publishes the thread returned by start without resuming or sending a first turn", async t => {
+  const { adapter, calls, sessions } = await fixture(t);
+  assert.equal(adapter.canLaunch?.(), true);
+  const id = await adapter.openThread!("/fixture", "example-model", true);
+  assert.notEqual(id, threadId);
+  const created = sessions.find(s => s.nativeSessionId === id);
+  assert.equal(created?.id, `machine:codex:${id}`);
+  assert.equal(created?.model, "example-model");
+  assert.equal(created?.connected, true);
+  assert.deepEqual(calls.find(call => call.method === "thread/start")?.params,
+    { cwd: "/fixture", model: "example-model", modelProvider: "erga-api", allowProviderModelFallback: false });
+  assert.ok(!calls.some(call => call.method === "turn/start" || call.method === "thread/resume" && call.params.threadId === id));
+  await assert.rejects(adapter.openThread!("/other", "example-model", true), /confirm/);
+});
 
 test("Codex only marks a successfully completed current turn as a response", async t => {
   const { notify, sessions } = await fixture(t);
@@ -713,6 +732,63 @@ test("Codex via daemon and server: durable claim dispatches once, reconnect neve
 });
 
 const binary = process.env.ERGA_TEST_CODEX_BIN;
+test("Codex launch through server and daemon uses the tested default on an already running App Server", { skip: !binary }, async t => {
+  const { dir, socket, defer } = await home(t);
+  const previous = process.env;
+  process.env = { HOME: dir, CODEX_HOME: dir, PATH: `${dir}:/usr/bin:/bin`, ERGA_CODEX_SOCKET: socket };
+  defer(() => { process.env = previous; });
+  await symlink(binary!, join(dir, "codex"));
+  let hits = 0;
+  const provider = createServer((req, res) => {
+    if (req.url !== "/v1/models" || req.headers.authorization !== "Bearer local-only") return res.writeHead(404).end();
+    hits++;
+    res.end(JSON.stringify({ data: [{ id: "gpt-5.4" }] }));
+  });
+  provider.listen(0, "127.0.0.1");
+  await once(provider, "listening");
+  defer(() => provider[Symbol.asyncDispose]());
+  const address = provider.address();
+  assert.ok(address && typeof address === "object");
+  const child = spawn(binary!, ["app-server", "--listen", `unix://${socket}`], { cwd: dir, stdio: "ignore" });
+  defer(async () => {
+    if (child.pid && child.exitCode === null && child.signalCode === null) {
+      const exit = once(child, "exit");
+      child.kill();
+      await exit;
+    }
+  });
+  await until(() => lstat(socket).catch(() => false), "App Server not listening");
+  const service = { host: "127.0.0.1", port: 0, token: randomUUID() + randomUUID() };
+  const server = await startServer({ ...service, home: join(dir, "server") });
+  defer(() => server.close());
+  const addr = server.server.address();
+  assert.ok(addr && typeof addr === "object");
+  const url = `http://127.0.0.1:${addr.port}`, machineId = randomUUID();
+  const daemon = await startDaemon({ ...service, home: join(dir, "daemon"), machineId, workspaceRoot: dir,
+    upstream: { url, token: service.token } });
+  defer(() => daemon.close());
+  await until(() => server.store.machines().some(m => m.connected), "daemon not connected");
+  const client = new AbrClient(url, service.token);
+  const query = { operation: "agent-settings", agent: "codex" } as const;
+  const first = await client.workspace(machineId, query);
+  assert.equal(first.operation, "agent-settings");
+  const test = { baseUrl: `http://127.0.0.1:${address.port}/v1`, protocol: "responses" as const,
+    apiKey: "local-only", revision: first.revision };
+  const models = await client.workspace(machineId, { ...query, test });
+  assert.ok(models.operation === "agent-settings" && models.models?.[0] === "gpt-5.4");
+  await client.workspace(machineId, { ...query, change: { ...test, access: "api", model: models.models[0] } });
+  const ready = await client.workspace(machineId, { ...query, checkLaunch: true });
+  assert.ok(ready.operation === "agent-settings" && ready.launchReady);
+  const open = { operation: "session-open", id: randomUUID(), launcher: "tmux", cwd: dir,
+    native: { agent: "codex", revision: ready.revision } } as const;
+  const reply = await client.workspace(machineId, open);
+  assert.ok(reply.operation === "session-open" && reply.agent === "codex" && reply.launcher === "app-server");
+  assert.deepEqual(await client.workspace(machineId, open), reply);
+  await until(async () => (await client.sessions()).some(s => s.connected && s.model === "gpt-5.4" &&
+    s.id === `${machineId}:codex:${reply.nativeSessionId}`), "missing exact native registration");
+  assert.equal(hits, 3);
+});
+
 test("official Codex App Server: two independent Unix clients share one thread; disconnect preserves owner", { skip: !binary }, async t => {
   const { dir, socket, defer } = await home(t);
   let responses = 0;
@@ -741,9 +817,9 @@ test("official Codex App Server: two independent Unix clients share one thread; 
   const address = provider.address();
   assert.ok(address && typeof address === "object");
   await writeFile(join(dir, "config.toml"), `model = "gpt-5.4"
-model_provider = "fixture"
+model_provider = "erga-api"
 cli_auth_credentials_store = "file"
-[model_providers.fixture]
+[model_providers.erga-api]
 name = "fixture"
 base_url = "http://127.0.0.1:${address.port}/v1"
 wire_api = "responses"
@@ -774,7 +850,7 @@ stream_max_retries = 0
   const result = await owner.call("thread/start", { cwd: dir });
   const id = fields(result.thread).id;
   assert.equal(typeof id, "string");
-  assert.equal(result.modelProvider, "fixture");
+  assert.equal(result.modelProvider, "erga-api");
   await owner.call("turn/start", { threadId: id, input: [{ type: "text", text: "local fixture", text_elements: [] }] });
   await until(() => turns.length, "local fixture did not finish");
   assert.equal(turns[0]?.status, "completed", JSON.stringify(turns[0]?.error));
@@ -857,4 +933,11 @@ stream_max_retries = 0
   }
   assert.equal(parts.length, 3);
   assert.ok(parts.join("") === replyText);
+  const created = await joined.adapter.openThread!(dir, "gpt-5.4", true);
+  const launch = joined.sessions.find(s => s.nativeSessionId === created);
+  assert.ok(launch?.connected && launch.model === "gpt-5.4");
+  const first = await joined.adapter.dispatch({ kind: "prompt", id: randomUUID(), sessionId: launch.id,
+    generation: launch.generation, text: "first local message" });
+  assert.equal(first.status, "accepted");
+  await until(() => joined.sessions.some(s => s.id === launch.id && s.lastResponse), "new thread did not finish");
 });

@@ -4,6 +4,7 @@ import { CompactNotice } from "../../components/compact-notice.tsx";
 import { SearchSelectControl, SelectControl } from "../../components/select-control.tsx";
 import { machineChoices, projectChoices } from "./project-choices.tsx";
 import { activeDraft } from "./conversation-drafts.ts";
+import { AgentSelect, type AgentChoice } from "./agent-choice.tsx";
 import { closeDialog, openDialog, view } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { commandId, supportsSecureIds } from "../../shared/command-id.ts";
@@ -37,6 +38,8 @@ export function openForkDialog(source: ForkTarget) {
 /** Start once, wait quietly and select only the exact registered session. */
 export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
   const [machine, setMachine] = createSignal("");
+  const [native, setNative] = createSignal<AgentChoice>();
+  const codex = () => native()?.agent === "codex";
   const [directory, setDirectory] = createSignal("");
   const [launcher, setLauncher] = createSignal<SessionLauncherKind>("tmux");
   const [tmux, setTmux] = createSignal<TmuxTarget>({ mode: "isolated" });
@@ -93,6 +96,8 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
   const launchers = () => capabilities()?.launchers ?? [];
   const launcherAvailable = () => launchers().some(item => item.id === launcher() && item.available);
   const targetReady = () => launcher() !== "herdr" || Boolean(capabilities()?.herdrSessionSelection && herdrReady() && herdrTarget());
+  const ready = () => capabilities()?.background && (codex() ||
+    (native() || capabilities()?.available) && launcherAvailable() && targetReady());
   const forkAvailable = () => !forkTarget() || Boolean(capabilities()?.fork &&
     props.actions().sessionAvailable(forkTarget()!.sessionId, forkTarget()!.generation));
   let version = 0;
@@ -113,6 +118,7 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
   }));
   createEffect(on([form, machine], ([current, id]) => {
     if (!current) return;
+    setNative(!forkTarget() && current.project?.machineId === id ? activeDraft()?.native : undefined);
     const failed = current.failed?.machine === id ? current.failed : undefined;
     setCustomSpace(failed?.customSpace ?? false);
     setCustomHerdrSession(failed?.customHerdrSession ?? false);
@@ -160,22 +166,32 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
     closeDialog("new-session-dialog");
     queueMicrotask(() => props.actions().selectSession(pending));
   });
+  createEffect(on([opened, launch], ([open, pending]) => {
+    if (!open || !pending || !native()) return;
+    const timer = window.setTimeout(() => {
+      setLaunch(undefined);
+      showError("Session registration timed out. Check the selected agent on the machine.", true);
+    }, 60000);
+    onCleanup(() => clearTimeout(timer));
+  }));
   /** Dismissal relinquishes selection, not the durable background launch. */
   async function create(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
     event.preventDefault();
-    if (!opened() || attempted() || launch() || !capabilities()?.background || !capabilities()?.available || !launcherAvailable() || !targetReady() || !machines().some(item => item.id === machine())) return;
+    if (!opened() || attempted() || launch() || !ready() || !machines().some(item => item.id === machine())) return;
     if (!forkAvailable()) { showError("The source session disconnected or changed, or this daemon does not support Fork. Reopen Fork."); return; }
     if (!supportsSecureIds()) { showError("Secure randomness is unavailable in this browser."); return; }
     const target = tmuxTargetSchema.safeParse(tmux());
-    if (launcher() === "tmux" && !target.success) { showError("Use 1–64 letters, digits, hyphens or underscores for the tmux socket and session names."); return; }
+    if (!codex() && launcher() === "tmux" && !target.success) { showError("Use 1–64 letters, digits, hyphens or underscores for the tmux socket and session names."); return; }
     const id = launchId(), machineId = machine(), cwd = directory().trim(), token = version, source = forkTarget();
+    const choice = native();
+    const agent = choice && { agent: choice.agent, revision: choice.revision };
     const selectedLauncher = launcher(), selectedHerdr = selectedLauncher === "herdr" ? herdrTarget() : undefined;
     const names = capabilities()?.launchNames ? { project: projectName(), title: initialTitle() } : undefined;
     const draft = { machine: machineId, cwd, launcher: selectedLauncher, tmux: tmux(), herdr: herdr(),
       customSpace: customSpace(), customHerdrSession: customHerdrSession(), customTmux: customTmux() };
     const pendingId = sessionKey(machineId, "extension", id);
     setAttempted(true); setError(undefined); setDirectoryError("");
-    if (source) {
+    if (source || agent) {
       setPendingHeight(event.currentTarget.getBoundingClientRect().height);
       setCreating(true);
     } else {
@@ -188,10 +204,19 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
     try {
       const reply = await props.actions().machineRequest(machineId, { ...(source
         ? { operation: "session-fork" as const, source: { sessionId: source.sessionId, generation: source.generation } }
-        : { operation: "session-open" as const, cwd }), id, launcher: selectedLauncher,
+        : { operation: "session-open" as const, cwd, native: agent }), id, launcher: codex() ? "tmux" : selectedLauncher,
         ...(names ? { names } : {}),
-        ...(selectedLauncher === "tmux" && target.success ? { tmux: target.data } : {}),
-        ...(selectedHerdr ? { herdr: selectedHerdr } : {}) });
+        ...(!codex() && selectedLauncher === "tmux" && target.success ? { tmux: target.data } : {}),
+        ...(!codex() && selectedHerdr ? { herdr: selectedHerdr } : {}) });
+      if (agent) {
+        if (token !== version || !opened()) return;
+        if (reply.operation !== "session-open" || reply.agent !== agent.agent || reply.id !== id ||
+            (agent.agent === "claude" && reply.nativeSessionId !== id) ||
+            reply.launcher !== (agent.agent === "codex" ? "app-server" : selectedLauncher))
+          throw new RequestFailure("protocol");
+        setLaunch(sessionKey(machineId, agent.agent, reply.nativeSessionId));
+        return;
+      }
       if (!source) {
         if (reply.operation !== "session-open" || reply.id !== id || reply.nativeSessionId !== id)
           throw new RequestFailure("protocol");
@@ -203,7 +228,7 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
     } catch (failure) {
       const rejected = failure instanceof RequestFailure &&
         (failure.kind === "auth" || failure.kind === "http" && [400, 403, 404, 413, 429].includes(failure.status));
-      if (!source) {
+      if (!source && !agent) {
         const message = machineError(failure);
         if (props.actions().sessionCreations.fail(pendingId)) {
           const directoryError = rejected && failure.code === "machine_workspace" && failure.status === 404 &&
@@ -230,12 +255,16 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
           <SelectControl id="new-session-machine" label="Machine" value={machine()} disabled={attempted() || Boolean(forkTarget())}
             options={machineChoices(machines())} onChange={setMachine} />
         </div>
-        <div class="new-session-field"><label for="new-session-launcher">Launch in</label>
+        <Show when={!forkTarget()}><div class="new-session-field"><label for="new-session-agent">Agent</label>
+          <AgentSelect id="new-session-agent" machine={machine()} request={props.actions().machineRequest}
+            value={native()} change={setNative} disabled={attempted() || loading()} />
+        </div></Show>
+        <Show when={!codex()}><div class="new-session-field" classList={{ "new-session-wide": !forkTarget() }}><label for="new-session-launcher">Launch in</label>
           <SelectControl id="new-session-launcher" label="Launch in" value={launcher()} disabled={attempted() || !launchers().length}
             placeholder={loading() ? "Checking…" : "Unavailable"} describedBy={optionsError() ? "new-session-options-error" : undefined}
             options={launchers().map(item => ({ value: item.id, label: `${launcherLabels[item.id]}${item.available ? "" : " · Unavailable"}`, disabled: !item.available }))}
             onChange={value => { if (value === "tmux" || value === "herdr") setLauncher(value); }} />
-        </div>
+        </div></Show>
         <Show when={optionsError()}>{message =>
           <div class="new-session-wide new-session-options-error" role="alert">
             <span id="new-session-options-error">{message()}</span>
@@ -257,19 +286,19 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
           }</Show>
         </div>
       </div>
-      <Show when={launcher() === "tmux" && capabilities()?.background}>
+      <Show when={!codex() && launcher() === "tmux" && capabilities()?.background}>
         <TmuxTargetFields value={tmux()} change={setTmux} disabled={attempted() || loading()}
           defaultSession={managerSessionName(projectName())} customSession={setCustomTmux} />
       </Show>
-      <Show when={launcher() === "herdr" && capabilities()?.herdrSessionSelection}>
+      <Show when={!codex() && launcher() === "herdr" && capabilities()?.herdrSessionSelection}>
         <HerdrTargetFields machineId={machine()} value={herdr()} change={setHerdr} actions={props.actions}
           project={projectName()} customSpace={customSpace()} setCustomSpace={setCustomSpace}
           customSession={customHerdrSession()} setCustomSession={setCustomHerdrSession}
           disabled={attempted() || loading()} ready={setHerdrReady} />
       </Show>
-      <Show when={launcher() === "herdr" && capabilities() && !capabilities()?.herdrSessionSelection}><p class="field-help">Update the daemon to choose an existing or new Herdr session.</p></Show>
+      <Show when={!codex() && launcher() === "herdr" && capabilities() && !capabilities()?.herdrSessionSelection}><p class="field-help">Update the daemon to choose an existing or new Herdr session.</p></Show>
       <Show when={!machines().length}><p class="field-help">Connect a machine first.</p></Show>
-      <Show when={capabilities()?.reason}><p class="field-help">{capabilities()?.reason}</p></Show>
+      <Show when={!native() && capabilities()?.reason}><p class="field-help">{capabilities()?.reason}</p></Show>
       <Show when={capabilities()?.available && !capabilities()?.background}><p class="field-help">Update the daemon for background sessions.</p></Show>
       <Show when={forkTarget() && capabilities() && !capabilities()?.fork}><p class="field-help">Update the owning daemon for independent session forks.</p></Show>
       <Show when={forkTarget() && capabilities()?.fork && !forkAvailable()}><p class="field-help">The source session disconnected or changed. Reopen Fork.</p></Show>
@@ -279,8 +308,8 @@ export function NewSessionDialog(props: { actions: () => ApplicationActions }) {
         </Show>
         <Show when={notice().unconfirmed}><p class="field-help">Check the session list before trying again; no automatic retry.</p></Show>
       </div>}</Show>
-      <Show when={capabilities()?.available && !launcherAvailable()}><p class="field-help">Choose an available launch method.</p></Show>
-      <fieldset class="launch-actions" disabled={attempted() || loading() || !capabilities()?.background || !capabilities()?.available || !launcherAvailable() || !targetReady() || !forkAvailable() || !machines().some(item => item.id === machine())}>
+      <Show when={!codex() && (native() || capabilities()?.available) && !launcherAvailable()}><p class="field-help">Choose an available launch method.</p></Show>
+      <fieldset class="launch-actions" disabled={attempted() || loading() || !ready() || !forkAvailable() || !machines().some(item => item.id === machine())}>
         <Button class="button primary" type="submit">
           {forkTarget() ? "Fork session" : "Create session"}
         </Button>

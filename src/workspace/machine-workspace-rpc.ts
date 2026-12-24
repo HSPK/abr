@@ -19,6 +19,7 @@ export class MachineWorkspaceProxy {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => finish(new HttpError(504, "Machine request timed out; no automatic retry")),
         ["session-open", "session-fork", "session-resume"].includes(query.operation) ? Math.max(this.timeoutMs, 45000) :
+          query.operation === "agent-settings" && (query.test || query.checkLaunch) ? Math.max(this.timeoutMs, 15000) :
           query.operation === "file-upload-chunk" ? Math.max(this.timeoutMs, 30000) :
           query.operation === "session-recents" ? Math.max(this.timeoutMs, 20000) : this.timeoutMs);
       const finish = (error?: HttpError, data?: WorkspaceReply) => {

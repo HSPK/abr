@@ -9,6 +9,8 @@ export interface NativeHost {
 }
 
 export interface NativeAdapter {
+  canLaunch?(): boolean;
+  openThread?(cwd: string, model: string, custom: boolean): Promise<string>;
   stopTurn?(sessionId: string): string | undefined;
   close(): void | Promise<void>;
   read: HistoryRead;

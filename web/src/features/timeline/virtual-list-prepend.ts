@@ -1,5 +1,24 @@
 import type { VirtualList } from "./virtual-list.ts";
 import type { ReadingAnchor, VirtualItem } from "./virtual-list-types.ts";
+import { lowerBound } from "./state.ts";
+
+export function readingLine<T extends VirtualItem>(list: VirtualList<T>, top: number, firstMeasured?: number): ReadingAnchor | null {
+  if (!list.layoutRows.length) return null;
+  let row = Math.min(list.layoutRows.length - 1, Math.max(0, lowerBound(list.prefix, top + 1) - 1));
+  // A fast upward step may outrun overscan. A still-visible measured row
+  // provides a stable offset even if the new leading rows change height.
+  if (firstMeasured !== undefined && row < firstMeasured && list.prefix[firstMeasured] < top + list.layoutHeight) {
+    row = firstMeasured;
+  }
+  let index = list.layoutRows[row].start;
+  while (index < list.items.length && !list.canAnchor(list.items[index])) index++;
+  const item = list.items[index];
+  if (!item) return null;
+  row = list.itemRows[index];
+  const inset = list.cache.get(item.key)?.anchorInset;
+  return { key: item.key, offset: top - list.prefix[row] - list.layoutRows[row].gap - (inset ?? 0),
+    ...(inset === undefined ? {} : { inset }) };
+}
 
 // Expose older rows immediately, but keep hydrated replies at their old heights
 // until the gesture settles. A changed key or order still defers the whole update.
@@ -50,11 +69,16 @@ export function retainMountedRows<T extends VirtualItem>(list: VirtualList<T>, f
 
 // Earlier context can reorder tool rows or remove a speaker header without moving the message identity.
 // The old DOM is still mounted here; the new positions tell us which reading targets survive the update.
-export function visiblePrependAnchor<T extends VirtualItem>(list: VirtualList<T>): ReadingAnchor | null {
-  if (!list.anchorElement) return null;
+export function visibleReadingAnchor<T extends VirtualItem>(list: VirtualList<T>, prepend: boolean, anchor: ReadingAnchor | null) {
+  if (!list.anchorElement) return anchor;
+  if (!prepend) {
+    if (!anchor || !list.scrollDirection) return anchor;
+    const index = list.positions.get(anchor.key);
+    if (index !== undefined && list.cache.get(anchor.key)?.revision === list.items[index].revision) return anchor;
+  }
   const viewport = list.viewport.getBoundingClientRect();
   const scale = viewport.height / list.viewport.offsetHeight;
-  if (!(scale > 0)) return null;
+  if (!(scale > 0)) return anchor;
   const top = viewport.top + list.viewport.clientTop * scale;
   const bottom = top + list.viewport.clientHeight * scale;
   for (const key of list.mounted) {
@@ -67,7 +91,15 @@ export function visiblePrependAnchor<T extends VirtualItem>(list: VirtualList<T>
     const bounds = element.getBoundingClientRect();
     if (!bounds.height || bounds.bottom <= top || bounds.top >= bottom) continue;
     const inset = (bounds.top - cached.wrapper.getBoundingClientRect().top) / scale - (cached.gap ?? 0);
-    return { key, inset, offset: (top - bounds.top) / scale };
+    const visible = { key, inset, offset: (top - bounds.top) / scale };
+    // Growing a clipped preview above the reading line must not push the
+    // rest of the screen down. Keep the preview itself if it fills the view.
+    if (list.scrollDirection && cached.revision !== item.revision &&
+        bounds.top < top && bounds.bottom < (top + bottom) / 2) {
+      anchor = visible;
+      continue;
+    }
+    return visible;
   }
-  return null;
+  return anchor;
 }

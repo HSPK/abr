@@ -150,11 +150,12 @@ export class ImageDrafts {
       event.preventDefault(); event.returnValue = "";
     });
   }
-  configure(session: Session | null, ready: boolean, local?: SessionTarget, modelId = session?.model) {
+  configure(session: Session | null, ready: boolean, local?: SessionTarget & { native?: { agent: Session["adapter"] } }, modelId = session?.model) {
     const key = session ? draftKey(session) : local ? draftKey(local) : "";
-    const supported = Boolean(local || session && supportsImages(session, modelId));
-    this.limit = imageCountLimit(session?.adapter);
-    if (key === this.key && ready === this.ready && supported === this.supported && this.drafts.get(key) === this.publishedItems) return;
+    const supported = local ? local.native?.agent !== "claude" : Boolean(session && supportsImages(session, modelId));
+    const limit = imageCountLimit(session?.adapter ?? local?.native?.agent);
+    if (key === this.key && ready === this.ready && supported === this.supported && limit === this.limit && this.drafts.get(key) === this.publishedItems) return;
+    this.limit = limit;
     if (key !== this.key) {
       this.notice("");
       this.epoch++;

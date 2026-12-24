@@ -12,7 +12,10 @@
 .draft-options > .field-help { margin: 4px 6px; overflow-wrap: anywhere; }
 .draft-destination { display: flex; align-items: center; gap: 4px; }
 .draft-destination .select-control { width: auto; min-width: 0; }
-.draft-destination .select-control:last-child { flex: none; }
+.draft-destination .select-control:has(#draft-launcher), .draft-destination #draft-agent { flex: none; }
+@media (max-width: 480px) {
+  .draft-destination { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 4px; }
+}
 .draft-destination .select-control-trigger {
   width: auto; max-width: 100%; gap: 5px; padding: 4px 7px; font-size: var(--text-caption);
   color: var(--muted); border: 0; background: transparent;

@@ -31,6 +31,9 @@ export function AgentSettingsPanel(props: {
   const [url, setUrl] = createSignal("");
   const [remove, setRemove] = createSignal(false);
   const [enteredKey, setEnteredKey] = createSignal(false);
+  const [testedModels, setTestedModels] = createSignal<string[]>([]);
+  const [testError, setTestError] = createSignal("");
+  const [testing, setTesting] = createSignal(false);
   const [error, setError] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const [login, setLogin] = createSignal<MachineTab>();
@@ -38,7 +41,13 @@ export function AgentSettingsPanel(props: {
   let controller: AbortController | undefined;
   const current = () => target()?.machineId === props.machine.id && props.machine.connected && view.signedIn;
   const agent = () => props.agent;
+  const needsTest = () => agent() !== "copilot" && access() === "api";
+  const validModel = () => !needsTest() || testedModels().includes(model());
   const clearKey = () => { if (key) key.value = ""; setEnteredKey(false); };
+  function resetTest() {
+    setTestedModels([]);
+    setTestError("");
+  }
   const dirty = () => {
     const original = saved();
     return !!original && (model() !== original.model || access() !== original.access ||
@@ -69,9 +78,36 @@ export function AgentSettingsPanel(props: {
       baseUrl: url(), protocol: protocol() });
   }
   function display(value: AgentSettings) {
-    clearKey(); setRemove(false); setError("");
+    clearKey(); resetTest(); setRemove(false); setError("");
     setModel(value.model); setUrl(value.baseUrl); setProtocol(value.protocol); setAccess(value.access);
     setSaved(value);
+  }
+  async function testApi() {
+    const binding = target(), original = saved();
+    if (!binding || !original || !current() || busy() || access() !== "api") return;
+    resetTest();
+    const parsed = agentSettingsQuery.safeParse({ operation: "agent-settings", agent: binding.agent, test: {
+      revision: original.revision, protocol: protocol(), baseUrl: url().trim(),
+      ...(remove() ? { clearKey: true } : key?.value ? { apiKey: key.value } : {}),
+    } });
+    if (!parsed.success) { setTestError("Enter an HTTPS or loopback API URL."); return; }
+    if (original.hasKey && !remove() && !key?.value && original.baseUrl !== url().trim()) {
+      setTestError("Enter a new API key or remove the saved key before changing the endpoint."); return;
+    }
+    setBusy(true); setTesting(true);
+    try {
+      const reply = await props.actions.machineRequest(binding.machineId, parsed.data, controller?.signal);
+      if (target() !== binding || !current()) return;
+      if (reply.operation !== "agent-settings" || reply.agent !== binding.agent || reply.revision !== original.revision ||
+          !reply.models?.length) { setTestError("No models available. Check the API settings."); return; }
+      setTestedModels(reply.models);
+      if (!reply.models.includes(model()) || original.access !== "api" || original.baseUrl !== parsed.data.test?.baseUrl ||
+          original.protocol !== protocol()) setModel("");
+    } catch (failure) {
+      if (target() === binding) setTestError(machineError(failure));
+    } finally {
+      if (target() === binding) { setBusy(false); setTesting(false); }
+    }
   }
 
   async function load() {
@@ -97,7 +133,7 @@ export function AgentSettingsPanel(props: {
   }
   async function save() {
     const binding = target(), original = saved();
-    if (!binding || !original || !current() || busy() || !dirty()) return;
+    if (!binding || !original || !current() || busy() || !dirty() || !validModel()) return;
     const api = access() === "api";
     const change = {
       revision: original.revision, model: model().trim(), access: access(), protocol: protocol(),
@@ -112,7 +148,7 @@ export function AgentSettingsPanel(props: {
     if (api && original.hasKey && original.baseUrl !== change.baseUrl && !parsed.data.change?.apiKey && !remove()) {
       setError("Enter a new key or remove the saved key before changing the endpoint."); return;
     }
-    setBusy(true); setError(""); clearKey();
+    setBusy(true); setError(""); clearKey(); resetTest();
     try {
       const reply = await props.actions.machineRequest(binding.machineId, parsed.data);
       if (target() !== binding) return;
@@ -180,9 +216,10 @@ export function AgentSettingsPanel(props: {
                 <SelectControl id="agent-access" label="Connection" value={access()} disabled={busy()} contentClass="form-select-menu"
                   options={[{ value: "account", label: "Official account" }, { value: "api", label: "Custom API" }]}
                   onChange={value => {
-                    clearKey(); setRemove(false); setError("");
+                    clearKey(); resetTest(); setRemove(false); setError("");
                     if (value === "account" && settings.access === "api" && model() === settings.model) setModel("");
-                    if (value === "api" && settings.access === "api" && !model()) setModel(settings.model);
+                    if (value === "api" && agent() !== "copilot") setModel(settings.access === "api" ? settings.model : "");
+                    else if (value === "api" && settings.access === "api" && !model()) setModel(settings.model);
                     setAccess(value === "api" ? "api" : "account");
                   }} />
               </PreferenceRow>
@@ -190,44 +227,52 @@ export function AgentSettingsPanel(props: {
                 <Show when={protocols[agent()].length > 1}>
                   <PreferenceRow label="API format" for="agent-protocol">
                     <SelectControl id="agent-protocol" label="API format" value={protocol()} disabled={busy()} contentClass="form-select-menu"
-                      options={protocols[agent()]} onChange={value => { if (value) setProtocol(value as AgentSettings["protocol"]); }} />
+                      options={protocols[agent()]} onChange={value => { resetTest(); if (value) setProtocol(value as AgentSettings["protocol"]); }} />
                   </PreferenceRow>
                 </Show>
                 <PreferenceRow label="Base URL" for="agent-url">
                   <input id="agent-url" type="url" value={url()} placeholder={agent() === "claude" ? "https://example.com" : "https://example.com/v1"}
-                    onInput={e => setUrl(e.currentTarget.value)} spellcheck={false} disabled={busy()} required />
+                    onInput={e => { resetTest(); setUrl(e.currentTarget.value); }} spellcheck={false} disabled={busy()} required />
                 </PreferenceRow>
                 <PreferenceRow label="API key" for="agent-key">
                   <input id="agent-key" type="password" ref={key} disabled={remove() || busy()} spellcheck={false}
-                    onInput={event => setEnteredKey(!!event.currentTarget.value)}
+                    onInput={event => { resetTest(); setEnteredKey(!!event.currentTarget.value); }}
                     placeholder={settings.hasKey && !remove() ? "Saved · leave blank to keep" : "Optional for local providers"} />
                 </PreferenceRow>
                 <Show when={settings.hasKey}><PreferenceRow label="Remove saved key" for="agent-remove-key">
                   <input id="agent-remove-key" type="checkbox" role="switch" checked={remove()} disabled={busy()}
-                    onChange={event => { clearKey(); setRemove(event.currentTarget.checked); }} />
+                    onChange={event => { clearKey(); resetTest(); setRemove(event.currentTarget.checked); }} />
                 </PreferenceRow></Show>
               </Show>
               <Show when={settings.access === "api" && access() === "account"}>
                 <p class="field-help">Saving removes the custom endpoint and saved key.</p>
               </Show>
               <PreferenceRow label="Default model" for="agent-model" description={<p class="field-help">CLI and new sessions</p>}>
-                <div class="agent-model-field">
+                <Show when={needsTest()} fallback={<div class="agent-model-field">
                   <input type="text" id="agent-model" placeholder="CLI default" value={model()} spellcheck={false}
                     required={access() === "api"} disabled={busy()} onInput={e => setModel(e.currentTarget.value)} />
                   <Show when={agent() === "copilot" && access() === "account"}>
                     <DefaultModelPicker machineId={props.machine.id} models={props.models} loading={props.modelsLoading}
                       disabled={busy() || !current()} model={model()} apply={id => setModel(id ?? "")} />
                   </Show>
-                </div>
+                </div>}>
+                  <Button class="button secondary" type="button" disabled={!url().trim() || busy() || !current()}
+                    onClick={() => void testApi()}>{testing() ? "Testing…" : "Test API"}</Button>
+                  <SelectControl id="agent-model" label="Default model" value={model() || undefined}
+                    placeholder={testedModels().length ? "Choose a model" : model() || "Test API first"}
+                    contentClass="form-select-menu" disabled={busy() || !testedModels().length} required
+                    options={testedModels().map(value => ({ value, label: value }))} onChange={value => setModel(value ?? "")} />
+                </Show>
+                <Show when={testError()}>{message => <span class="field-help" role="alert">{message()}</span>}</Show>
               </PreferenceRow>
             </>}
           </Show>
           <Show when={error()}><p role="alert" class="field-help">{error()}</p>
             <Button class="button secondary" type="button" disabled={!current() || busy()} onClick={() => void load()}>Reload</Button>
           </Show>
-          <Show when={(dirty() || busy()) && saved()}>{value => <div class="agent-actions">
+          <Show when={(dirty() || busy() && !testing()) && saved()}>{value => <div class="agent-actions">
             <Button type="button" class="button secondary" disabled={!dirty() || busy()} onClick={() => display(value())}>Cancel</Button>
-            <Button type="submit" class="button primary" disabled={!dirty() || !current() || busy()}>Save</Button>
+            <Button type="submit" class="button primary" disabled={!dirty() || !current() || busy() || !validModel() || access() === "api" && !model().trim()}>Save</Button>
           </div>}</Show>
         </form>
     }>{tab => <div class="agent-login">

@@ -141,8 +141,8 @@ unregistered history. Automatic integration does not change model providers or s
 
 Both integrations share the terminal's session with the web UI and CLI.
 Disconnecting erga does not stop the terminal. Check `erga session info <id> --json`
-for available controls. Background launch, fork, model switching and Teams
-remain Copilot-specific.
+for available controls. Fork, in-session model switching and Teams remain
+Copilot-specific.
 
 ### Agent settings
 
@@ -159,12 +159,20 @@ explicit CLI arguments can override these defaults.
   marking the current identity when available. Copilot can list multiple users
   without an open conversation. **Switch account** starts the CLI's own login
   flow. Complete it before returning to settings to reload the account list.
-- **Custom API:** enter the provider's base URL (HTTPS or loopback HTTP), model
-  ID and API key. Codex uses OpenAI Responses. Copilot also supports Chat
+- **Custom API:** enter the provider's base URL (HTTPS or loopback HTTP) and
+  API key. For Codex and Claude Code, click **Test API**, choose a **Default
+  model** from the returned list and save. For Copilot, enter the model ID
+  directly. Codex uses OpenAI Responses. Copilot also supports Chat
   Completions and Anthropic Messages; Claude Code accepts an Anthropic API key
   or bearer token. Use the unqualified provider model ID, not an `erga-api/`
   prefix. A blank key retains the saved key; changing the URL requires replacing
   or removing it. Saving **Official account** removes the managed API connection.
+
+In **New session**, choose **Agent** next to the project. Codex and Claude
+Code require an enabled integration and either a signed-in account or a
+custom API that still lists the saved model. Codex starts a thread on the
+shared App Server; Claude Code starts in tmux or Herdr. If settings change
+after selection, reselect the agent before sending.
 
 Keys are stored as plaintext in private native configuration files on the
 selected machine: Copilot `providers.json`, Codex `config.toml` or Claude Code
@@ -495,11 +503,12 @@ erga session create <machine> --launcher herdr --herdr-session "" \
 ```
 
 Click the pencil beside **Projects** or inside a project to draft a conversation.
-Choose the machine, project and launcher below the message. **New project** lets
+Choose the machine, project, agent and applicable launcher below the message. **New project** lets
 you use another existing directory. Nothing starts until you send. Switching
 sessions during startup does not cancel or redirect the first message. To launch
 an empty session or configure a manager target, use **… → Start session**.
-Choose each machine's default launcher and model under **Settings → Sessions**.
+Choose each machine's default launcher and Copilot model under **Settings → Sessions**.
+Set [Codex and Claude Code defaults](#agent-settings) in their own settings.
 The model picker also sets reasoning effort and context length when supported.
 Those defaults apply to new sessions, not to resumes, forks or already open
 sessions. **Copilot default** leaves the choice to the local Copilot CLI.
