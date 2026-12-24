@@ -1,6 +1,7 @@
 {
   "name": "erga-cli",
   "version": "0.1.18",
+  "license": "MIT",
   "description": "A self-hosted workspace for your projects and AI agents. Track issues, follow live sessions and review changes across machines.",
   "homepage": "https://hspk.github.io/erga/",
   "keywords": ["ai-agents", "multi-agent", "self-hosted", "project-management", "issue-tracking", "developer-tools"],

@@ -62,3 +62,7 @@ user's OS permissions.
 ## Documentation
 
 [Build from source](docs/guide.md#1-install-and-initialize) · [Projects](docs/guide.md#projects) · [CLI reference](docs/guide.md#cli-reference) · [Upgrading from abr](docs/guide.md#releases-and-updates) · [npm](https://www.npmjs.com/package/erga-cli) · [Contributing](.github/copilot-instructions.md)
+
+## License
+
+erga is available under the [MIT License](LICENSE). Third-party assets retain their respective licenses.
