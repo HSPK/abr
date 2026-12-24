@@ -2,7 +2,7 @@
   "id": "/",
   "name": "erga",
   "short_name": "erga",
-  "description": "A self-hosted workspace for GitHub Copilot CLI, Claude Code and OpenAI Codex. Manage projects, issues and agent sessions across machines.",
+  "description": "A self-hosted workspace for your projects and AI agents. Track issues, follow live sessions and review changes across machines.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

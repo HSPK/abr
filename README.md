@@ -1,10 +1,10 @@
 # erga
 
-**Get Your Work Done.** One self-hosted workspace for **GitHub Copilot CLI**, **Claude Code** and **OpenAI Codex**.
+**Get Your Work Done.** A self-hosted workspace for your projects and AI agents.
 
-Start a session in your terminal. Follow it from your phone, send a follow-up
-from your laptop and review the changes against the original issue. The agent
-keeps running on the machine where you started it.
+Link an issue to an agent session, follow progress from your phone and review
+the changes on your laptop. Your agents keep running on their own machines
+while you coordinate the work in one place.
 
 [Website](https://hspk.github.io/erga/) · [Quick start](#quick-start) · [User guide](docs/guide.md) · [Releases](https://github.com/HSPK/erga/releases)
 
@@ -18,8 +18,7 @@ keeps running on the machine where you started it.
 
 ### Install erga
 
-You'll need **Node.js 22.13+** and the CLI for each agent you want to use.
-For multi-agent setup, use **erga v0.1.18 or newer**. Download
+You'll need **Node.js 22.13+**. Download
 [erga-runtime.tar.gz](https://github.com/HSPK/erga/releases/latest/download/erga-runtime.tar.gz)
 and run these commands from the download directory:
 
@@ -35,19 +34,13 @@ Keep the linked folder in place. You can also [build from source](docs/guide.md#
 
 ### Native integrations
 
-On each machine, run the setup command for your agent **before starting the daemon**.
-`erga ext auto on` enables both Claude Code and Codex in one step. If you also
-use Copilot, run `erga ext install` too.
+On each machine where your agents run, install their native tools and follow
+the [setup instructions for your integrations](docs/guide.md#2-connect-an-agent)
+before starting the daemon. You can use different agents on different machines
+or link several sessions to the same issue.
 
-| Agent | One-time setup | Start or reconnect |
-| --- | --- | --- |
-| [GitHub Copilot CLI](docs/guide.md#2-connect-an-agent) | `erga ext install` | Run `copilot` or reload extensions in an existing session. |
-| [Claude Code](docs/claude-code.md) | `erga ext auto on` | Run `claude` or use `/reload-plugins` in an existing terminal. |
-| [OpenAI Codex](docs/codex.md) | `erga ext auto on` | Run `codex` on the shared App Server. Embedded sessions need to be reopened there. |
-
-Claude Code and Codex connect to live sessions on Linux and macOS without
-importing old conversations. Background launch, forks, in-session model
-switching and Microsoft Teams are Copilot-specific.
+See [supported integrations](docs/guide.md#agents--roadmap) for requirements
+and the controls available in each session.
 
 ### Start the services
 

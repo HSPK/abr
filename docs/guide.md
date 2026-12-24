@@ -2,9 +2,9 @@
 
 [Quick start](#quick-start) · [Agents](#agents--roadmap) · [Projects](#projects) · [Multi-machine setup](#multi-machine--remote-setup) · [CLI](#cli-reference) · [Operations](#configuration--operations) · [Updates](#releases-and-updates)
 
-**erga** brings GitHub Copilot CLI, Claude Code and OpenAI Codex into one
-self-hosted workspace. Use a browser or the erga CLI to follow projects and
-sessions across machines. Each agent keeps running in its native environment.
+**erga** is a self-hosted workspace for your projects and AI agents.
+Use a browser or the erga CLI to track issues, coordinate agent sessions
+and review changes across machines. Each agent runs in its native environment.
 
 ## Highlights
 
@@ -138,8 +138,8 @@ remain Copilot-specific.
 
 ### Agent settings
 
-Open **Settings** and choose **GitHub Copilot**, **Codex** or **Claude Code**
-in the navigation. Select the machine at the top of the page. Use a machine with workspace access
+Open **Settings**, choose an agent in the navigation and select the machine
+at the top of the page. Use a machine with workspace access
 and an updated daemon connected over HTTPS or loopback. Install the corresponding
 CLI on that machine. Saving changes its user configuration for new native sessions,
 not existing conversations. Project settings, profiles, environment variables and
@@ -213,7 +213,8 @@ and credentials. `ERGA_HOME`, `ERGA_STORAGE_HOME`, `ERGA_SERVER_TOKEN` and
 
 ### 2. Connect an agent
 
-Choose one or both integrations on each agent machine before starting the daemon.
+Before starting the daemon, follow the setup steps for each agent you use on
+that machine. See [Agents & Roadmap](#agents--roadmap) for requirements.
 
 **[Claude Code](claude-code.md) and [Codex](codex.md)** share one opt-in switch:
 

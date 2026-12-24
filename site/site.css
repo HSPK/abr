@@ -36,7 +36,7 @@ nav { gap: clamp(16px, 3vw, 38px); font-weight: 510; font-size: 14px; }
 }
 .intro { padding: clamp(50px, 6vw, 90px) 0 54px; text-align: center; }
 h1 { font-size: clamp(53px, 7.5vw, 102px); font-weight: 580; letter-spacing: -.072em; word-spacing: .035em; line-height: 1.06; }
-h1 span, .intro p span { white-space: nowrap; }
+h1 span { white-space: nowrap; }
 em {
   position: relative;
   color: var(--blue);
