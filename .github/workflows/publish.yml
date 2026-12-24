@@ -55,7 +55,6 @@ jobs:
         (!inputs.create_release || needs.release.result == 'success')))
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment: erga github
     permissions:
       contents: read
       id-token: write

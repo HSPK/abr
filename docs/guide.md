@@ -115,7 +115,7 @@ verifies the latest stable release against its tag and packages the same runtime
 for npm using trusted publishing (OIDC). To retry npm alone, run **Publish erga**
 on `main` with **Create a new GitHub release** unchecked. An existing npm version
 is skipped. The npm trusted publisher is `HSPK/erga`, workflow `publish.yml`,
-environment `erga github`, with direct `npm publish` enabled.
+with the environment left blank and direct `npm publish` enabled.
 
 ## Agents & Roadmap
 
