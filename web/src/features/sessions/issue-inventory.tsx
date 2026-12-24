@@ -13,6 +13,7 @@ import { failureMessage, RequestFailure } from "../../shared/request.ts";
 import { ProjectLeading } from "../projects/identity.tsx";
 import { QuickIssueStatus } from "../projects/issues-fields.tsx";
 import { countSubIssue, issueIndex, recordActivity, updateIssue } from "../projects/issues-model.ts";
+import { pendingIssueSessions } from "./conversation-drafts.ts";
 import "./issue-inventory.css";
 
 type IssueRow = Pick<ProjectIssue, "id" | "parentId" | "title" | "priority" | "labels" | "status"> & { assigned: string | undefined };
@@ -77,15 +78,17 @@ export function createIssueInventory(actions: () => ApplicationActions) {
     const edits = createMemo(() => writes().filter(edit => edit.key === key), [], { equals: sameOrder });
     return createMemo<IssueRow[]>(() => {
       const items = confirmed() ?? [];
-      const issues = editor()?.project?.plan?.issues;
+      const owner = editor(), issues = owner?.project?.plan?.issues;
       const changes = edits();
       if (!issues && !changes.length) return items;
-      // Project only status while saving; keep drafts and predicted revisions out of the sidebar cache.
+      // A collapsed sidebar pauses reads. Use the page's confirmed links, never its optimistic assignments.
       const byId = issues && issueIndex(issues).byId;
       const latest = new Map(changes.map(edit => [edit.id, edit.status]));
       return items.map(row => {
-        const status = latest.get(row.id) ?? byId?.get(row.id)?.status;
-        return status && status !== row.status ? { ...row, status } : row;
+        const issue = byId?.get(row.id);
+        const status = latest.get(row.id) ?? issue?.status ?? row.status;
+        const assigned = issue && !owner?.saving ? issueLead(issue) : row.assigned;
+        return status === row.status && assigned === row.assigned ? row : { ...row, status, assigned };
       });
     }, [], { equals: sameOrder });
   }
@@ -204,6 +207,7 @@ export function IssueInventory(props: {
   inventory: ReturnType<typeof createIssueInventory>; open(id: string, issue?: number, assigned?: string): void;
 }) {
   const inventory = props.inventory;
+  const pending = createMemo(pendingIssueSessions);
   const settings = view.issueSidebar;
   const sessions = createMemo(() => new Map(view.inventorySessions.map(row => [row.id, row])));
   const query = createMemo(() => settings.query.trim().toLowerCase());
@@ -307,13 +311,16 @@ export function IssueInventory(props: {
             const issue = createMemo<IssueRow>(previous => tree().byId.get(id) ?? previous!);
             const status = createMemo(() => issue().status);
             const assigned = createMemo(() => issue().assigned);
+            const starting = createMemo(() => pending().get(branchKey(id)));
             const indicator = createMemo(() => {
+              if (starting()) return { state: "creating", label: "Creating session" };
               const session = assigned() && sessions().get(assigned()!);
               if (!session || session.machineId !== target.machineId || session.cwd !== target.cwd) return;
               const dot = sessionIndicator(session);
               if (dot.state === "working" || dot.state === "attention" || dot.state === "unread" || dot.state === "waiting") return dot;
             });
             return <InventoryRow shellProps={{ class: "issue-tree-row sidebar-issue" }} data-issue-key={name} data-assigned={assigned()} title={issue().title}
+              data-pending-session={starting()}
               data-parent-id={issue().parentId} data-context={!tree().matching.has(id) ? "" : undefined}
               tooltip={false} aria-description={`${name}, ${status()}`}
               selected={selected(`/i/${id}`)}

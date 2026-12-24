@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import WebSocket from "ws";
+import { AbrClient } from "../../dist/client.js";
 import { startDaemon } from "../../dist/daemon.js";
 import { sessionKey, wireSchema, type Machine, type Session } from "../../dist/protocol.js";
 import { startServer } from "../../dist/server.js";
@@ -127,6 +128,40 @@ test("disconnect retains empty machines and session history with the last actual
   assert.equal(offline.sessions[0]?.id, target.id);
   assert.equal(offline.sessions[0]?.generation, target.generation);
   assert.equal("events" in service.store, false);
+});
+
+test("a queued Claude prompt outlives the ordinary deadline but not its daemon connection", async context => {
+  const { base, service } = await fixture(context);
+  const machineId = randomUUID();
+  const target: Session = { ...session(machineId), adapter: "claude", id: sessionKey(machineId, "claude", "archived"),
+    connected: true, capabilities: { read: true, prompt: true, interrupt: true, terminal: false,
+      input: { modes: ["immediate", "enqueue"], defaultMode: "immediate", slashCommands: [] } } };
+  const socket = await daemon(context, base, machineId, [target]);
+  const client = new AbrClient(base, TOKEN);
+  const status = async (id: string) => (await service.store.commandReceipt(id))?.result.status;
+  const frames: ReturnType<typeof wireSchema.parse>[] = [];
+  socket.on("message", data => frames.push(wireSchema.parse(JSON.parse(String(data)))));
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const prompt = await client.send(target, "wait for the current turn", "enqueue");
+  const interrupt = await client.interrupt(target);
+  context.mock.timers.tick(30_001);
+  context.mock.timers.reset();
+  await until(async () => frames.length, n => n === 2);
+  const [queued, stop] = frames;
+  assert.ok(queued?.type === "command" && queued.stopDeadline === undefined);
+  assert.ok(stop?.type === "command" && stop.stopDeadline && stop.stopDeadline > Date.now());
+  await until(() => status(interrupt.commandId), value => value === "delivery_unknown");
+  assert.equal(await status(prompt.commandId), "queued");
+  socket.send(JSON.stringify({ type: "result", result: { ...prompt, status: "accepted" } }));
+  await until(() => status(prompt.commandId), value => value === "accepted");
+
+  const replaced = await client.send(target, "do not retry on replacement");
+  const replacement = await daemon(context, base, machineId, [target]);
+  await until(() => status(replaced.commandId), value => value === "delivery_unknown");
+  const disconnected = await client.send(target, "do not retry on disconnect");
+  replacement.close();
+  await until(() => status(disconnected.commandId), value => value === "delivery_unknown");
+  assert.equal(await status(prompt.commandId), "accepted");
 });
 
 test("a replacement connection retains the hostname and cannot be offlined by the stale socket close", async (context) => {

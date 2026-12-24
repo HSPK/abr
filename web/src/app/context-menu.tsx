@@ -135,7 +135,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
   const group = () => { const current = context(); return current?.kind === "group" ? current.name : undefined; };
   const messageTarget = () => { const current = context(); return current?.kind === "message" ? current.target : undefined; };
   const issueSource = () => { const current = context(); return current?.kind === "message" && current.source; };
-  const messageLink = () => { const current = context(); return current?.kind === "message" && current.link; };
+  const messageId = () => { const current = context(); return current?.kind === "message" && current.id; };
   const messagePin = () => { const current = context(); return current?.kind === "message" ? current.pin : undefined; };
   const formula = () => { const current = context(); return current?.kind === "message" ? current.formula : undefined; };
   return <ContextMenu modal={false} fitViewport overflowPadding={8}
@@ -170,7 +170,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
         const rect = event.target.getBoundingClientRect();
         if (!event.target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: rect.left + 12, clientY: rect.top + 16 }))) event.preventDefault();
       }}>{props.children}</ContextMenu.Trigger>
-    <ContextMenuSurface aria-label="Actions"
+    <ContextMenuSurface aria-label="Actions" class={context()?.kind === "message" ? "message-actions-menu" : undefined}
         onOpenAutoFocus={event => event.preventDefault()}
         onCloseAutoFocus={event => {
           event.preventDefault();
@@ -208,13 +208,16 @@ export function ContextSurface(props: ContextSurfaceProps) {
           <ContextMenu.Separator class="context-separator" />
         </Show>
         <Show when={context()?.kind === "message"}><CopyMenuItem label="Copy message" copy={() => run("copy-message")} /></Show>
-        <Show when={messageLink()}><CopyMenuItem label="Copy link" icon="link" copy={() => run("copy-link")} /></Show>
+        <Show when={messageId()}>
+          <CopyMenuItem label="Copy ID" copy={() => run("copy-id")} />
+          <CopyMenuItem label="Copy link" icon="link" copy={() => run("copy-link")} />
+        </Show>
         <Show when={messagePin()}>{pin =>
           <ContextMenu.Item class="context-item" onSelect={() => run(isMessagePinned(pin()) ? "unpin-message" : "pin-message")}>
             <Icon name="pin" />{isMessagePinned(pin()) ? "Unpin message" : "Pin message"}
           </ContextMenu.Item>
         }</Show>
-        <Show when={issueSource()}><ContextMenu.Item class="context-item" onSelect={() => run("create-issue")}><Icon name="plan" />Create issue from message</ContextMenu.Item></Show>
+        <Show when={issueSource()}><ContextMenu.Item class="context-item" onSelect={() => run("create-issue")}><Icon name="plan" />Create issue</ContextMenu.Item></Show>
         <Show when={messageTarget()}>
           <ContextMenu.Item class="context-item" disabled={!messageTarget()?.editable} onSelect={() => run("edit-message")}><Icon name="edit" />Edit message</ContextMenu.Item>
           <ContextMenu.Item class="context-item" onSelect={() => run("withdraw-message")}><Icon name="back" />Rewind from here</ContextMenu.Item>

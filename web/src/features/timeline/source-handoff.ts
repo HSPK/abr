@@ -1,3 +1,4 @@
+import { isNativeAdapter } from "../../../../src/sessions/session-visibility.ts";
 import type { TimelineController } from "./controller.ts";
 import type { Session } from "../../domain/model.ts";
 import type { MessageDetail, TimelinePage, UserPage } from "./types.ts";
@@ -135,7 +136,7 @@ export async function bootstrap(t: TimelineController, version: number, signal: 
   const intent = t.bootstrapIntent?.id === session.id ? t.bootstrapIntent : undefined;
   if (intent) t.bootstrapIntent = undefined;
   const preparedRead = intent?.take(session, signal);
-  const source = session.adapter === "extension"
+  const source = isNativeAdapter(session.adapter)
     ? await (preparedRead ?? readBootstrap(t.request, session, signal)) : null;
   if (!t.active(version) || signal.aborted) return;
   let events: TimelinePage, users: UserPage;
@@ -146,7 +147,7 @@ export async function bootstrap(t: TimelineController, version: number, signal: 
   } else {
     const [rawEvents, rawUsers] = await Promise.all([
       t.request(t.path(`events?tail=true&visible=true&compact=true&excludeSubagents=true&limit=${HISTORY_PAGE}${t.scope()}`, null), { signal }),
-      session.adapter === "extension" ? t.request(t.path("user-messages?tail=true&limit=1000", null), { signal })
+      isNativeAdapter(session.adapter) ? t.request(t.path("user-messages?tail=true&limit=1000", null), { signal })
         : Promise.resolve({ messages: [], cursor: 0, hasEarlier: false, hasMore: false }),
     ]);
     if (!t.active(version) || signal.aborted) return;

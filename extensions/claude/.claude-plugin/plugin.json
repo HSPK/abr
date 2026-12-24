@@ -1,0 +1,5 @@
+{
+  "name": "erga",
+  "version": "0.1.0",
+  "description": "Connect this interactive Claude Code session to your local erga daemon."
+}

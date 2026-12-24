@@ -1,3 +1,4 @@
+import { isNativeAdapter } from "../../../../src/sessions/session-visibility.ts";
 import { createSignal } from "solid-js";
 import type { Session, TimelineEntry } from "../../domain/model.ts";
 import { historyEpoch as readHistoryEpoch, timelinePage, validObject, cancelled } from "../timeline/history-validation.ts";
@@ -104,7 +105,7 @@ export class SubagentHistoryController {
     const sameScope = Boolean(
       prev && session &&
       prev.id === session.id &&
-      (session.adapter === "extension" || prev.generation === session.generation),
+      (isNativeAdapter(session.adapter) || prev.generation === session.generation),
     );
     this.session = session ? { ...session } : null;
     if (!sameScope) {
@@ -385,7 +386,7 @@ export class SubagentHistoryController {
     params.set("visible", "true");
     if (target.id) params.set("agentId", target.id);
     if (target.toolCallId) params.set("parentToolCallId", target.toolCallId);
-    if (session.adapter !== "extension") params.set("generation", session.generation);
+    if (!isNativeAdapter(session.adapter)) params.set("generation", session.generation);
     if (this.historyEpoch !== null) params.set("historyEpoch", this.historyEpoch);
     const raw = await this.request(`/api/sessions/${encodeURIComponent(session.id)}/events?${params}`, {
       signal,

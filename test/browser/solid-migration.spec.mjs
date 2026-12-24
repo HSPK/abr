@@ -90,6 +90,7 @@ for (const width of [1440, 390]) {
     await page.locator(".tool-badge").click();
     await page.locator("#tool-dialog-close").click();
     await page.locator("#interrupt").click();
+    if (width === 390) await page.getByRole("dialog", { name: "Stop current task?" }).getByRole("button", { name: "Stop" }).click();
     await expect(page.getByRole("dialog")).toBeHidden();
     await page.locator("#message").click();
     await expect(page.locator("#message")).toBeFocused();

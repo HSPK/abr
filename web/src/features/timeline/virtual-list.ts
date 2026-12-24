@@ -1,4 +1,5 @@
 import { lowerBound, mountedRowRange, packRows, updateRowOffsets } from "./state.ts";
+import { cancelRowDisclosure } from "../../components/disclosure.ts";
 import type { Direction, PackedRow, RowInsets } from "./state.ts";
 import { applyRowGeometry, measureRows, measureViewport, pruneHeights, resizedBlocks, type RowMeasurement } from "./virtual-list-measurements.ts";
 import { gesturePrepend, retainMountedRows, visiblePrependAnchor } from "./virtual-list-prepend.ts";
@@ -355,7 +356,10 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
   setVisible(visible: boolean) {
     const next = Boolean(visible);
     if (this.visible === next) return;
-    if (!next) this.pendingAnchor = this.anchor();
+    if (!next) {
+      cancelRowDisclosure(this.rows);
+      this.pendingAnchor = this.anchor();
+    }
     this.visible = next;
     if (this.onItemActive) {
       for (const key of this.mounted) {
@@ -746,15 +750,10 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     for (const cached of this.cache.values()) cached.revision = null;
   }
   clear() {
+    cancelRowDisclosure(this.rows);
     this.drawn = undefined;
-    clearTimeout(this.scrollIdleTimer);
-    this.scrollIdleTimer = undefined;
     this.pendingItems = null;
-    this.touching = false;
-    this.lastUserScroll = -Infinity;
-    this.touchX = null;
-    this.touchY = null;
-    this.touchAxis = null;
+    this.finishInteraction(true);
     this.startSlack = 0;
     this.endSlack = 0;
     cancelAnimationFrame(this.measureFrame);

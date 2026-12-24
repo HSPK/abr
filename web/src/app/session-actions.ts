@@ -1,4 +1,5 @@
 import type { CommandResult, SessionAnnotations } from "../../../src/protocol.ts";
+import { isNativeAdapter } from "../domain/model.ts";
 import type { UIElements } from "../shared/dom.ts";
 import type { Request } from "../shared/request.ts";
 import { RequestFailure, failureMessage } from "../shared/request.ts";
@@ -271,7 +272,7 @@ export function createSessionActions(context: SessionActionsContext) {
       if (!isRecord(annotations)) throw new RequestFailure("protocol");
       const value = annotations[edit.id] ?? { name: "", tags: [], revision: 0 };
       const session = Array.isArray(result.sessions) && result.sessions.find(item => item?.id === edit.id);
-      if (!validAnnotations(value) || !validSession(session) || session.adapter !== "extension") throw new RequestFailure("protocol");
+      if (!validAnnotations(value) || !validSession(session) || !isNativeAdapter(session.adapter)) throw new RequestFailure("protocol");
       edit.snapshot = value;
       setView("editor", "title", session.title);
       ui["session-name"].value = value.name || session.title;
@@ -334,7 +335,7 @@ export function createSessionActions(context: SessionActionsContext) {
       const code = target?.closest(".code-block pre");
       if (content) return { ...base, kind: "message", text: content.text, code: code ? () => code.textContent : undefined, formula: render.formulaFor(target),
         ...(content.sequence && content.sessionId === state.selection?.id && message.closest("#events")
-          ? { link: `${location.origin}/s/${shortId(content.sessionId)}/${content.sequence}`,
+          ? { id: `${shortId(content.sessionId)}/${content.sequence}`,
               pin: { sessionId: content.sessionId, eventId: content.eventId, sequence: content.sequence } } : {}),
         ...(source && content.text.trim() ? { source: { id: source.id, generation: source.generation, cwd: source.cwd, machineId: source.machineId } } : {}),
         ...(entry && state.selection?.id === entry.sessionId ? { target: { ...state.selection, ...entry } } : {}) };
@@ -374,10 +375,11 @@ export function createSessionActions(context: SessionActionsContext) {
       messageControls.openHistory(context.target, action === "edit-message"); return;
     }
     if ((action === "copy-message" || action === "copy-tool") && (context.kind === "message" || context.kind === "tool")) return render.copy(context.text);
-    else if (action === "copy-link" && context.kind === "message" && context.link) return render.copy(context.link);
+    else if (action === "copy-link" && context.kind === "message" && context.id) return render.copy(`${location.origin}/s/${context.id}`);
     else if (action === "copy-code" && context.kind === "message") return render.copy(context.code?.());
     else if (action === "copy-selection") return render.copy(context.selection?.());
-    else if (action === "copy-id" && context.kind === "session") return render.copy(context.id);
+    else if (action === "copy-id" && context.kind === "session") return render.copy(shortId(context.id));
+    else if (action === "copy-id" && context.kind === "message" && context.id) return render.copy(context.id);
     else if (action === "copy-path" && (context.kind === "session" || context.kind === "project")) return render.copy(context.cwd);
     else if (action === "project-alias" && context.kind === "project") {
       const id = projectKey(context.machineId, context.cwd);

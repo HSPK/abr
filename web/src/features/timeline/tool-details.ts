@@ -1,3 +1,4 @@
+import { isNativeAdapter } from "../../../../src/sessions/session-visibility.ts";
 import { projectTimeline, type TimelineEntry, type TimelineItem } from "../../domain/model.ts";
 import type { TimelineController } from "./controller.ts";
 import type { ToolDetailResponse } from "./types.ts";
@@ -57,7 +58,7 @@ export function refreshToolDialog(this: TimelineController) {
     return source;
   }
   const current = projectTimeline(this.detailEvents.entries, {
-    mergeConnectionGenerations: this.session?.adapter === "extension",
+    mergeConnectionGenerations: isNativeAdapter(this.session?.adapter),
     agents: this.agents,
     collapseSubagentChildren: false,
   }).find((item) => item.tool && this.callKey(item.event) === this.detailKey) ?? this.detailBase;

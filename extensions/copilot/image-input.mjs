@@ -50,8 +50,18 @@ export function imageInfo(bytes) {
   }
 }
 
-export function imageInputError(images) {
-  if (!Array.isArray(images) || images.length < 1 || images.length > MAX_IMAGES) return `Choose between 1 and ${MAX_IMAGES} images.`;
+export function imageCountLimit(adapter) {
+  return adapter === "codex" ? Infinity : MAX_IMAGES;
+}
+
+export function imageInputError(images, adapter) {
+  if (Array.isArray(images) && images.length > imageCountLimit(adapter)) return `Choose between 1 and ${MAX_IMAGES} images.`;
+  return imagePayloadError(images);
+}
+
+export function imagePayloadError(images) {
+  if (!Array.isArray(images) || images.length < 1) return "Choose at least one image.";
+  let encodedBytes = 0;
   for (const image of images) {
     if (!image || typeof image !== "object" || Object.keys(image).some(key => !["mimeType", "data", "name"].includes(key)) ||
         !imageMimeTypes.includes(image.mimeType) || typeof image.data !== "string" ||
@@ -60,6 +70,8 @@ export function imageInputError(images) {
         image.name !== undefined && (typeof image.name !== "string" || !image.name || image.name.length > 128 || /[\u0000-\u001f\u007f/\\]/u.test(image.name))) {
       return "Invalid image attachment.";
     }
+    encodedBytes += image.data.length;
+    if (encodedBytes > MAX_COMMAND_BYTES) return "Images exceed the command size limit.";
     let binary;
     try { binary = atob(image.data); } catch { return "Invalid image encoding."; }
     if (binary.length > MAX_IMAGE_BYTES || btoa(binary) !== image.data) return "Invalid image encoding or size.";
@@ -67,6 +79,12 @@ export function imageInputError(images) {
     if (!info || info.mimeType !== image.mimeType || !info.width || !info.height ||
         info.width > MAX_IMAGE_EDGE || info.height > MAX_IMAGE_EDGE) return "Unsupported image format or dimensions.";
   }
+}
+
+export function fitsImageCommand(command) {
+  // Smaller batches already fit by construction. Include the daemon envelope for larger ones.
+  return !command.attachments || command.attachments.length <= MAX_IMAGES ||
+    new TextEncoder().encode(JSON.stringify({ type: "command", command })).byteLength <= MAX_COMMAND_BYTES;
 }
 
 export function imageIdentity(images) {

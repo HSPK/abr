@@ -170,7 +170,7 @@ export class RegistryRenderer {
         id: session.id, generation: session.generation, historyUpdatedAt: session.historyUpdatedAt,
         title: safe(session.title || "Untitled session"),
         cwd: safe(session.cwd), projectAlias: session.projectAlias, path: readablePath(session.cwd), starred: Boolean(session.starred), status: status.label, statusTone: status.tone,
-        source: session.adapter === "extension" ? "SDK" : session.adapter === "process" ? "Process" : session.adapter,
+        source: session.adapter === "extension" ? "SDK" : sourceLabels[session.adapter],
         sourceLabel: sourceLabels[session.adapter], machineId: session.machineId,
         machineName: safe(machineName),
         model: safe(currentModelName(session)), tags: session.tags ?? [],

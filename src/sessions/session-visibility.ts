@@ -1,5 +1,9 @@
 import type { Session } from "../protocol.js";
 
+export function isNativeAdapter(adapter: Session["adapter"] | undefined) {
+  return adapter === "extension" || adapter === "claude" || adapter === "codex";
+}
+
 type InventorySession = Pick<Session, "id" | "machineId" | "adapter" | "pid" | "cwd" | "connected" | "nativeDirectory" | "processState">;
 
 export function isListedSession(session: InventorySession) {

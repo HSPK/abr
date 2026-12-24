@@ -30,6 +30,7 @@ interface ConversationDraft extends Destination, SessionTarget {
   text: string;
   hasText: boolean;
   busy: boolean;
+  launchSessionId?: string;
   error: string;
   uncertain: boolean;
 }
@@ -53,6 +54,14 @@ export function issueLaunchDraft({ machineId, cwd }: Destination, issueId: numbe
   const matches = Object.values(drafts).filter(d => d.issue?.issueId === issueId && d.machineId === machineId && d.cwd === cwd);
   return matches.find(d => d.busy || d.uncertain || d.error || d.issue?.direct) ?? (includeEdits ? matches[0] : undefined);
 }
+export function pendingIssueSessions() {
+  const pending = new Map<string, string>();
+  for (const draft of Object.values(drafts)) {
+    if (draft.issue && draft.busy && draft.launchSessionId)
+      pending.set(`${projectKey(draft.machineId, draft.cwd)}:${draft.issue.issueId}`, draft.launchSessionId);
+  }
+  return pending;
+}
 const defaults = new BoundedCache<string, DraftModel>(24, { maxWeight: 64 * 1024, weigh: estimatedBytes });
 export function rememberLaunchModel(machineId: string, settings?: SessionLaunchSettings, models?: ModelOption[]) {
   const id = settings?.defaultModel;
@@ -72,7 +81,7 @@ export function updateDraftControls(state: RuntimeState, input: InputComposer, i
   const available = !draft || !draft.uncertain && state.online && state.socketStatus.state === "connected" && state.inventory.machineById.get(draft.machineId)?.connected;
   state.canSend = Boolean(available && input.enabled && hasDraft && text.length <= 65536 && state.pendingCommands.size < MAX_PENDING_COMMANDS &&
     images.canSend && (valid ?? input.valid));
-  const previous = unwrap(view).controls, showCharacters = text.length >= 60000;
+  const previous = unwrap(view).controls, showCharacters = text.length >= 60000 && text.length <= 65536;
   const charactersLeft = showCharacters ? (65536 - text.length).toLocaleString() : "";
   if (previous.hasDraft !== hasDraft || previous.canSend !== state.canSend || previous.showCharacters !== showCharacters || previous.charactersLeft !== charactersLeft)
     setView("controls", { hasDraft, canSend: state.canSend, showCharacters, charactersLeft });
@@ -265,6 +274,8 @@ export class ConversationDrafts {
   private async launch(draft: ConversationDraft) {
     const { state, machineRequest, aliases } = this.context;
     const { id, machineId } = draft;
+    const nativeId = commandId(), sessionId = sessionKey(machineId, "extension", nativeId);
+    const issueId = draft.issue?.issueId;
     const current = () => drafts[id] === draft && state.authenticated;
     const prepared = this.prepared;
     const capabilities = prepared?.draft === draft && prepared.machineId === machineId && prepared.expires > performance.now()
@@ -281,7 +292,7 @@ export class ConversationDrafts {
     };
     let requested = false;
     batch(() => {
-      setDrafts(id, { busy: true, error: "" });
+      setDrafts(id, { busy: true, launchSessionId: sessionId, error: "" });
       if (activeDraft() !== draft) return;
       setView("composerPanel", "");
       if (draft.issue) setView("issueAgent", "status", "starting");
@@ -300,7 +311,7 @@ export class ConversationDrafts {
       const available = (draft.issue || draft.launcher || option?.available) ? option : caps.launchers?.find(item => item.available);
       if (!caps.background || !caps.available || !available?.available)
         throw new Error(caps.reason || option?.reason || "No background launcher is available on this machine.");
-      const launcher = available.id, nativeId = commandId();
+      const launcher = available.id;
       const path = draft.cwd.trim() || caps.root || "";
       const cwd = draft.issue ? draft.cwd : normalizeAbsolutePath(path) ?? (caps.root && normalizeAbsolutePath(`${caps.root}/${path}`));
       if (!cwd) throw new Error("Choose a project or enter an absolute working directory.");
@@ -318,7 +329,6 @@ export class ConversationDrafts {
       }
       if (!current() || state.signingOut || !state.online || !state.inventory.machineById.get(machineId)?.connected)
         throw new Error("Target changed. Nothing was started.");
-      const sessionId = sessionKey(machineId, "extension", nativeId);
       const key = projectKey(machineId, cwd);
       if (!draft.issue) {
         setView("creations", rows => [{ id: sessionId, machineId, cwd, projectAlias, draftId: id }, ...rows]);
@@ -329,7 +339,7 @@ export class ConversationDrafts {
       }
       requested = true;
       try {
-        const reply = await machineRequest(machineId, { operation: "session-open", id: nativeId, cwd, launcher,
+        const reply = await machineRequest(machineId, { operation: "session-open", id: nativeId, cwd, launcher, issueId,
           ...(caps.launchNames ? { names: { project, title } } : {}),
           ...(herdr ? { herdr } : { tmux: caps.settings?.tmux ?? { mode: "isolated" } }) });
         if (reply.operation !== "session-open" || reply.id !== nativeId || reply.nativeSessionId !== nativeId || reply.launcher !== launcher ||

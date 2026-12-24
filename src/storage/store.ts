@@ -11,6 +11,7 @@ import { compactPublicEvent, hasRecordedToolContent, mergeToolDetails, messageTe
 import { foldExcludedToolEvents } from "../history/tool-groups.js";
 import { navigationPreview } from "../protocol/navigation-protocol.js";
 import { responseIdentity } from "../../extensions/copilot/input.mjs";
+import { isNativeAdapter } from "../sessions/session-visibility.js";
 import { messageControlIdentity } from "../../extensions/copilot/message-controls.mjs";
 import { imageIdentity, MAX_PENDING_INPUT_BYTES } from "../../extensions/copilot/image-input.mjs";
 import { CommandConflictError, PendingInputError, MAX_REALTIME_BYTES, type RealtimeSnapshot, type MetadataChange, type CommandClaim, type ResultPage, type ResultWrite, type ResultWriteOutcome } from "./store-protocol.js";
@@ -25,7 +26,7 @@ import { readProject, type ProjectRead } from "../protocol/project-context.js";
 const LIFECYCLE_REPROJECT_TYPES = new Set(["session.shutdown", "bridge.detached", "session.title_changed"]);
 const LIFECYCLE_REPROJECT_SQL = [...LIFECYCLE_REPROJECT_TYPES].map((type) => `'${type}'`).join(",");
 const MACHINE_CONTACT_PERSIST_MS = 60000;
-export const RETAINED_TABLES = ["sessions", "machines", "commands", "connection_deliveries", "browser_sessions", "store_meta", "session_annotations", "session_read_markers", "message_pins", "favorites", "inventory_aliases", "project_colors", "projects"] as const;
+export const RETAINED_TABLES = ["sessions", "machines", "commands", "permission_claims", "connection_deliveries", "browser_sessions", "store_meta", "session_annotations", "session_read_markers", "message_pins", "favorites", "inventory_aliases", "project_colors", "projects"] as const;
 
 export function commandMetadata(command: Command | CommandMetadata): CommandMetadata {
   const { id, sessionId, generation, kind } = command;
@@ -48,6 +49,7 @@ function fingerprintParsedCommand(parsed: Command): string {
   ];
   if (parsed.kind === "prompt" && parsed.attachments?.length) identity.push(imageIdentity(parsed.attachments));
   if (parsed.kind === "prompt" && parsed.model) identity.push([parsed.model.id, parsed.model.effort, parsed.model.tier, parsed.model.effort === null]);
+  if (parsed.kind === "prompt" && parsed.literal) identity.push("literal");
   return createHash("sha256").update(JSON.stringify(identity)).digest("hex");
 }
 
@@ -140,6 +142,7 @@ export interface SyncOptions {
   excludeTools?: boolean;
 }
 export interface SyncPage {
+  preview?: import("../protocol/navigation-protocol.js").LivePreview;
   events: HistoryPage;
   users: UserMessagesPage;
   search?: HistoryPage;
@@ -350,6 +353,9 @@ export class BridgeStore {
       CREATE TABLE IF NOT EXISTS commands (
         id TEXT PRIMARY KEY, body TEXT NOT NULL, result TEXT NOT NULL, fingerprint TEXT NOT NULL DEFAULT ''
       );
+      CREATE TABLE IF NOT EXISTS permission_claims (
+        request_hash BLOB PRIMARY KEY, serial_hash BLOB UNIQUE
+      ) WITHOUT ROWID;
       CREATE INDEX IF NOT EXISTS commands_pending_payload ON commands(id,length(CAST(body AS BLOB)))
         WHERE json_extract(result,'$.status')='queued';
       DROP INDEX IF EXISTS commands_pending;
@@ -499,7 +505,7 @@ export class BridgeStore {
         const promoted = id === issue.leadSessionId && id !== priorLead;
         if (checked.has(id) || !promoted && prior?.sessionIds.includes(id)) continue;
         const session = this.getSession(id);
-        if (!session || session.adapter !== "extension" || projectKey(session.machineId, session.cwd) !== key) return undefined;
+        if (!session || !isNativeAdapter(session.adapter) || projectKey(session.machineId, session.cwd) !== key) return undefined;
         checked.add(id);
       }
     }
@@ -553,7 +559,7 @@ export class BridgeStore {
 
   setReadMarker(input: ReadMarkerMutation) {
     const session = this.getSession(input.sessionId);
-    if (session?.adapter !== "extension" || session.generation !== input.generation ||
+    if (!session || !isNativeAdapter(session.adapter) || session.generation !== input.generation ||
         (session.lastResponse?.id ?? null) !== input.responseId) return undefined;
     const row = this.statement("SELECT body FROM session_read_markers WHERE session_id=?").get(input.sessionId);
     const previous = row ? readMarkerSchema.parse(JSON.parse(String(row.body))) : { revision: 0, responseId: null, manualUnread: false };
@@ -618,7 +624,7 @@ export class BridgeStore {
 
   hasProject(machineId: string, cwd: string): boolean {
     const key = projectKey(machineId, cwd);
-    const rows = this.statement("SELECT json_extract(body, '$.cwd') AS cwd FROM sessions WHERE json_extract(body, '$.machineId')=? AND json_extract(body, '$.adapter')='extension'");
+    const rows = this.statement("SELECT json_extract(body, '$.cwd') AS cwd FROM sessions WHERE json_extract(body, '$.machineId')=? AND json_extract(body, '$.adapter') IN ('extension','claude','codex')");
     for (const row of rows.iterate(machineId)) {
       if (typeof row.cwd !== "string") throw new Error("Stored project path is invalid");
       if (projectKey(machineId, row.cwd) === key) return true;
@@ -1250,6 +1256,15 @@ export class BridgeStore {
   connectionDelivery(id: string): { fingerprint: string; receipt: ConnectionDelivery } | undefined {
     const row = this.statement("SELECT fingerprint,receipt FROM connection_deliveries WHERE id=?").get(id);
     return row ? { fingerprint: String(row.fingerprint), receipt: connectionDeliverySchema.parse(JSON.parse(String(row.receipt))) } : undefined;
+  }
+
+  // A Mod instance can reconnect under a new generation. Either identity is
+  // single-use; NULL serials keep UUID-only clients independent of one another.
+  claimPermission(sessionId: string, instance: string, requestId: string, serial?: number): boolean {
+    const digest = (value: string | number) => createHash("sha256")
+      .update(JSON.stringify([sessionId, instance.toLowerCase(), value])).digest();
+    return this.run("INSERT INTO permission_claims(request_hash,serial_hash) VALUES(?,?) ON CONFLICT DO NOTHING",
+      digest(requestId.toLowerCase()), serial === undefined ? null : digest(serial)).changes === 1;
   }
 
   claimConnectionDelivery(fingerprint: string, receipt: ConnectionDelivery, beforeCommit?: () => void): boolean {

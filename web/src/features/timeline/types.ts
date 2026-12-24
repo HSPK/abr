@@ -79,6 +79,7 @@ export interface UserPage extends HistorySource, Record<string, unknown> {
   scanBefore?: number;
 }
 export interface SyncPage extends HistorySource {
+  preview?: import("../../../../src/protocol/navigation-protocol.ts").LivePreview;
   events: TimelinePage;
   users: UserPage;
   highWatermark?: number;

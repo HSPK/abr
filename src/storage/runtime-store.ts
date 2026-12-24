@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { sessionSchema, sessionAnnotationsSchema, type Session, type Machine, type SessionAnnotations, type Command, type CommandResult } from "../protocol.js";
+import { isNativeAdapter } from "../sessions/session-visibility.js";
 import type { BrowserSession, StoreChange } from "./store.js";
 import type { ConnectionDelivery } from "../protocol/connection-delivery.js";
 import { MAX_REALTIME_BYTES, type RealtimeSnapshot } from "./store-protocol.js";
@@ -91,7 +92,7 @@ export class RuntimeStore {
   hasProject(machineId: string, cwd: string): boolean {
     const key = projectKey(machineId, cwd);
     for (const session of this.sessionCache.values()) {
-      if (session.machineId === machineId && session.adapter === "extension" && projectKey(machineId, session.cwd) === key) return true;
+      if (session.machineId === machineId && isNativeAdapter(session.adapter) && projectKey(machineId, session.cwd) === key) return true;
     }
     return false;
   }
@@ -231,6 +232,9 @@ export class RuntimeStore {
   /** Keep receipt-only callers off the queued-payload transfer path. */
   commandReceipt(id: string) { return this.persistence.call("commandReceipt", [id]); }
   claimCommand(command: Command, result: CommandResult) { return this.persistence.call("claimCommand", [command, result]); }
+  claimPermission(sessionId: string, instance: string, requestId: string, serial?: number) {
+    return this.persistence.call("claimPermission", [sessionId, instance, requestId, serial]);
+  }
   addCommand(command: Command, result: CommandResult) { return this.persistence.call("addCommand", [command, result]); }
   setResult(result: CommandResult) { return this.persistence.call("setResult", [result]); }
   markUnconfirmed(ids: ReadonlySet<string>, reason: string) { return this.persistence.call("markUnconfirmed", [[...ids], reason]); }

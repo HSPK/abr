@@ -20,10 +20,11 @@ if (publish) {
     throw new Error("Run npm run release:version before each formal deployment.");
   }
 }
-const files = run("git", "ls-files", "src", "extensions/copilot", "web/assets").split("\n")
+const files = run("git", "ls-files", "src", "extensions/copilot", "extensions/claude", "web/assets").split("\n")
   .filter(path => !path.startsWith("src/") || path.endsWith(".ts") && !path.endsWith(".d.ts"))
   .map(path => path.replace(/^src\/(.*)\.ts$/, "dist/$1.js"));
 const common = ["package.json", "package-lock.json", "docs/skills/erga/SKILL.md", "docs/session-context/AGENTS.md",
+  "docs/claude-code.md", "docs/codex.md",
   "web/manifest.webmanifest", "web/terminal-surface.html", "web/file-preview-surface.html", ...files];
 function pack(path, web) {
   run("tar", "-czf", path, ...common, ...web);

@@ -1,10 +1,11 @@
+import { isNativeAdapter } from "../../../../src/sessions/session-visibility.ts";
 import { BoundedCache, estimatedBytes } from "./state.ts";
 import type { TimelineController } from "./controller.ts";
 import type { MessageDetail } from "./types.ts";
 import type { Session } from "../../domain/model.ts";
 import { responseRevision } from "./bootstrap-data.ts";
 
-const binding = (session: Session) => JSON.stringify([session.id, session.adapter === "extension" ? null : session.generation]);
+const binding = (session: Session) => JSON.stringify([session.id, isNativeAdapter(session.adapter) ? null : session.generation]);
 const maximumEntry = 16 * 1024 * 1024;
 const lifetime = 60 * 60 * 1000;
 const capture = (timeline: TimelineController) => {
@@ -62,7 +63,7 @@ export class SessionCache {
     this.entries.delete(key);
     if (Date.now() - saved.at > lifetime) return false;
     timeline.historyEpoch = saved.historyEpoch;
-    timeline.sourcePending = saved.sourcePending || session.adapter === "extension" && saved.responseRevision !== responseRevision(session);
+    timeline.sourcePending = saved.sourcePending || isNativeAdapter(session.adapter) && saved.responseRevision !== responseRevision(session);
     timeline.sourceUnavailable = saved.sourceUnavailable;
     timeline.runningTurnBinding = saved.runningTurnBinding;
     timeline.window.restore(saved.events); timeline.live.restore(saved.live); timeline.users.restore(saved.users);

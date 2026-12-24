@@ -1,3 +1,4 @@
+import { isNativeAdapter } from "../../../../src/sessions/session-visibility.ts";
 import type { Session } from "../../domain/model.ts";
 import type { HistorySource, MessageDetail, TimelinePage, UserPage } from "./types.ts";
 
@@ -28,7 +29,7 @@ export function timelinePage(
     if (!validObject(entry) || typeof entry.sequence !== "number" || !Number.isSafeInteger(entry.sequence) ||
         entry.sequence <= previous || !validObject(entry.event) || entry.event.sessionId !== session.id ||
         !validObject(entry.event.data) || typeof entry.event.id !== "string" || typeof entry.event.type !== "string" ||
-        (session.adapter !== "extension" && entry.event.generation !== session.generation)) throw new Error("Invalid timeline event");
+        (!isNativeAdapter(session.adapter) && entry.event.generation !== session.generation)) throw new Error("Invalid timeline event");
     previous = entry.sequence;
     onEntry?.(entry);
   }
@@ -57,7 +58,7 @@ export function userPage(page: unknown, session: Session, epoch: string | null):
 export function messageDetail(result: MessageDetail | null, id: string, session: Session, epoch: string | null): MessageDetail & { sequence: number } {
   if (!result?.event || !validObject(result.event.data) || result.event.id !== id || result.event.sessionId !== session.id ||
       !Number.isSafeInteger(result.sequence) || result.sequence! <= 0 ||
-      session.adapter !== "extension" && result.event.generation !== session.generation) throw new Error("Invalid message detail response");
+      !isNativeAdapter(session.adapter) && result.event.generation !== session.generation) throw new Error("Invalid message detail response");
   historyEpoch(result, epoch);
   return { ...result, sequence: result.sequence! };
 }

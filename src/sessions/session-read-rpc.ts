@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isNativeAdapter } from "./session-visibility.js";
 import WebSocket from "ws";
 import type { Session, WireMessage } from "../protocol.js";
 import { interactionSnapshotSchema, type InteractionReadResult, type InteractionSnapshot } from "../protocol/interaction-protocol.js";
@@ -37,7 +38,7 @@ class SessionReadProxy<Q, T, R extends SnapshotResult> {
     if (this.closed) throw new HttpError(409, "Session reader is shutting down");
     if (this.callers >= 64) throw new HttpError(429, "Too many session readers");
     const current = this.session(target.id), binding = historyBinding(target);
-    if (!current?.connected || current.adapter !== "extension" || !this.options.supported(current, query) ||
+    if (!current?.connected || !isNativeAdapter(current.adapter) || !this.options.supported(current, query) ||
         historyBinding(current) !== binding) throw new HttpError(409, "Session binding changed or is unavailable");
     const socket = this.owner(current);
     if (!socket || socket.readyState !== WebSocket.OPEN) throw new HttpError(409, "The owning session is offline");

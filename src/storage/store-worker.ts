@@ -59,6 +59,7 @@ function execute(call: StoreCall, id: number): unknown {
       if (result.created) claims.set(id, call.args[0].id);
       return result;
     }
+    case "claimPermission": gate(); return db.claimPermission(...call.args);
     case "addCommand": return db.addCommand(...call.args);
     case "setResult": return db.setResult(...call.args);
     case "markUnconfirmed": db.markUnconfirmed(new Set(call.args[0]), call.args[1]); return;

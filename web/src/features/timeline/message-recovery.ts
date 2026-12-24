@@ -101,30 +101,34 @@ export class MessageRecovery {
     if (cached?.retryAt && cached.retryAt > Date.now()) this.wake(cached.retryAt);
     else this.read(id);
   }
-  load(item: TimelineItem) { this.read(item.event.id, item); }
+  load(item: TimelineItem, offset?: number) { this.read(item.event.id, item, offset); }
 
-  private read(id: string, item?: TimelineItem) {
+  private read(id: string, item?: TimelineItem, offset?: number) {
     const t = this.timeline;
     const activeView = item ? (t.visible || t.panelActive) : t.visible;
     if (!activeView || !t.session || t.sourcePending || t.pendingDetails.has(`event:${id}`)) return;
-    const version = t.version, generation = t.session.generation;
+    const version = t.version, generation = t.session.generation, epoch = t.historyEpoch;
+    if (offset !== undefined && (!epoch || !item || item.event.sessionId !== t.session.id ||
+        item.event.generation !== `native:${epoch}` || !Number.isSafeInteger(offset) || offset < 0)) return;
     const cached = t.fullEvents.peek(id);
     const recorded = !item && cached?.event && Number.isSafeInteger(cached.sequence) ? cached : undefined;
     const failures = cached?.failures ?? 0;
-    const current = () => Boolean(t.active(version) && t.session?.generation === generation &&
+    const current = () => Boolean(t.active(version) && t.session?.generation === generation && t.historyEpoch === epoch &&
       (item || t.session?.lastResponse?.id === id));
-    const loading = { loading: true, failures };
+    const loading = { ...(offset !== undefined ? cached : {}), loading: true, failures };
     t.fullEvents.set(id, loading);
     t.fullEventsVersion++;
     t.schedulePaint();
     t.queueDetail(`event:${id}`, async () => {
       try {
         if (!current()) return;
-        const offset = item ? `?sequence=${item.sequence}` : "";
-        const result = recorded ?? await t.request<MessageDetail>(t.path(`events/${encodeURIComponent(id)}${offset}`), { signal: t.signal() });
+        const params = item ? `?sequence=${item.sequence}${offset === undefined ? "" : `&offset=${offset}`}` : "";
+        const result = recorded ?? await t.request<MessageDetail>(t.path(`events/${encodeURIComponent(id)}${params}`), { signal: t.signal() });
         if (!current()) return;
         if (!result || !result.event || !validObject(result.event.data) || result.event.id !== id ||
             result.event.sessionId !== t.session!.id) throw new Error("Invalid message detail response");
+        if (offset !== undefined && (result.historyEpoch !== epoch || result.event.generation !== item!.event.generation ||
+            result.sequence !== item!.sequence || result.event.data.contentOffset !== offset)) throw new Error("Message segment changed");
         t.acceptSource(result);
         if (!item && (result.event.type !== "assistant.message" || result.event.data.agentId || result.event.data.parentToolCallId ||
             result.event.data.phase === "reasoning" || !Number.isSafeInteger(result.sequence) || result.sequence! <= 0)) {
@@ -135,6 +139,9 @@ export class MessageRecovery {
         }
         t.fullEvents.set(id, result);
         t.fullEventsVersion++;
+        if (offset !== undefined && t.list.mounted.has(item!.key)) {
+          t.paint(false, { key: item!.key, offset: 0, alignStart: true });
+        }
         if (!item) {
           if (t.window.entries.some(entry => entry.event.id === id)) { this.resolvedReply = id; return; }
           if (!t.visible || this.obsolete(result.sequence!) || !t.mainTail || !t.list.following || t.activeSequence !== null ||
@@ -152,6 +159,12 @@ export class MessageRecovery {
         }
       } catch (error) {
         if (!current() || cancelled(error)) return;
+        if (offset !== undefined && cached?.event) {
+          t.fullEvents.set(id, cached);
+          if (validObject(error) && error.code === "history_changed") t.handleSourceError(error);
+          else t.notify("Could not load this part. Select it again to retry.");
+          return;
+        }
         const missing = validObject(error) && (error.status === 404 || error.code === "history_missing");
         const lost = missingNativeReply(t.session);
         const retryAt = retryableMessageRead(error) && !lost ? Date.now() + Math.min(30000, 1000 * 2 ** Math.min(failures, 5)) : undefined;

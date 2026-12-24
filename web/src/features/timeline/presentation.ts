@@ -1,3 +1,4 @@
+import { isNativeAdapter } from "../../../../src/sessions/session-visibility.ts";
 import { activeTurnStart, assistantSpeakerHeader, attachRunProgress, currentTurnToolProgress, presentTimeline, type AgentRecord, type TimelineEntry, type TimelineItem } from "../../domain/model.ts";
 import type { TimelineController } from "./controller.ts";
 import type { ReadingAnchor, VirtualList } from "./virtual-list.ts";
@@ -110,7 +111,7 @@ export function publishAgentsSnapshot(
     });
     return;
   }
-  const merge = t.session.adapter === "extension";
+  const merge = isNativeAdapter(t.session.adapter);
   const sessionIdle = t.session.activity === "idle";
   const updatesKey = t.toolUpdates.size
     ? [...t.toolUpdates.values()].map(entry => `${entry.sequence}:${entry.event.id}`).join(",")
@@ -181,7 +182,7 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
   const entries = timelineEntries(this);
   const projectionEntries = this.visible ? entries : panelProjectionEntries(this, entries);
   const raw = this.publication.project(projectionEntries, {
-    mergeConnectionGenerations: this.session?.adapter === "extension",
+    mergeConnectionGenerations: isNativeAdapter(this.session?.adapter),
     sessionIdle: this.session?.activity === "idle",
     agents: this.agents,
   }, !this.visible);
@@ -191,6 +192,15 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
     return;
   }
   const projected = raw.map(item => this.decorate(item));
+  // Uncommitted stream text has no journal cursor, history link or cached row.
+  const preview = this.preview;
+  if (preview && this.mainTail && !this.sourceUnavailable && !this.sourcePending && this.session?.connected &&
+      preview.generation === this.session.generation && (preview.text || preview.tool)) {
+    const content = [preview.offset ? `…${preview.text}` : preview.text, preview.tool].filter(Boolean).join("\n\n");
+    projected.push({ key: `preview:${preview.id}`, revision: String(preview.revision), sequence: 0, messageText: content,
+      event: { id: preview.id, sessionId: this.session.id, generation: preview.generation, timestamp: preview.timestamp,
+        type: "assistant.message", data: { content, model: this.session.model } } });
+  }
   const outgoingWindow = this.mainTail ? undefined : { epoch: this.historyEpoch, newest: this.window.newest };
 
   let publishCount = projected.length;
@@ -243,7 +253,7 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
     const last = turnEntries.at(-1);
     // Native history identifies the journal by epoch, not by the extension's connection generation.
     const bound = last && (last.event.generation === session.generation ||
-      session.adapter === "extension" && this.historyEpoch && last.event.generation === `native:${this.historyEpoch}`);
+      isNativeAdapter(session.adapter) && this.historyEpoch && last.event.generation === `native:${this.historyEpoch}`);
     if (fresh && this.mainTail && local?.localCommandId && this.outbox.awaitingReply(local.localCommandId, session)) {
       awaitingLocal = local;
     } else if (!local && latestWindow && bound) {
@@ -281,7 +291,7 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
   if (data.bufferedUsers !== users) data.bufferedUsers = users;
   if (data.bufferBytes !== String(this.window.weight)) data.bufferBytes = String(this.window.weight);
   if (data.cachedPages !== String(this.historyPages.values.size)) data.cachedPages = String(this.historyPages.values.size);
-  const empty = this.sourceUnavailable ? "Copilot history unavailable."
+  const empty = this.sourceUnavailable ? (session?.adapter === "extension" ? "Copilot history unavailable." : "Native history unavailable.")
     : this.loading && !items.length ? "Loading conversation…" : this.session?.connected ? "" : "No conversation events recorded.";
   if (this.ui["history-empty"].textContent !== empty) this.ui["history-empty"].textContent = empty;
   this.projectionDirty = false;

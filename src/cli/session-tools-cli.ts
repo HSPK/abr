@@ -7,7 +7,8 @@ import { z } from "zod";
 import { commandMetadataSchema, commandSchema, resultSchema, sessionAnnotationsSchema, historyQuerySchema } from "../protocol.js";
 import { inspectionKindSchema } from "../protocol/session-inspection-protocol.js";
 import { interactionResponseSchema } from "../protocol/interaction-protocol.js";
-import { imageInfo, MAX_IMAGE_BYTES, MAX_IMAGES } from "../../extensions/copilot/image-input.mjs";
+import { inputSyntax, promptInput } from "../shared/session-input.js";
+import { imageCountLimit, imageInfo, MAX_COMMAND_BYTES, MAX_IMAGE_BYTES } from "../../extensions/copilot/image-input.mjs";
 import { selectSession } from "./session-cli.js";
 import { printReceipt } from "./cli-output.js";
 import { display, integer, type ClientFactory, type ClientOptions } from "./resource-cli.js";
@@ -47,17 +48,20 @@ export function registerSessionToolsCommands(group: Command, clientFor: ClientFa
     });
   }
   for (const kind of ["event", "tool"] as const) {
-    group.command(kind).description(kind === "event" ? "Read a native event in full" : "Read explicit tool-call details")
+    const detail = group.command(kind).description(kind === "event" ? "Read a native event or message segment" : "Read explicit tool-call details")
       .argument("<session>", "Session ID or unique match").argument("<id>", kind === "event" ? "Event ID" : "Tool call ID")
-      .option("--history-epoch <epoch>", "Expected native history epoch").option("--sequence <number>", "Exact event sequence", integer)
+      .option("--history-epoch <epoch>", "Expected native history epoch").option("--sequence <number>", "Exact event sequence", integer);
+    if (kind === "event") detail.option("--offset <number>", "Message offset from the previous segment (requires sequence and history epoch)", integer);
+    detail
       .option("--agent-id <id>", "Exact tool agent ID").option("--event-id <id>", "Disambiguating tool event ID")
       .option("--json", "Output JSON")
       .action(async (target: string, id: string, _options, command: Command) => {
-        const options = command.optsWithGlobals<ClientOptions & { historyEpoch?: string; sequence?: number; agentId?: string; eventId?: string }>();
+        const options = command.optsWithGlobals<ClientOptions & { historyEpoch?: string; sequence?: number; offset?: number; agentId?: string; eventId?: string }>();
         if (kind === "event" && (options.agentId !== undefined || options.eventId !== undefined) || kind === "tool" && options.sequence !== undefined) {
           throw new Error("Detail parameters must match the requested event/tool operation");
         }
-        const query = historyQuerySchema.parse(kind === "event" ? { operation: "event", eventId: id, sequence: options.sequence, historyEpoch: options.historyEpoch } :
+        const query = historyQuerySchema.parse(kind === "event" ? { operation: "event", eventId: id, sequence: options.sequence,
+          ...(options.offset !== undefined ? { offset: options.offset } : {}), historyEpoch: options.historyEpoch } :
           { operation: "tool-details", toolCallId: id, agentId: options.agentId, eventId: options.eventId, historyEpoch: options.historyEpoch });
         const client = await clientFor(options);
         display("Native detail", await client.readHistory(selectSession(await client.sessions(), target), query), options.json);
@@ -127,14 +131,19 @@ export function registerSessionToolsCommands(group: Command, clientFor: ClientFa
     });
   group.command("send-images").description("Send a prompt with local PNG/JPEG attachments")
     .argument("<session>", "Session ID or unique match").argument("<message>", "Prompt text (empty allowed with images)")
-    .requiredOption("--image <path...>", `Local PNG/JPEG files (up to ${MAX_IMAGES}, ${MAX_IMAGE_BYTES / 1024} KiB each)`)
+    .requiredOption("--image <path...>", `Local PNG/JPEG files (up to ${MAX_IMAGE_BYTES / 1024} KiB each)`)
     .addOption(new Option("--mode <mode>", "Delivery mode").choices(["immediate", "enqueue"]).default("immediate"))
     .option("--json", "Output JSON")
     .action(async (target: string, text: string, _options, command: Command) => {
       const options = command.optsWithGlobals<ClientOptions & { image: string[]; mode: "immediate" | "enqueue" }>();
-      if (options.image.length > MAX_IMAGES) throw new Error(`At most ${MAX_IMAGES} images are supported`);
-      if (text.trimStart().startsWith("/")) throw new Error("Image attachments apply only to prompts");
+      const client = await clientFor(options), session = selectSession(await client.sessions(), target);
+      const limit = imageCountLimit(session.adapter);
+      if (options.image.length > limit) throw new Error(`At most ${limit} images are supported`);
+      if (inputSyntax(session.adapter, text) === "slash") throw new Error("Image attachments apply only to prompts");
+      if (!session.connected || !session.capabilities.prompt || !session.capabilities.input?.images ||
+          !session.capabilities.input.modes.includes(options.mode)) throw new Error("Session does not advertise image prompts in this mode");
       const attachments = [];
+      let encodedBytes = 0;
       for (const path of options.image) {
         const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
         try {
@@ -147,15 +156,14 @@ export function registerSessionToolsCommands(group: Command, clientFor: ClientFa
             bytesRead += chunk.bytesRead;
           }
           if (bytesRead > MAX_IMAGE_BYTES) throw new Error("Image exceeds the attachment size limit");
+          encodedBytes += Math.ceil(bytesRead / 3) * 4;
+          if (encodedBytes > MAX_COMMAND_BYTES) throw new Error("Images exceed the command size limit");
           const data = bytes.subarray(0, bytesRead), info = imageInfo(data);
           if (!info || info.mimeType !== "image/png" && info.mimeType !== "image/jpeg") throw new Error("Image must be PNG or JPEG");
           attachments.push({ mimeType: info.mimeType, data: data.toString("base64"), name: basename(path) });
         } finally { await file.close(); }
       }
-      const client = await clientFor(options), session = selectSession(await client.sessions(), target);
-      if (!session.connected || !session.capabilities.prompt || !session.capabilities.input?.images ||
-          !session.capabilities.input.modes.includes(options.mode)) throw new Error("Session does not advertise image prompts in this mode");
       printReceipt(await client.submit(commandSchema.parse({ id: randomUUID(), sessionId: session.id, generation: session.generation,
-        kind: "prompt", text, mode: options.mode, attachments })), options.json);
+        kind: "prompt", ...promptInput(session.adapter, text), mode: options.mode, attachments })), options.json);
     });
 }

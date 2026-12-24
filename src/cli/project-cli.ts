@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { Option, type Command } from "commander";
 import { sessionKey } from "../protocol.js";
+import { isNativeAdapter } from "../sessions/session-visibility.js";
 import { projectKey, projectPath } from "../protocol/favorites.js";
 import { issueInfo, projectOverview, type ProjectRead } from "../protocol/project-context.js";
 import {
@@ -109,7 +110,7 @@ export function registerProjectCommands(program: Command, clientFor: ClientFacto
       const options = command.optsWithGlobals<Options>();
       const targets = new Map<string, ProjectTarget>();
       for (const { machineId, cwd, adapter } of await (await clientFor(options)).sessions()) {
-        if (adapter !== "extension" || options.machine !== undefined && machineId !== options.machine ||
+        if (!isNativeAdapter(adapter) || options.machine !== undefined && machineId !== options.machine ||
             options.cwd !== undefined && projectPath(cwd) !== projectPath(options.cwd)) continue;
         targets.set(projectKey(machineId, cwd), { machineId, cwd: projectPath(cwd) });
       }

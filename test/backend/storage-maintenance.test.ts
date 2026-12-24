@@ -9,6 +9,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BridgeStore } from "../../dist/storage/store.js";
+import { IssueLaunches } from "../../dist/http/issue-launches.js";
 import { compactStorage, migrateStorage } from "../../dist/storage/storage-maintenance.js";
 import { storageHome } from "../../dist/shared/config.js";
 import { commandResult, existingCommand } from "../../dist/sessions/commands.js";
@@ -78,6 +79,46 @@ function task(id: number, changes: Partial<ProjectIssue> = {}): ProjectIssue {
   return { id, title: `Task ${id}`, description: "", labels: [], status: "Todo", priority: "None",
     relations: [], sessionIds: [], activity: [], ...changes };
 }
+
+test("issue launches bind out-of-order registrations without a browser and ignore mismatched targets", async t => {
+  const store = new BridgeStore(":memory:", { history: false });
+  const launches = new IssueLaunches(store);
+  t.after(() => { launches.close(); store.close(); });
+  const base = makeSession();
+  const { machineId, cwd } = base;
+  const target = { machineId, cwd };
+  const plan = { ...emptyProjectPlan(), nextIssue: 3, issues: [task(1), task(2)] };
+  store.setProject({ ...store.getProject(target), plan });
+  const launch = (issue: number, id = randomUUID(), nativeSessionId = id) => {
+    const request = { operation: "session-open", launcher: "herdr", cwd, id } as const;
+    return launches.open(machineId, String(issue), request, async () => ({ ...request, nativeSessionId, attach: "herdr" }));
+  };
+  const register = (nativeSessionId: string, directory = cwd) => {
+    const id = `${machineId}:extension:${nativeSessionId}`;
+    store.putSession({ ...base, id, nativeSessionId, cwd: directory, connected: true });
+    return id;
+  };
+  const links = () => store.getProject(target).plan!.issues.map(item => item.sessionIds);
+  const first = randomUUID(), second = randomUUID();
+  await Promise.all([launch(1, first), launch(2, second)]);
+  await assert.rejects(launch(2, first), /already exists/);
+  const unrelated = randomUUID();
+  await assert.rejects(launch(1, unrelated, randomUUID()), /receipt did not match/);
+  register(unrelated);
+  const wrong = randomUUID();
+  await launch(1, wrong);
+  register(wrong, "/other");
+  assert.deepEqual(links(), [[], []]);
+  const b = register(second);
+  assert.deepEqual(links(), [[], [b]]);
+  const a = register(first);
+  assert.deepEqual(links(), [[a], [b]]);
+  const stopped = randomUUID();
+  await launch(1, stopped);
+  launches.close();
+  register(stopped);
+  assert.deepEqual(links(), [[a], [b]]);
+});
 
 test("launch links require a connected generation in the project and add one activity even on replay", t => {
   const store = new BridgeStore(":memory:", { history: false });
@@ -240,6 +281,7 @@ test("offline compaction drops duplicate bodies while preserving metadata, login
     legacy.addCommand(pending, commandResult(pending, "queued"));
     legacy.addCommand(settled, commandResult(settled, "accepted"));
     legacy.claimConnectionDelivery("a".repeat(64), connectionDelivery);
+    assert.ok(legacy.claimPermission(target.id, target.generation, pending.id, 1));
     legacy.addEvents(Array.from({ length: 32 }, (_, index) => ({
       id: randomUUID(), sessionId: target.id, generation: target.generation,
       type: index % 2 ? "assistant.message" : "terminal.snapshot", timestamp: new Date().toISOString(),
@@ -257,7 +299,7 @@ test("offline compaction drops duplicate bodies while preserving metadata, login
   for (const result of results) {
     assert.ok(result.afterBytes < result.beforeBytes / 4);
     assert.deepEqual(result.retainedRows, { sessions: 1, machines: 1, commands: 2, browser_sessions: 1, session_annotations: 1, session_read_markers: 1, connection_deliveries: 1, favorites: 2, inventory_aliases: 1,
-      project_colors: 1, projects: 1, message_pins: 1 });
+      project_colors: 1, projects: 1, message_pins: 1, permission_claims: 1 });
     const path = join(home, result.database);
     assert.equal((await stat(path)).mode & 0o777, 0o600);
     const current = new BridgeStore(path, { history: false });
@@ -274,6 +316,8 @@ test("offline compaction drops duplicate bodies while preserving metadata, login
     assert.equal(existingCommand(current, settled)?.status, "accepted");
     assert.equal(existingCommand(current, pending)?.status, "queued");
     assert.deepEqual(current.connectionDelivery(connectionDelivery.id), { fingerprint: "a".repeat(64), receipt: connectionDelivery });
+    assert.equal(current.claimPermission(target.id, target.generation, pending.id, 2), false);
+    assert.equal(current.claimPermission(target.id, target.generation, randomUUID(), 1), false);
     assert.throws(() => existingCommand(current, { ...settled, text: "different content" }), /different content/);
     current.close();
     const db = new DatabaseSync(path, { readOnly: true });

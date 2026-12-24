@@ -1,6 +1,6 @@
 import { releaseVersion, updateReply, updateRequest } from "./protocol/updates.js";
 import { z } from "zod";
-import { imageInputError, MAX_IMAGES, MAX_IMAGE_BYTES } from "../extensions/copilot/image-input.mjs";
+import { fitsImageCommand, imagePayloadError, MAX_IMAGES, MAX_IMAGE_BYTES } from "../extensions/copilot/image-input.mjs";
 import { MAX_HISTORY_IMAGE_TOTAL_BYTES } from "../extensions/copilot/message-images.mjs";
 import type { HistoryQuery } from "./history/history-source.js";
 import { interactionCommandFields, interactionReadRequestSchema, interactionReadResultSchema } from "./protocol/interaction-protocol.js";
@@ -43,7 +43,7 @@ export const sessionUserSchema = z.object({
 export const agentModeSchema = z.enum(["interactive", "plan", "autopilot"]);
 export type AgentMode = z.infer<typeof agentModeSchema>;
 export const sessionMetadataSchema = z.object({
-  pendingInteractions: z.number().int().min(0).max(64).optional(),
+  pendingInteractions: z.number().int().nonnegative().optional(),
   user: sessionUserSchema.optional(),
   agentMode: agentModeSchema.optional(),
   model: z.string().trim().min(1).max(512).optional(),
@@ -93,7 +93,7 @@ export const sessionSchema = z.object({
   nativeSessionId: z.string().min(1).max(256),
   machineId: z.string().min(1).max(128),
   generation: z.string().min(1).max(128),
-  adapter: z.enum(["extension", "tmux", "herdr", "process"]),
+  adapter: z.enum(["extension", "claude", "codex", "tmux", "herdr", "process"]),
   extensionVersion: extensionVersionSchema.optional(),
   title: z.string().max(512),
   cwd: z.string().max(4096),
@@ -131,14 +131,16 @@ const commandTargetSchema = z.object({
   sessionId: z.string().min(1).max(512),
   generation: z.string().min(1).max(128),
 });
-export const imageAttachmentsSchema = z.array(z.object({
+const imageList = z.array(z.object({
   mimeType: z.enum(["image/png", "image/jpeg"]),
   data: z.string().max(Math.ceil(MAX_IMAGE_BYTES / 3) * 4),
   name: z.string().min(1).max(128).optional(),
-}).strict()).min(1).max(MAX_IMAGES).refine(images => !imageInputError(images), "Invalid image attachments");
+}).strict()).min(1).refine(images => !imagePayloadError(images), "Invalid image attachments");
+export const imageAttachmentsSchema = imageList.max(MAX_IMAGES);
 export const commandSchema = z.discriminatedUnion("kind", [
   commandTargetSchema.extend({
-    kind: z.literal("prompt"), text: z.string().max(65536), mode: inputModeSchema.optional(), attachments: imageAttachmentsSchema.optional(),
+    kind: z.literal("prompt"), text: z.string().max(65536), literal: z.literal(true).optional(),
+    mode: inputModeSchema.optional(), attachments: imageList.optional(),
     model: z.object({ id: z.string().regex(/^[a-z0-9][a-z0-9._:/-]{0,255}$/i),
       effort: z.string().regex(/^[a-z0-9_-]{1,64}$/i).nullable().optional(),
       tier: z.enum(["default", "long_context"]).optional() }).strict().optional(),
@@ -151,7 +153,8 @@ export const commandSchema = z.discriminatedUnion("kind", [
     targetId: z.string().min(1).max(256), expected: z.string().regex(/^[a-f0-9]{64}$/),
     text: z.string().min(1).max(65536).optional(),
   }).strict().refine(value => value.action === "edit" ? Boolean(value.text?.trim()) : value.text === undefined, "Invalid message edit"),
-]).refine(command => command.kind !== "prompt" || Boolean(command.text.trim() || command.attachments?.length), "Prompt must contain text or images");
+]).refine(command => command.kind !== "prompt" || Boolean(command.text.trim() || command.attachments?.length), "Prompt must contain text or images")
+  .refine(command => command.kind !== "prompt" || fitsImageCommand(command), "Images exceed the command size limit");
 export const commandMetadataSchema = z.discriminatedUnion("kind", [
   commandTargetSchema.extend({ kind: z.literal("prompt"), mode: inputModeSchema.optional() }).strict(),
   commandTargetSchema.extend({ kind: z.literal("slash") }).strict(),
@@ -259,9 +262,11 @@ export const historyQuerySchema = z.discriminatedUnion("operation", [
       options.searchAfter === undefined && options.q === undefined), "Tail sync cannot include forward cursors or search"),
   }).strict(),
   z.object({ operation: z.literal("event"), historyEpoch: epochSchema.optional(), eventId: z.string().min(1).max(128),
-    sequence: sequenceSchema.min(1).optional() }).strict(),
+    sequence: sequenceSchema.min(1).optional(), offset: sequenceSchema.optional() }).strict()
+    .refine(query => query.offset === undefined || Boolean(query.sequence && query.historyEpoch),
+      "Message segments require sequence and historyEpoch"),
   z.object({ operation: z.literal("image"), historyEpoch: epochSchema.optional(), eventId: z.string().min(1).max(128),
-    sequence: sequenceSchema.min(1), index: z.number().int().min(0).max(15), before: sequenceSchema.optional(),
+    sequence: sequenceSchema.min(1), index: sequenceSchema, before: sequenceSchema.optional(),
     offset: sequenceSchema.max(MAX_HISTORY_IMAGE_TOTAL_BYTES - 1).optional() }).strict(),
   z.object({
     operation: z.literal("tool-details"), historyEpoch: epochSchema.optional(),
@@ -319,7 +324,7 @@ export const wireSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("session"), session: sessionSchema }),
   z.object({ type: z.literal("event"), event: eventSchema }),
   z.object({ type: z.literal("ack"), eventId: z.string() }),
-  z.object({ type: z.literal("command"), command: commandSchema }),
+  z.object({ type: z.literal("command"), command: commandSchema, stopDeadline: sequenceSchema.optional() }),
   z.object({ type: z.literal("result"), result: resultSchema }),
   z.object({ type: z.literal("result-ack"), commandIds: z.array(z.string().uuid()).max(32) }),
   z.object({ type: z.literal("heartbeat") }),

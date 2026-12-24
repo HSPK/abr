@@ -37,8 +37,11 @@ for (const width of [1440, 844, 390, 320]) {
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(cwd);
       await expect(page.locator("#workspace-copy-feedback")).toBeHidden();
       await expect(page.locator("#toast")).toBeHidden();
+      const id = new URL(page.url()).pathname.split("/")[2];
+      expect(id).toMatch(/^[\w-]{8}$/);
+      await expect(page.locator("#inspector-session-id")).toHaveText(id);
       await page.locator("#copy-session").click();
-      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(PAYMENTS);
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(id);
       await expect(page.locator("#session-copy-feedback")).toBeHidden();
       await expect(page.locator("#workspace-copy-feedback")).toBeHidden();
       await page.screenshot({ path: info.outputPath("inspector-copy-feedback.png"), fullPage: true });

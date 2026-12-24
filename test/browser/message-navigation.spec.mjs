@@ -88,6 +88,41 @@ test("desktop overview expands only the preview and its neighbors without moving
   await expect.poll(() => opacity(markers.first())).toBe(resting);
 });
 
+for (const touch of [false, true]) test.describe(`message ID on ${touch ? "touch" : "desktop"}`, () => {
+  if (touch) test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  test("Copy ID copies the exact short session and message sequence from the link", async ({ page, request, context }, info) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await login(page, request, 5);
+    const base = page.url();
+    const widths = [];
+    for (const [role, text] of [["user", "User request 0004"], ["assistant", "Response 0004"]]) {
+      const row = page.locator(`#events .event.${role}`).filter({ hasText: text });
+      const content = row.locator(".event-content, .markdown");
+      await content.scrollIntoViewIfNeeded();
+      if (touch) { await content.tap(); await content.tap(); }
+      else await content.click({ button: "right" });
+      const copy = page.getByRole("menuitem", { name: "Copy ID", exact: true });
+      await expect(copy).toBeVisible();
+      await expect(page.getByRole("menuitem", { name: "Create issue", exact: true })).toBeVisible();
+      widths.push((await page.getByRole("menu", { name: "Actions" }).boundingBox()).width);
+      await expectMenuSpacing(page.getByRole("menuitem", { name: /^(Copy message|Copy ID)$/ }));
+      if (role === "user") await page.screenshot({ path: info.outputPath("copy-id.png"), fullPage: true });
+      if (touch) await copy.tap();
+      else await copy.click();
+      await expect(copy).toBeHidden();
+      const id = await page.evaluate(() => navigator.clipboard.readText());
+      expect(id).toMatch(/^[\w-]{8}\/[1-9]\d*$/);
+      expect(`${new URL(base).origin}/s/${id}`).toBe(`${base}/${await row.getAttribute("data-sequence")}`);
+      const sequence = Number(id.split("/")[1]);
+      const detail = await page.request.get(`/api/sessions/${encodeURIComponent(PAYMENTS)}/events?after=${sequence - 1}&limit=1`);
+      const [entry] = (await detail.json()).events;
+      expect(entry.sequence).toBe(sequence);
+      expect(entry.event.data.content).toContain(text);
+    }
+    expect(widths[1]).toBeLessThan(widths[0]);
+  });
+});
+
 test("message links jump across history windows, reload and copy assistant targets", async ({ page, request, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await login(page, request, 700);
@@ -107,6 +142,9 @@ test("message links jump across history windows, reload and copy assistant targe
   await expect(active).toContainText("User request 0000");
   const reply = page.locator(".event.assistant").filter({ hasText: "Response 0000" }).first();
   const link = `${base}/${await reply.getAttribute("data-sequence")}`;
+  await reply.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Copy ID", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(link.split("/s/")[1]);
   await reply.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Copy link", exact: true }).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(link);

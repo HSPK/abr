@@ -67,6 +67,20 @@ for (const width of [1440, 390]) test(`isolated offline missing-directory sessio
   expect((await control(request, "commands")).commands).toHaveLength(0);
 });
 
+test("Copy session ID uses the target's URL token, which also finds it in search", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await login(page);
+  await card(page, DOCS).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Copy session ID", exact: true }).click();
+  const token = await page.evaluate(() => navigator.clipboard.readText());
+  expect(token).toMatch(/^[\w-]{8}$/);
+  await expect(card(page, PAYMENTS)).toHaveAttribute("aria-pressed", "true");
+  await page.locator("#session-search").fill(token);
+  await expect(card(page, PAYMENTS)).toHaveCount(0);
+  await card(page, DOCS).click();
+  await expect(page).toHaveURL(`/s/${token}`);
+});
+
 test("Info inspects the right-clicked session without retargeting the conversation or draft", async ({ page, request }, info) => {
   await control(request, "session", { id: DOCS, patch: { extensionVersion: "0.1.0" } });
   await login(page);
@@ -90,7 +104,8 @@ test("Info inspects the right-clicked session without retargeting the conversati
   await expect(page.locator("#session-inspector details,#session-inspector summary")).toHaveCount(0);
   await expect(page.locator("#inspector-session-title")).toHaveCSS("font-weight", "450");
   await page.locator("#copy-session").click();
-  await expect.poll(() => page.evaluate(() => window.__copiedInfo)).toBe(DOCS);
+  await expect(page.locator("#inspector-session-id")).toHaveText("mfTrtQP6");
+  await expect.poll(() => page.evaluate(() => window.__copiedInfo)).toBe("mfTrtQP6");
   await page.screenshot({ path: info.outputPath("session-info-desktop.png"), animations: "disabled" });
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Session actions", exact: true })).toBeFocused();

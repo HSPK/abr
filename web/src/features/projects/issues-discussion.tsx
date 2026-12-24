@@ -136,6 +136,7 @@ export function IssueSessions(props: { planning: PlanningProps; issue: ProjectIs
             options={options()} disabled={p.disabled || p.saving || pending() || creating()} onChange={id => { if (id) void link(id, "link"); }} />
         </Show>
         <Button class="button chip issue-add" aria-label={creating() ? "View starting session" : failed() ? "Review session launch" : "Start session"}
+          data-pending-session={creating() ? background()?.launchSessionId : undefined}
           title={props.dirty ? "Save the issue first" : background()?.error || undefined}
           disabled={launchDisabled()} onClick={() => launch("send")}>
           <Show when={creating()} fallback={<>

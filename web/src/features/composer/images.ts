@@ -1,7 +1,7 @@
 import { createStore, reconcile } from "solid-js/store";
 import { batch } from "solid-js";
 import type { Session } from "../../../../src/protocol.ts";
-import { binaryBytes, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_IMAGE_EDGE, type ImageAttachment } from "../../../../extensions/copilot/image-input.mjs";
+import { binaryBytes, imageCountLimit, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_IMAGE_EDGE, type ImageAttachment } from "../../../../extensions/copilot/image-input.mjs";
 import { draftKey, type SessionTarget } from "../../app/runtime-state.ts";
 import { commandId } from "../../shared/command-id.ts";
 import { transferImages } from "../../shared/image-transfer.ts";
@@ -118,6 +118,7 @@ export class ImageDrafts {
   private processing = false;
   private ready: boolean | undefined;
   private supported = false;
+  private limit = MAX_IMAGES;
   private pickerTarget: SessionTarget | null = null;
   constructor(private changed: () => void, private refresh: () => void, private notice: (message: string) => void,
     private dropped: (key: string, names: string[]) => void = () => {}) {
@@ -129,6 +130,7 @@ export class ImageDrafts {
   configure(session: Session | null, ready: boolean, local?: SessionTarget, modelId = session?.model) {
     const key = session ? draftKey(session) : local ? draftKey(local) : "";
     const supported = Boolean(local || session && supportsImages(session, modelId));
+    this.limit = imageCountLimit(session?.adapter);
     if (key === this.key && ready === this.ready && supported === this.supported && this.drafts.get(key) === this.publishedItems) return;
     if (key !== this.key) {
       this.notice("");
@@ -149,7 +151,7 @@ export class ImageDrafts {
   }
   private publish() {
     const items = this.drafts.get(this.key);
-    const full = (items?.length ?? 0) >= MAX_IMAGES;
+    const full = (items?.length ?? 0) >= this.limit;
     batch(() => {
       setImageView({
         binding: this.key,
@@ -157,7 +159,7 @@ export class ImageDrafts {
         enabled: Boolean(this.key && this.ready && this.supported && !this.processing && !full),
         busy: this.processing,
         hint: !this.supported ? "Image input is unavailable for this extension or model"
-          : full ? `Attach up to ${MAX_IMAGES} images`
+          : full ? `Attach up to ${this.limit} images`
           : this.processing ? "Processing image..."
           : !this.ready ? "Session is not ready for images"
           : undefined,
@@ -223,7 +225,7 @@ export class ImageDrafts {
     if (!this.supported) { this.notice("Image input is unavailable for this extension or model."); return; }
     if (!this.ready) { this.notice("Session is not ready for images right now."); return; }
     if (this.processing) { this.notice("Wait for the current image to finish processing."); return; }
-    if (files.length + (this.drafts.get(key)?.length ?? 0) > MAX_IMAGES) { this.notice(`Attach up to ${MAX_IMAGES} images.`); return; }
+    if (files.length + (this.drafts.get(key)?.length ?? 0) > this.limit) { this.notice(`Attach up to ${this.limit} images.`); return; }
     if (!this.drafts.has(key) && this.drafts.size >= 100) { this.notice("Too many image drafts."); return; }
     const epoch = this.epoch;
     const pending = files.map(file => {

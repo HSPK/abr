@@ -586,6 +586,9 @@ body.is-reordering-projects .project-sessions > .inventory-row-shell:not([data-d
 .modal .dialog-actions { --chip-hit-slop: 8px; padding: 12px 0 0; }
 .confirmation-dialog > p, .confirmation-dialog > .dialog-target, .confirmation-dialog > .dialog-actions, .confirmation-dialog > form { margin: 12px 16px; }
 .confirmation-dialog > p { font-size: var(--text-list); line-height: var(--leading-prose); }
+#interrupt-dialog { max-width: 272px; }
+#interrupt-dialog .dialog-actions > .button { height: var(--button-height); }
+#interrupt-dialog .button.primary { box-shadow: none; }
 .modal.session-close-dialog { width: min(360px, calc(100vw - 24px)); padding: 16px; gap: 12px; overflow-y: auto; overscroll-behavior: none; }
 .session-close-dialog .modal-heading { padding: 0; border: 0; }
 .session-close-summary { overflow-wrap: anywhere; }

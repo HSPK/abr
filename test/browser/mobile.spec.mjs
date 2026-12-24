@@ -22,6 +22,52 @@ async function login(page, content = "Retry strategy") {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
+test("mobile Stop waits for confirmation and preserves the draft", async ({ page, request }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page);
+  const stop = page.getByRole("button", { name: "Interrupt session" });
+  const dialog = page.getByRole("dialog", { name: "Stop current task?" });
+  const cancel = dialog.getByRole("button", { name: "Cancel" });
+  const confirm = dialog.getByRole("button", { name: "Stop", exact: true });
+  const draft = page.locator("#message");
+  await draft.fill("Keep this draft.");
+  await stop.tap();
+  await expect(cancel).toBeFocused();
+  await expect(confirm).toBeInViewport({ ratio: 1 });
+  const bounds = await dialog.getByRole("button").evaluateAll(buttons => buttons.map(button => {
+    const { top, bottom } = button.getBoundingClientRect();
+    return { top, bottom };
+  }));
+  expect(bounds[0]).toEqual(bounds[1]);
+  expect((await dialog.boundingBox()).width).toBeLessThan(300);
+  await page.screenshot({ path: info.outputPath("stop-confirmation.png"), fullPage: true, animations: "disabled" });
+  await cancel.tap();
+  await expect(dialog).toBeHidden();
+  await expect(draft).toHaveValue("Keep this draft.");
+  await stop.tap();
+  await expect(dialog).toBeVisible();
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+  await confirm.tap();
+  await expect(dialog).toBeHidden();
+  await expect.poll(async () => (await control(request, "commands")).commands).toEqual([
+    expect.objectContaining({ kind: "interrupt", sessionId: PAYMENTS, generation: "generation-1" }),
+  ]);
+  await expect(draft).toHaveValue("Keep this draft.");
+});
+
+test("mobile Stop dismisses stale confirmations when the task ends or the generation changes", async ({ page, request }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await login(page);
+  const dialog = page.getByRole("dialog", { name: "Stop current task?" });
+  for (const patch of [{ generation: "generation-2" }, { activity: "idle" }]) {
+    await page.locator("#interrupt").tap();
+    await expect(dialog).toBeVisible();
+    await control(request, "session", { id: PAYMENTS, patch });
+    await expect(dialog).toBeHidden();
+  }
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+});
+
 test("mobile retains touch navigation, an inset composer and message markers", async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await login(page);

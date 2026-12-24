@@ -1,5 +1,6 @@
 import { sourceLabels, sessionStatus, sessionUserLabel } from "../domain/model.ts";
 import type { UIElements } from "../shared/dom.ts";
+import { shortId } from "../shared/short-id.ts";
 import type { RuntimeState } from "./runtime-state.ts";
 import type { WorkspaceLayout } from "./workspace.ts";
 import { setView, openDialog, dialogOpen, onDialogClose } from "./state.ts";
@@ -79,7 +80,7 @@ export function createInspectorController(context: InspectorControllerContext) {
 
   function copyField(field: "workspace" | "session" | "launch", attach?: string) {
     const session = inspectedSession();
-    const value = field === "session" ? inspectedId : field === "launch" ? attach : session?.cwd;
+    const value = field === "session" ? inspectedId && shortId(inspectedId) : field === "launch" ? attach : session?.cwd;
     const feedback = `${field}-copy-feedback`;
     if (!value) {
       notice(feedback, field === "session" ? "No session is selected." : "Workspace path is unavailable.");

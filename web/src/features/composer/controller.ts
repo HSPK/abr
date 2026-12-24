@@ -1,12 +1,13 @@
 import { promptSyntaxError, visibleSlashCommands } from "../../../../extensions/copilot/input.mjs";
 import type { Session } from "../../../../src/protocol.ts";
+import { inputSyntax } from "../../../../src/shared/session-input.ts";
 import type { UIElements } from "../../shared/dom.ts";
 
 export type InputMode = "auto" | "enqueue" | "immediate";
 export type InputCapabilities = NonNullable<Session["capabilities"]["input"]>;
 export interface InputCommand { name: string; description: string; usage?: string; arguments?: boolean }
 export interface InputModeOption { value: InputMode; label: string; description?: string }
-export interface InputSettings { modes: InputModeOption[]; commands: InputCommand[]; defaultMode?: InputMode; hint?: string }
+export interface InputSettings { adapter?: Session["adapter"]; modes: InputModeOption[]; commands: InputCommand[]; defaultMode?: InputMode; hint?: string }
 interface InputSession { adapter?: Session["adapter"]; capabilities: { input?: InputCapabilities } }
 interface InputView { suggestions(commands: InputCommand[]): void }
 interface CommandMatches { name: string; exact: boolean; items: InputCommand[] }
@@ -73,24 +74,25 @@ function proseError(text: string, previous?: Draft) {
   }
 }
 
-function parseDraft(text: string, commands: InputCommand[], previous?: Draft): Draft {
+function parseDraft(text: string, adapter: Session["adapter"], commands: InputCommand[], previous?: Draft): Draft {
   const body = text.trimStart();
+  const syntax = inputSyntax(adapter, body);
   // Oversized drafts show a length error, but still need suggestions. Keep
   // one more character than the 64 allowed so truncation cannot fake a match.
-  const prefix = body.startsWith("/") ? slashPrefix.exec(text.length > 4096 ? body.slice(0, 66) : body) : null;
+  const prefix = syntax === "slash" ? slashPrefix.exec(text.length > 4096 ? body.slice(0, 66) : body) : null;
   const name = prefix?.[1].toLowerCase() ?? null;
   const hasSpace = prefix !== null && prefix[0].length < body.length;
   const matches = name === null ? undefined : matchCommands(name, commands, previous?.matches);
   return {
     text, name, hasSpace, matches,
     incomplete: !!matches && (!name || (!hasSpace && !matches.exact && matches.items.length > 0)),
-    syntaxError: name === null ? proseError(body, previous) : undefined,
+    syntaxError: syntax === "copilot" ? proseError(body, previous) : undefined,
   };
 }
 
 export const inputModes: Record<InputMode, InputModeOption> = {
   auto: { value: "auto", label: "Auto", description: "Use the extension's compatibility mode. Update older extensions for CLI-style sending." },
-  enqueue: { value: "enqueue", label: "Queue next", description: "Explicitly queue this input in Copilot." },
+  enqueue: { value: "enqueue", label: "Queue next", description: "Queue this input for the next turn." },
   immediate: { value: "immediate", label: "Send now", description: "Start an idle session or steer active work, without cancelling it." },
 };
 
@@ -101,6 +103,7 @@ export function inputOptions(session?: InputSession): InputSettings {
   const nativeSending = modes.includes("immediate");
   const presentedModes = nativeSending ? (["immediate", "enqueue"] as const).filter((mode) => modes.includes(mode)) : modes;
   return {
+    adapter: session?.adapter ?? "extension",
     modes: presentedModes.map((mode) => legacy ? { ...inputModes[mode], label: "Legacy send" } : inputModes[mode]),
     defaultMode: nativeSending ? "immediate" : input?.defaultMode ?? "auto",
     commands: visibleSlashCommands(input?.slashCommands ?? []).map((command) => ({ ...command, arguments: Boolean(command.usage?.includes(" ")) })),
@@ -114,6 +117,7 @@ export class InputComposer {
   declare onChange: ComposerOptions["onChange"];
   declare onResize: () => void;
   declare key: string | null;
+  private adapter: Session["adapter"] = "extension";
   declare modes: InputModeOption[];
   declare commands: InputCommand[];
   declare items: InputCommand[];
@@ -186,12 +190,13 @@ export class InputComposer {
     document.addEventListener("abr:layout", () => this.position());
   }
 
-  configure(key: string, { modes, commands, defaultMode = "auto", hint = "" }: InputSettings, preferredMode?: InputMode) {
+  configure(key: string, { adapter = "extension", modes, commands, defaultMode = "auto", hint = "" }: InputSettings, preferredMode?: InputMode) {
     const previous = key === this.key ? this.mode : preferredMode ?? defaultMode;
-    const signature = JSON.stringify([key, modes, commands, previous, hint]);
+    const signature = JSON.stringify([key, adapter, modes, commands, previous, hint]);
     if (signature === this.signature) return;
     this.signature = signature;
     this.key = key;
+    this.adapter = adapter;
     this.modes = modes;
     this.defaultMode = defaultMode;
     this.commands = commands;
@@ -213,7 +218,7 @@ export class InputComposer {
   private parsed?: Draft;
   private get draft() {
     const text = this.ui.message.value;
-    if (this.parsed?.text !== text) this.parsed = parseDraft(text, this.commands, this.parsed);
+    if (this.parsed?.text !== text) this.parsed = parseDraft(text, this.adapter, this.commands, this.parsed);
     return this.parsed;
   }
 
@@ -227,9 +232,13 @@ export class InputComposer {
   get error() { return this.errorFor(this.draft); }
 
   private errorFor({ text, name, syntaxError, incomplete, matches }: Draft) {
+    if (text.length > 65536) return "Message exceeds 65,536 characters. Shorten it before sending.";
     if (name === null) return syntaxError ||
       (this.modes.some((mode) => mode.value === this.mode) ? "" : "This mode is unavailable. Choose another input mode.");
     if (text.length > 4096) return "Slash commands must be at most 4,096 characters.";
+    if (this.adapter !== "extension" && !matches?.exact && !matches?.items.length) {
+      return "Command not available remotely. Start with \\/ to send a literal slash.";
+    }
     if (!incomplete && !matches?.exact) return `/${name.slice(0, 64)} is not available remotely. Use the local Copilot terminal.`;
     return "";
   }

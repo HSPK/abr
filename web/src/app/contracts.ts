@@ -21,6 +21,7 @@ export interface ApplicationActions {
   conversations: import("../features/sessions/conversation-drafts.ts").ConversationDrafts;
   issueAgent: ReturnType<typeof import("./issue-agent.ts").createIssueAgent>;
   messageControls: import("../features/messages/controller.ts").MessageControls;
+  interrupt(target: import("./runtime-state.ts").SessionTarget): Promise<void>;
   aliases: import("../features/sessions/inventory-aliases.tsx").InventoryAliases;
   notify(message: string): void;
   pwa: import("../features/pwa/platform.ts").BrowserPwa;
@@ -40,7 +41,7 @@ export interface ApplicationActions {
   markSessionRead(target: { id: string; generation: string }, automatic?: boolean): void;
   browseMachine(id: string): void;
   setMachineStatus(status: string | undefined): void;
-  machineRequest(id: string, query: WorkspaceQuery, signal?: AbortSignal): Promise<WorkspaceReply>;
+  machineRequest(id: string, query: WorkspaceQuery & { issueId?: number | undefined }, signal?: AbortSignal): Promise<WorkspaceReply>;
   machineModelSource(id: string): ReturnType<typeof machineModelSource>;
   machineModels(source: ReturnType<typeof machineModelSource>["source"], cached: ModelOption[], signal: AbortSignal): Promise<ModelOption[]>;
   showSessions(): void;

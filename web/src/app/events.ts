@@ -3,7 +3,7 @@ import { issueAgentOpen, pendingIssueWindow, view, setView } from "./state.ts";
 import { projectKey } from "../../../src/protocol/favorites.ts";
 import { focusNavigationTrigger } from "./sidebar-preview.ts";
 import { bindSidebarGesture } from "./sidebar-gesture.ts";
-import type { RuntimeState, ComposerCommand } from "./runtime-state.ts";
+import type { RuntimeState } from "./runtime-state.ts";
 import type { UIElements } from "../shared/dom.ts";
 import type { InputComposer } from "../features/composer/controller.ts";
 import type { WorkspaceLayout } from "./workspace.ts";
@@ -30,7 +30,7 @@ interface EventContext {
   requestSync: (change?: SyncChange, delay?: number) => void;
   setSidebar: (open: boolean) => void;
   showSessions: () => void;
-  sendCommand: (kind: ComposerCommand["kind"]) => Promise<void>;
+  sendPrompt: () => Promise<void>;
   connection: (message: string) => void;
   onPresence: (visible: boolean) => void;
   restoreSession: () => Promise<void>;
@@ -39,7 +39,7 @@ interface EventContext {
 }
 
 export function bindEvents(context: EventContext) {
-  const { state, ui, input, layout, timeline, browserConnection, mobile, controls, renderSessions, renderMachines, signIn, signOut, requestSync, setSidebar, showSessions, sendCommand, connection, restoreSession } = context;
+  const { state, ui, input, layout, timeline, browserConnection, mobile, controls, renderSessions, renderMachines, signIn, signOut, requestSync, setSidebar, showSessions, sendPrompt, connection, restoreSession } = context;
   let themeRevision = 0;
   let activationFrame: number | null = null;
   let wasSuspended = document.visibilityState !== "visible";
@@ -192,7 +192,7 @@ export function bindEvents(context: EventContext) {
     if (!state.canSend) { input.update(); return; }
     // Send disappears as soon as submission starts. Keep focus in the active editor.
     ui.message.focus({ preventScroll: true });
-    void sendCommand("prompt");
+    void sendPrompt();
   });
   ui.message.addEventListener("keydown", (event) => {
     if (event.defaultPrevented) return;
@@ -200,9 +200,6 @@ export function bindEvents(context: EventContext) {
       event.preventDefault();
       if (!event.repeat && state.canSend) ui["message-form"].requestSubmit();
     }
-  });
-  ui.interrupt.addEventListener("click", () => {
-    if (!ui.interrupt.hidden && !ui.interrupt.disabled) void sendCommand("interrupt");
   });
   ui.app.addEventListener("click", (event) => {
     if (!(event.target instanceof Element)) return;

@@ -42,7 +42,7 @@ export interface RendererOptions {
   onToolOpen?: (entry: TimelineItem, force?: boolean) => void;
   onToolRead?: (entry: TimelineItem, force?: boolean) => void;
   onToolClose?: () => void;
-  onMessageRetry?: (entry: TimelineItem) => void;
+  onMessageRetry?: (entry: TimelineItem, offset?: number) => void;
   onDismissUnconfirmed?: (commandId: string) => void;
   onRetryDelivery?: (commandId: string, delivery: "rejected" | "unconfirmed") => void;
 }
@@ -154,7 +154,9 @@ export function createRenderer({ onAgentOpen, onToolOpen, onToolRead, onToolClos
     for (const pre of fragment.querySelectorAll("pre")) {
       const wrapper = node("div", "code-block");
       pre.replaceWith(wrapper);
-      const toolbar = <div class="code-toolbar"><span>Code</span><CopyButton class="copy-button" text label="Copy code" value={() => safe(pre.textContent)} /></div>;
+      const toolbar = <div class="code-toolbar"><span>Code</span>
+        <CopyButton class="copy-button" text label="Copy code" copiedLabel="Copied" value={() => safe(pre.textContent)} />
+      </div>;
       if (toolbar instanceof HTMLElement) wrapper.append(toolbar, pre);
     }
     for (const table of fragment.querySelectorAll("table")) {
@@ -287,8 +289,25 @@ export function createRenderer({ onAgentOpen, onToolOpen, onToolRead, onToolClos
         {input => <Notice entry={props.entry} input={input()} />}
       </Show>}><InlineMessageEditor controller={controls()!} formId={formId} /></Show>
       <Show when={controls()?.view.error}>{error => <p class="notice danger inline-message-error" role="alert">{error()}</p>}</Show>
-      <Show when={readState()}>{state => <><p class="field-help message-load-note" data-state={state().state}>{state().message}</p>
-        <Show when={state().retry && onMessageRetry}><button type="button" class="button text-button compact message-detail-retry" onClick={() => onMessageRetry?.(props.entry)}>Retry message</button></Show></>}</Show>
+      <Show when={props.entry.event.data.imageNotice}>{notice =>
+        <p class="field-help message-load-note" role="status">{notice()}</p>
+      }</Show>
+      <Show when={props.entry.messageDetailLoaded && (props.entry.event.data.previousContentOffset !== undefined ||
+        props.entry.event.data.nextContentOffset !== undefined)} fallback={
+        <Show when={readState()}>{state => <><p class="field-help message-load-note" data-state={state().state}>{state().message}</p>
+          <Show when={state().retry && onMessageRetry}><button type="button" class="button text-button compact message-detail-retry" onClick={() => onMessageRetry?.(props.entry)}>Retry message</button></Show></>}</Show>
+      }>
+        <div class="message-load-note field-help">
+          <Show when={props.entry.event.data.previousContentOffset !== undefined}>
+            <Button class="button text-button compact" onClick={() => onMessageRetry?.(props.entry, props.entry.event.data.previousContentOffset)}>Previous part</Button>
+          </Show>
+          <span>{((props.entry.event.data.contentOffset ?? 0) + 1).toLocaleString()}–{(props.entry.event.data.nextContentOffset ??
+            props.entry.event.data.fullContentLength)?.toLocaleString()} of {props.entry.event.data.fullContentLength?.toLocaleString()}</span>
+          <Show when={props.entry.event.data.nextContentOffset !== undefined}>
+            <Button class="button text-button compact" onClick={() => onMessageRetry?.(props.entry, props.entry.event.data.nextContentOffset)}>Next part</Button>
+          </Show>
+        </div>
+      </Show>
     </article>;
   }
   function openToolDialog(item: TimelineItem, opener?: HTMLElement | null, originKey = item.key) {

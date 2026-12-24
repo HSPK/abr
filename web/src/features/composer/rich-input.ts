@@ -156,10 +156,6 @@ export class RichInput {
       }
       for (const image of items) if (!previousById.has(image.id) && !value.includes(image.token)) {
         const token = image.token;
-        if (value.length - (selectionEnd - caret) + token.length > 65536) {
-          queueMicrotask(() => { this.images.remove(image.id); });
-          continue;
-        }
         value = value.slice(0, caret) + token + value.slice(selectionEnd);
         caret += token.length;
         selectionEnd = caret;
@@ -364,7 +360,6 @@ export class RichInput {
     const edit: Edit = { present: new Set(), caret: selection?.isCollapsed ? selection.anchorNode : null };
     if (selection && edit.caret instanceof Element) edit.boundaryOffset = selection.anchorOffset;
     const value = this.text(this.editor, edit);
-    if (value.length > 65536) { this.render(this.lastValue); return; }
     // Reuse this prefix across selectionchange and key events until the next DOM mutation.
     this.mutations.takeRecords();
     this.lastEdit = edit.caretBase === undefined ? undefined : edit;
@@ -411,7 +406,6 @@ export class RichInput {
     return true;
   }
   private insertText(text: string, range?: Range) {
-    if (this.getValue().length - (this.input.selectionEnd - this.input.selectionStart) + text.length > 65536) return;
     if (!range || document.activeElement !== this.editor) {
       this.editor.focus();
       this.place(this.input.selectionStart, this.input.selectionEnd);

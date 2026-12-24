@@ -567,6 +567,18 @@ async function reset(options = {}) {
       event(PAYMENTS, "user.message", `User request ${turn}`);
       for (let i = 0; i < 350; i++) event(PAYMENTS, "assistant.message", `Turn ${turn} detail ${i}`);
     }
+  } else if (options.adjacentReplies) {
+    for (let i = 0; i < 45; i++) event(PAYMENTS, "assistant.message", `Earlier message ${i}`);
+    for (const [turn, calls] of [16, 18].entries()) {
+      const time = seconds => new Date(Date.UTC(2026, 0, 1, 3, 8 + 3 * turn, seconds)).toISOString();
+      event(PAYMENTS, "user.message", `Request ${turn + 1}\nPlease make the updated menu more compact.`, {}, time(0));
+      for (let i = 0; i < calls; i++) {
+        const toolCallId = `turn-${turn}-${i}`;
+        event(PAYMENTS, "tool.execution_start", undefined, { toolCallId, toolName: "view" }, time(i * 2 + 1));
+        event(PAYMENTS, "tool.execution_complete", undefined, { toolCallId, success: true }, time(i * 2 + 2));
+      }
+      if (turn === 0) event(PAYMENTS, "assistant.message", "First reply. **Copy ID** now uses the short message identifier, matching the link.", { phase: "final_answer" }, time(84));
+    }
   } else if (options.speakerLayout) {
     event(PAYMENTS, "user.message", "Inspect this tool-first turn.");
     for (let index = 0; index < 14; index++) {

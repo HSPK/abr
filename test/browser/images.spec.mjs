@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE } from "./fixtures.mjs";
 import { INPUT_CAPABILITIES } from "./fixtures.mjs";
 import { imageInfo } from "../../extensions/copilot/image-input.mjs";
 import { imageToken, MAX_HISTORY_IMAGE_BYTES } from "../../extensions/copilot/message-images.mjs";
@@ -305,6 +305,35 @@ test("model controls preserve image drafts and a new generation does not inherit
   await control(request, "session", { id: PAYMENTS, patch: { generation: "next-generation" } });
   await expect(page.locator("#message-rich .rich-image")).toHaveCount(0);
   await expect(page.locator("#message")).toHaveValue("My caption");
+});
+
+test("Codex displays and queues a seventeenth image without truncating the batch", async ({ page, request }) => {
+  await setup(page, request);
+  const id = `${MACHINE}:codex:payments`;
+  await control(request, "session", { id: PAYMENTS, patch: { id, adapter: "codex", title: "Codex pictures" } });
+  await page.locator(`.session-card[data-session-id="${id}"]`).click();
+  const buffer = await png(page, 42);
+  const attachments = Array.from({ length: 17 }, (_, i) => ({
+    type: "blob", displayName: `${i}.png`, mimeType: "image/png", data: buffer.toString("base64"),
+  }));
+  await control(request, "events", { id, type: "user.message", data: {
+    content: attachments.map(image => imageToken(image.displayName)).join(""), attachments,
+  } });
+  const pictures = page.locator("#events .message-picture img");
+  await expect(pictures).toHaveCount(17);
+  await expect(pictures.nth(16)).toHaveJSProperty("naturalWidth", 42);
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Add images", exact: true }).click();
+  await (await chooser).setFiles(attachments.map(({ displayName, mimeType }) => ({ name: displayName, mimeType, buffer })));
+  await expect(page.locator("#message-rich .rich-image")).toHaveCount(17);
+  await expect(page.locator("#message-rich [data-preparing]")).toHaveCount(0);
+  await page.locator("#input-mode").click();
+  await page.locator("#message-rich").press("Enter");
+  await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
+  const [sent] = (await control(request, "commands")).commands;
+  expect(sent).toMatchObject({ sessionId: id, kind: "prompt", mode: "enqueue" });
+  expect(sent.attachments).toHaveLength(17);
+  expect(sent.attachments[16].name).toMatch(/^16-/);
 });
 
 test("ten photographic images exceeding the history chunk size preview and send together", async ({ page, request }) => {

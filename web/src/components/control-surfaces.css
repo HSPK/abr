@@ -23,7 +23,6 @@
 }
 [data-folding] { overflow: clip; }
 .fold-body[inert]:not([data-folding]) { display: none; }
-.virtual-rows:has(> .fold-exit) { position: relative; }
 .fold-exit { position: absolute; inset: 0; overflow: clip; pointer-events: none; }
 .fold-exit > div { position: absolute; inset-inline: 0; }
 .fold-exit > div > * { transform: none !important; }
@@ -83,6 +82,7 @@
   min-width: min(184px, calc(100vw - 16px));
   max-height: min(var(--kb-popper-content-available-height, 100dvh), calc(var(--viewport-height, 100dvh) - 16px));
   overflow: auto; overscroll-behavior: none;
+  &.message-actions-menu { width: max-content; min-width: 0; }
 }
 /* Separate painted highlights, not hit targets. State backgrounds must keep the clip. */
 .context-item, .select-control-option, .menu-row {

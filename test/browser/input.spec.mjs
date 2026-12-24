@@ -457,6 +457,27 @@ test("scheduling commands preserve arguments and never inherit Queue or become p
   }
 });
 
+test("oversized clipboard input stays editable and never sends a truncated prompt", async ({ page, request, context }) => {
+  await control(request, "reset");
+  await login(page);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const input = page.locator("#message");
+  const draft = "x".repeat(65536) + "Z";
+  await page.evaluate(text => navigator.clipboard.writeText(text), draft);
+  await input.press("Control+v");
+  await expect(input).toHaveValue(draft);
+  await expect(page.locator("#input-help")).toContainText("65,536");
+  await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");
+  await input.press("Enter");
+  expect((await control(request, "commands")).commands).toHaveLength(0);
+  await input.press("Control+Home");
+  await input.press("Delete");
+  await expect(input).toHaveValue(draft.slice(1));
+  await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "true");
+  await input.press("Enter");
+  await expect.poll(async () => (await control(request, "commands")).commands[0]?.text).toBe(draft.slice(1));
+});
+
 test("unsupported slash commands are never sent as prompts and IME Enter does not submit", async ({ page, request }) => {
   await control(request, "reset");
   await login(page);

@@ -445,6 +445,23 @@ test("image prompts validate bounded local PNG/JPEG data before one-shot SDK del
   assert.equal(query.text, ""); assert.equal(query.mode, "enqueue");
   assert.deepEqual(query.attachments, [{ mimeType: "image/png", data: png, name: "test.png" }]);
   assert.match(await f.cli("session", "send-images", f.session.nativeSessionId, "Explain", "--image", ...Array(10).fill(image)), /Delivery[\s\S]*accepted/);
+  const codex: Session = { ...f.session, adapter: "codex", id: `${f.machineId}:codex:${f.session.nativeSessionId}` };
+  f.sessions.push(codex);
+  await f.cli("session", "send-images", codex.id, "", "--image", ...Array(17).fill(image));
+  const batch = f.commands.at(-1);
+  assert.ok(batch?.kind === "prompt" && batch.attachments?.length === 17);
+  assert.equal(batch.attachments[16]?.data, png);
+  for (const text of ["", "/tmp/example.png compare with @src/app.ts"]) {
+    await f.cli("session", "send-images", codex.id, text, "--image", image, "--mode", "enqueue");
+    const sent = f.commands.at(-1);
+    assert.ok(sent?.kind === "prompt");
+    assert.equal(sent.sessionId, codex.id);
+    assert.equal(sent.text, text);
+    assert.equal(sent.mode, "enqueue");
+    assert.deepEqual(sent.attachments, query.attachments);
+  }
+  await assert.rejects(f.cli("session", "send-images", codex.id, "/model /tmp/example", "--image", image), /only to prompts/);
+  f.sessions.pop();
   const count = f.commands.length;
   const invalidCases: [string, string[]][] = [["/help", [image]], ["hi", [invalid]], ["hi", [large]],
     ["hi", Array(11).fill(image)]];

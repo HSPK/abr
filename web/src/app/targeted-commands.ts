@@ -1,4 +1,5 @@
 import type { CommandResult } from "../../../src/protocol.ts";
+import { inputSyntax, promptInput } from "../../../src/shared/session-input.ts";
 import { MAX_PENDING_INPUT_BYTES } from "../../../extensions/copilot/image-input.mjs";
 import { promptSyntaxError } from "../../../extensions/copilot/input.mjs";
 import { commandId, supportsSecureIds } from "../shared/command-id.ts";
@@ -26,12 +27,13 @@ export function createTargetedSubmit(context: {
       throw new Error("This session is not ready to send. Check its connection and generation; nothing was sent.");
     }
     if (!text.trim() || text.length > 65536) throw new Error("Enter a message of at most 65,536 characters.");
-    if (/^\s*\//.test(text)) throw new Error("Use the composer to run native slash commands, not a message edit.");
-    const syntax = promptSyntaxError(text);
-    if (syntax) throw new Error(syntax);
+    const syntax = inputSyntax(session.adapter, text);
+    if (syntax === "slash") throw new Error("Use the composer to run native slash commands, not a message edit.");
+    const error = syntax === "copilot" && promptSyntaxError(text);
+    if (error) throw new Error(error);
     if (!supportsSecureIds()) throw new Error("Secure randomness is unavailable in this browser.");
     if (state.pendingCommands.size >= MAX_PENDING_COMMANDS || !timeline.outbox.canAdd(text)) throw new Error("Too many messages are awaiting delivery or native history.");
-    const command = { id: commandId(), sessionId: target.id, generation: target.generation, kind: "prompt" as const, text,
+    const command = { id: commandId(), sessionId: target.id, generation: target.generation, kind: "prompt" as const, ...promptInput(session.adapter, text),
       ...(session.capabilities.input?.modes.includes("immediate") ? { mode: "immediate" as const } : {}) };
     const record = pendingCommand(command, { origin: "message-edit" });
     if (pendingInputBytes(state.pendingCommands, record) > MAX_PENDING_INPUT_BYTES) throw new Error("Too much input is awaiting delivery.");

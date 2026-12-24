@@ -32,6 +32,7 @@ import { DraftActions, DraftFeedback, DraftOptions } from "../features/sessions/
 import { SessionToolsPanel, SessionPanelHeading } from "../features/session-tools/panel.tsx";
 import { sessionToolsView } from "../features/session-tools/controller.ts";
 import { ComposerMetadata } from "../features/composer/details.tsx";
+import { StopButton } from "../features/composer/stop-button.tsx";
 import { CameraCapture, ImagePicker } from "../features/composer/images.tsx";
 import { imageView } from "../features/composer/images.ts";
 import { InteractionPanel } from "../features/interactions/panel.tsx";
@@ -381,14 +382,14 @@ export function App() {
                   <div id="composer-resize" class="composer-resize" role="separator" aria-label="Resize message input"
                     aria-orientation="horizontal" aria-controls="message" aria-valuemin="44" aria-valuemax="420" aria-valuenow="44" tabIndex={0} />
                   <label for="message" class="visually-hidden">Instruction</label>
-                  <div class="compose-row"><textarea id="message" rows="1" maxLength="65536" placeholder="Message..." enterkeyhint="send" hidden={imageView.items.length > 0}
+                  <div class="compose-row"><textarea id="message" rows="1" placeholder="Message..." enterkeyhint="send" hidden={imageView.items.length > 0}
                     readOnly={(!view.activeCreation || !!activeDraft()) && view.controls.readOnly} onPaste={event => actions.images.paste(event)}
                     onDragOver={event => { if (!event.currentTarget.readOnly && [...(event.dataTransfer?.types ?? [])].includes("Files")) event.preventDefault(); }}
                     onDrop={event => { if (!event.currentTarget.readOnly) actions.images.drop(event); }} aria-describedby="draft-notice input-help character-count"
                     aria-controls="slash-suggestions" aria-expanded="false" aria-keyshortcuts="Enter Shift+Enter Control+Enter Meta+Enter" autocomplete="off" />
                     <div id="message-rich" class="rich-message" role="textbox" aria-label="Instruction" aria-multiline="true" enterkeyhint="send"
                       contentEditable={!view.controls.readOnly} hidden={!imageView.items.length}
-                      aria-describedby="draft-notice character-count" spellcheck={false} />
+                      aria-describedby="draft-notice input-help character-count" spellcheck={false} />
                   </div>
                   <div class="composer-footer">
                     <div class="composer-controls">
@@ -402,7 +403,7 @@ export function App() {
                     <ComposerMetadata actions={() => actions} />
                     </div>
                     <div class="composer-actions">
-                      <Button id="interrupt" class="button icon-button stop-button" aria-label="Interrupt session" hidden={!view.controls.interrupt || !view.controls.running} disabled={!view.controls.ready}><Icon name="stop" /></Button>
+                      <StopButton interrupt={target => actions.interrupt(target)} />
                       <Show when={view.compact ? view.controls.canSend : view.controls.hasDraft}>
                         <Button id="send" class="button icon-button send-button" type="submit" aria-label="Send message" disabled={!view.controls.canSend}><Icon name="arrow-up" /></Button>
                       </Show>

@@ -15,6 +15,7 @@ export interface IssueWindow {
   id: string;
   generation: string;
   maximized: boolean;
+  panel?: SessionPanelKind;
 }
 export interface IssueAgent extends IssueWindow {
   status: "draft" | "starting" | "linking" | "ready";

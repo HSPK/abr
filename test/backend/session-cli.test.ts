@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { initialize } from "../../dist/shared/config.js";
 import { commandSchema, type Command, type CommandResult, type Session } from "../../dist/protocol.js";
 import { selectSession } from "../../dist/cli/session-cli.js";
+import { validateTarget } from "../../dist/sessions/commands.js";
 
 const execute = promisify(execFile);
 const cliPath = fileURLToPath(new URL("../../dist/cli.js", import.meta.url));
@@ -27,11 +28,32 @@ function session(nativeSessionId: string): Session {
 test("session selection rejects empty, missing and ambiguous targets without guessing", () => {
   const first = session("first"), second = session("second");
   assert.equal(selectSession([first, second], first.id), first);
+  assert.equal(selectSession([first, second], "x7nFwC-l"), first);
+  assert.throws(() => selectSession([first, session("x7nFwC-l")], "x7nFwC-l"), /Ambiguous/);
   assert.equal(selectSession([first, second], "first"), first);
   assert.throws(() => selectSession([first, second], "extension"), /Ambiguous/);
   assert.throws(() => selectSession([first], " "), /must not be empty/);
   assert.throws(() => selectSession([first], "absent"), /not found/);
   assert.throws(() => selectSession([first, { ...first, id: "another:extension:first", machineId: "another" }], "first"), /Ambiguous/);
+});
+
+test("native prompts preserve literal input without turning slash commands into prompts", () => {
+  for (const adapter of ["claude", "codex", "extension"] as const) {
+    const target = { ...session("first"), adapter, id: `machine:${adapter}:first` };
+    const store = { getSession: () => target, pendingPayloadBytes: () => 0 };
+    const validate = (text: string, literal?: true) => validateTarget(store, {
+      id: "fixture", sessionId: target.id, generation: target.generation, kind: "prompt", text, literal,
+    });
+    for (const text of ["  /tmp/notes.txt check this", "review @src/app.ts", "!important"]) {
+      if (adapter === "extension") assert.throws(() => validate(text), /Slash commands|local Copilot terminal/);
+      else assert.equal(validate(text), target);
+    }
+    assert.throws(() => validate("/model /tmp/file"), /Slash commands/);
+    if (adapter === "extension") assert.throws(() => validate("/tmp", true), /Literal slash/);
+    else for (const path of ["/", "/tmp", "/README.md", "/my folder/file", "/tmp\\ folder/file"]) {
+      assert.equal(validate(path, true), target);
+    }
+  }
 });
 
 test("session subcommands read metadata and issue exact one-shot commands through authenticated HTTP", async context => {
@@ -108,7 +130,7 @@ test("session subcommands read metadata and issue exact one-shot commands throug
   assert.match(readableInfo, /Activity\s+idle/);
   assert.doesNotMatch(readableInfo, /"capabilities"/);
   assert.match(await cli("session", "send", "first", "One explicit prompt"), /Delivery\n\s+Status\s+accepted/);
-  await cli("session", "send", "first", "One queued prompt", "--mode", "enqueue");
+  await cli("session", "send", "x7nFwC-l", "One queued prompt", "--mode", "enqueue");
   await cli("session", "send", "first", "/model fixture");
   await cli("session", "interrupt", "first");
   assert.deepEqual(commands.map(command => ({
@@ -147,6 +169,22 @@ test("session subcommands read metadata and issue exact one-shot commands throug
     });
   }
   assert.equal(commands.length, 7);
+  status = "accepted";
+  const text = "/tmp/example compare with @src/app.ts";
+  for (const adapter of ["claude", "codex"] as const) {
+    const target = { ...session("path"), adapter, id: `machine:${adapter}:path` };
+    sessions.push(target);
+    await cli("session", "send", target.id, text, "--mode", "enqueue");
+    const command = commands.at(-1);
+    assert.ok(command?.kind === "prompt");
+    assert.equal(command.sessionId, target.id);
+    assert.equal(command.mode, "enqueue");
+    assert.equal(command.text, text);
+    await cli("session", "send", target.id, "  \\/my folder/file\nnext");
+    const literal = commands.at(-1);
+    assert.ok(literal?.kind === "prompt" && literal.literal);
+    assert.equal(literal.text, "  /my folder/file\nnext");
+  }
 });
 
 test("removed CLI entrypoints fail and bare command groups show help instead of running", async () => {

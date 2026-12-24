@@ -512,6 +512,69 @@ for (const width of [1440, 390]) test.describe(`issue sidebar at ${width}px`, ()
     await expect(page.locator('[data-issue-id="3"] .issue-open')).toBeFocused();
     expect((await (await request.post(`${CONTROL_URL}/commands`, { headers })).json()).commands).toEqual([]);
   });
+  test("maximized issue windows restore their own panel and the session file workspace", async ({ page, request }, info) => {
+    const headers = { authorization: `Bearer ${TEST_TOKEN}` };
+    const { root } = await (await request.post(`/api/machines/${MACHINE}/workspace`, { headers, data: { operation: "info" } })).json();
+    for (const id of [PAYMENTS, DOCS]) {
+      expect((await request.post(`${CONTROL_URL}/session`, { headers, data: { id, patch: { cwd: root } } })).ok()).toBe(true);
+    }
+    const data = await (await request.get(`/api/project?${new URLSearchParams({ machineId: MACHINE, cwd: root })}`, { headers })).json();
+    const issues = [PAYMENTS, DOCS, PAYMENTS].map((id, i) => ({
+      id: i + 1, title: `Task ${i + 1}`, status: "Todo", priority: "None",
+      description: "", labels: [], sessionIds: [id], relations: [], activity: [],
+    }));
+    data.plan = { nextIssue: 4, issues, milestones: [], resources: [], updates: [] };
+    expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+    await login(page);
+    const activate = locator => width === 390 ? locator.tap() : locator.click();
+    const open = async id => {
+      await openSidebar(page);
+      await activate(page.locator(`#sidebar-issues [data-issue-key$="-${id}"]`));
+      await expect(page).toHaveURL(new RegExp(`/i/${id}$`));
+    };
+    const choose = async name => {
+      await activate(page.getByRole("button", { name: "Choose session panel" }));
+      await activate(page.getByRole("menuitem", { name, exact: true }));
+    };
+    await activate(page.locator("#filter-toggle"));
+    await activate(page.locator("#registry-options").getByRole("button", { name: "Issues", exact: true }));
+    await activate(page.locator("#filter-toggle"));
+    await open(1);
+    await activate(page.getByRole("button", { name: "Open session Payments API" }));
+    await activate(page.getByLabel("Maximize session window"));
+    await choose("Files");
+    const panel = page.locator("#session-tools-panel");
+    await activate(panel.getByRole("treeitem", { name: "src", exact: true }));
+    await activate(panel.getByRole("treeitem", { name: "note.txt", exact: true }));
+    const source = panel.getByRole("textbox", { name: "File source" });
+    await expect(source).toContainText("Nested file preview");
+    if (width === 1440) {
+      await panel.getByRole("group", { name: "Session panel header" }).press("ArrowLeft");
+      await page.getByRole("separator", { name: "Resize session tools" }).press("ArrowRight");
+    }
+    const panelWidth = (await panel.boundingBox()).width;
+    await open(2);
+    await expect(panel).toBeHidden();
+    await choose("Plan");
+    await open(1);
+    await expect(source).toContainText("Nested file preview");
+    if (width === 1440) await expect(page.locator(".operation-grid")).toHaveAttribute("data-panel-side", "left");
+    expect((await panel.boundingBox()).width).toBe(panelWidth);
+    await page.screenshot({ path: info.outputPath("restored-issue-files.png"), animations: "disabled", fullPage: true });
+    await open(3);
+    await expect(panel).toBeHidden();
+    await open(1);
+    await expect(source).toContainText("Nested file preview");
+    await page.reload();
+    await expect(source).toContainText("Nested file preview");
+    if (width === 390) await choose("Messages");
+    else await activate(panel.getByLabel("Close session tools"));
+    await open(2);
+    await expect(panel).toHaveAccessibleName("Plan");
+    await open(1);
+    await expect(panel).toBeHidden();
+    await expect(page.locator("#message")).toHaveValue("Keep this draft while filtering");
+  });
   test("issue sidebar keeps its reading position and reflects project edits while a session is selected", async ({ page, request }) => {
     const headers = { authorization: `Bearer ${TEST_TOKEN}` };
     const target = { machineId: MACHINE, cwd: "/workspace/services/payments-api" };

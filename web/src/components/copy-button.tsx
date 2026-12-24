@@ -10,11 +10,13 @@ export function CopyButton(props: {
   const { copy, state } = createCopyFeedback();
   const failed = () => state() === "failed";
   const copied = () => state() === "copied" && props.copiedLabel;
+  const label = () => copied() || props.label;
   return <Button type="button" class={props.class ?? "button icon-button"}
-    aria-label={copied() || props.label} aria-description={failed() ? "Clipboard access was denied. Copy manually." : props.description}
+    aria-label={label()} aria-description={failed() ? "Clipboard access was denied. Copy manually." : props.description}
     onClick={() => void copy(props.value())}>
-    {props.text ? failed() ? "Copy failed" : props.label : <Icon name={failed() ? "close" : copied() ? "check" : "copy"} />}
-    {failed() && <span class="visually-hidden" role="alert">Copy failed</span>}
+    {props.text ? <span aria-live="polite">{failed() ? "Copy failed" : label()}</span>
+      : <Icon name={failed() ? "close" : copied() ? "check" : "copy"} />}
+    {!props.text && failed() && <span class="visually-hidden" role="alert">Copy failed</span>}
   </Button>;
 }
 

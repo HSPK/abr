@@ -1,4 +1,5 @@
 import type { Session, ToolDetails } from "../protocol.js";
+import { isNativeAdapter } from "../sessions/session-visibility.js";
 import type { HistoryOptions, HistoryPage, SearchOptions, StoredEvent, SyncOptions, SyncPage, UserMessagesPage } from "../storage/store.js";
 import type { UserOverview, UserWindow, UserWindowOptions } from "./user-navigation.js";
 
@@ -10,7 +11,7 @@ export type HistoryQuery = Epoch & (
   | { operation: "sync"; options: SyncOptions }
   | { operation: "user-overview" }
   | { operation: "user-window"; options: UserWindowOptions }
-  | { operation: "event"; eventId: string; sequence?: number }
+  | { operation: "event"; eventId: string; sequence?: number; offset?: number }
   | { operation: "image"; eventId: string; sequence: number; index: number; before?: number; offset?: number }
   | { operation: "tool-details"; toolCallId: string; agentId?: string; eventId?: string }
 );
@@ -44,7 +45,7 @@ export function historyBinding(session: Session): string {
 
 export function historySession(session: Session | undefined): Session {
   if (!session) throw new HistorySourceError("Session is not known", 404);
-  if (session.adapter !== "extension") throw new HistorySourceError("Native history is only available for Copilot extension sessions", 409);
+  if (!isNativeAdapter(session.adapter) || !session.capabilities.read) throw new HistorySourceError("Native history is unavailable for this session", 409);
   return session;
 }
 

@@ -6,7 +6,7 @@ import { BoundedCache, estimatedBytes } from "../timeline/state.ts";
 import type { PlanningProps } from "./plan.ts";
 
 export type ProjectRequest = (target: ProjectTarget, update?: Project, signal?: AbortSignal) => Promise<Project>;
-type PlanEditor = Pick<PlanningProps, "project" | "disabled" | "save">;
+type PlanEditor = Pick<PlanningProps, "project" | "disabled" | "saving" | "save">;
 
 export function createProjectRequest(request: Request, disconnect: (message: string) => void) {
   const cache = new BoundedCache<string, Project>(24, { maxWeight: 4 * 1024 * 1024, weigh: estimatedBytes });

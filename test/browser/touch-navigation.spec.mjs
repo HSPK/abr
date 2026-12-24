@@ -441,7 +441,7 @@ test("long pressing message text keeps native selection and never opens erga act
   expect((await control(request, "commands")).commands).toHaveLength(0);
 });
 
-test("message links and code-copy controls keep their own touch behavior", async ({ page }) => {
+test("message links and code-copy controls keep their own touch behavior", async ({ page }, info) => {
   await login(page);
   await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
     writeText: async value => { window.__touchCopy = value; },
@@ -451,9 +451,13 @@ test("message links and code-copy controls keep their own touch behavior", async
   await link.tap();
   await expect(page).toHaveURL(/#fixture-link$/);
   await expect(page.getByRole("menu")).toBeHidden();
-  await page.locator(".code-block").first().getByRole("button", { name: "Copy code", exact: true }).tap();
+  const copy = page.locator(".code-toolbar button").first();
+  await expect(copy).toHaveAccessibleName("Copy code");
+  await copy.tap();
+  await expect(copy).toHaveText("Copied");
   await expect.poll(() => page.evaluate(() => window.__touchCopy)).toContain("retryBudget");
   await expect(page.getByRole("menu")).toBeHidden();
+  await page.screenshot({ path: info.outputPath("code-copied-touch.png"), fullPage: true });
 });
 
 test("mobile drawer slides both ways without dimming the conversation and keeps inline search", async ({ page }, info) => {

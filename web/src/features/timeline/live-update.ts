@@ -1,3 +1,4 @@
+import { isNativeAdapter } from "../../../../src/sessions/session-visibility.ts";
 import { lifecycleEvent, type TimelineEntry } from "../../domain/model.ts";
 import type { TimelineController } from "./controller.ts";
 import type { BootstrapData } from "./bootstrap-data.ts";
@@ -7,7 +8,7 @@ import { pageCursor } from "./state.ts";
 const windowCalls = new WeakMap<readonly TimelineEntry[], { merge: boolean; keys: Set<string> }>();
 function historicalCalls(t: TimelineController) {
   const { entries } = t.window;
-  const merge = t.session!.adapter === "extension";
+  const merge = isNativeAdapter(t.session!.adapter);
   const cached = windowCalls.get(entries);
   if (cached?.merge === merge) return cached.keys;
   const keys = new Set<string>();
@@ -18,6 +19,8 @@ function historicalCalls(t: TimelineController) {
 
 export function applyLiveUpdate(t: TimelineController, source: BootstrapData, refresh: boolean) {
   const { events, users, epoch, highWatermark } = source;
+  refresh ||= t.preview?.id !== source.preview?.id || t.preview?.revision !== source.preview?.revision;
+  t.preview = source.preview;
   const liveCursor = pageCursor(events, highWatermark), userCursor = pageCursor(users, highWatermark);
   if (events.hasMore && liveCursor <= t.liveCursor || users.hasMore && userCursor <= t.userCursor) {
     throw new Error("History pagination did not advance");
@@ -71,7 +74,7 @@ export function applyLiveUpdate(t: TimelineController, source: BootstrapData, re
     t.live.merge(entries);
     t.liveEarlier ||= liveOldest !== null && t.live.oldest! > liveOldest;
   }
-  const agentsChanged = hasAgents && t.agents.observe(entries, t.session!.adapter === "extension");
+  const agentsChanged = hasAgents && t.agents.observe(entries, isNativeAdapter(t.session!.adapter));
   if (detailUpdates) t.detailEvents.merge(detailUpdates);
 
   if (append) {

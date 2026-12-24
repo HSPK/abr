@@ -46,6 +46,7 @@ export interface StoreCalls {
   command: { args: [id: string]; result: StoredCommand | undefined };
   commandReceipt: { args: [id: string]; result: ReturnType<BridgeStore["commandReceipt"]> };
   claimCommand: { args: [command: Command, result: CommandResult]; result: CommandClaim };
+  claimPermission: { args: Parameters<BridgeStore["claimPermission"]>; result: boolean };
   addCommand: { args: [command: Command, result: CommandResult]; result: void };
   setResult: { args: [result: CommandResult]; result: boolean };
   markUnconfirmed: { args: [ids: string[], reason: string]; result: void };

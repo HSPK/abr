@@ -597,13 +597,33 @@ test("issue list and board scroll independently of the project insights panel", 
   await expect(titles.first()).toHaveText("Milestone 0");
 });
 
-test("a message becomes a linked issue only on confirmation and navigates both ways without losing the composer", async ({ page, request }, info) => {
+test.describe("issues from messages on touch", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  test("creating an issue from a message copies the text without assigning the source session", async ({ page, request }, info) => {
+    const project = await openProject(page);
+    await project.locator(".session-card").tap();
+    const content = page.locator(".event.assistant .markdown p").first();
+    await content.tap();
+    await content.tap();
+    await page.getByRole("menuitem", { name: "Create issue", exact: true }).tap();
+    const dialog = page.locator("#message-issue-dialog");
+    await expect(dialog.getByLabel("Issue description").locator("h2")).toHaveText("Retry strategy");
+    await expect(dialog.getByLabel("Link session")).toHaveText("Session");
+    await page.screenshot({ path: info.outputPath("unassigned-message.png"), fullPage: true, animations: "disabled" });
+    await dialog.getByRole("button", { name: "Create issue", exact: true }).tap();
+    const read = async () => (await (await request.get(projectUrl, { headers })).json()).plan?.issues[0];
+    await expect.poll(read).toMatchObject({ sessionIds: [], description: expect.stringContaining("Retry strategy") });
+    expect((await read()).leadSessionId).toBeUndefined();
+  });
+});
+
+test("explicitly linking a message issue navigates both ways without losing the composer", async ({ page, request }, info) => {
   const project = await openProject(page);
   await project.locator(".session-card").click();
   const composer = page.locator("#message");
   await composer.fill("Preserve this draft");
   await page.locator(".event.assistant .markdown p").first().click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Create issue from message" }).click();
+  await page.getByRole("menuitem", { name: "Create issue", exact: true }).click();
   const dialog = page.locator("#message-issue-dialog");
   await expect(dialog.getByLabel("Issue title")).toBeFocused();
   await expect(dialog.getByLabel("Issue description").locator("h2")).toHaveText("Retry strategy");
@@ -612,6 +632,11 @@ test("a message becomes a linked issue only on confirmation and navigates both w
   await page.keyboard.press("End");
   await page.keyboard.insertText(" exactly");
   await dialog.getByLabel("Issue title").fill("Check retries");
+  const session = dialog.getByLabel("Link session");
+  await expect(session).toHaveText("Session");
+  await session.click();
+  await dialog.getByRole("option", { name: "Payments API", exact: true }).click();
+  await expect(session).toHaveText("Payments API");
   const create = dialog.getByRole("button", { name: "Create issue", exact: true });
   await expect(create).toBeEnabled();
   const bounds = await create.boundingBox();
@@ -634,7 +659,7 @@ test("a message becomes a linked issue only on confirmation and navigates both w
     await expect(dialog).toBeHidden();
     await expect(composer).toBeEditable();
   } finally { held.resolve(); }
-  await expect.poll(read).toMatchObject({ plan: { issues: [{ title: "Check retries", sessionIds: [PAYMENTS] }] } });
+  await expect.poll(read).toMatchObject({ plan: { issues: [{ title: "Check retries", sessionIds: [PAYMENTS], leadSessionId: PAYMENTS }] } });
   await page.locator("#session-actions-toggle").click();
   await page.getByRole("menuitem", { name: "Info", exact: true }).click();
   await page.locator("#inspector-dialog").getByRole("button", { name: "PAYMENTS-1 Check retries" }).click();
@@ -740,6 +765,7 @@ test("issue composer can change project, link a session and create more without 
   await expect(title).toBeFocused();
   await expect(title).toHaveValue("");
   await expect(body).toHaveText("");
+  await expect(dialog.getByLabel("Link session")).toHaveText("Session");
   await title.fill("Docs follow-up");
   await repeat.uncheck();
   await dialog.getByRole("button", { name: "Create issue" }).click();
@@ -748,7 +774,7 @@ test("issue composer can change project, link a session and create more without 
   const other = `/api/project?${new URLSearchParams({ machineId: MACHINE, cwd: "/workspace/docs" })}`;
   await expect.poll(async () => (await (await request.get(other, { headers })).json()).plan.issues).toMatchObject([
     { title: "Docs release", description: "**Review**", sessionIds: [DOCS], labels: ["release", "docs"] },
-    { title: "Docs follow-up", description: "", sessionIds: [DOCS], labels: ["release", "docs"] },
+    { title: "Docs follow-up", description: "", sessionIds: [], labels: ["release", "docs"] },
   ]);
 });
 

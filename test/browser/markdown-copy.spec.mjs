@@ -23,6 +23,32 @@ test.beforeEach(async ({ request }) => {
   expect(response.ok()).toBe(true);
 });
 
+test("code copy confirms a successful retry in place and resets", async ({ page, context }, info) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await login(page);
+  const button = page.locator(".code-toolbar button");
+  await button.scrollIntoViewIfNeeded();
+  const before = await button.boundingBox();
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw new DOMException("Denied", "NotAllowedError"); };
+    document.execCommand = () => false;
+  });
+  await button.click();
+  await expect(button).toHaveText("Copy failed");
+  await page.evaluate(() => {
+    delete navigator.clipboard.writeText;
+    delete document.execCommand;
+  });
+  await button.press("Enter");
+  await expect(button).toHaveText("Copied");
+  await expect(button).toHaveAccessibleName("Copied");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("const retryBudget = 3;");
+  expect(await button.boundingBox()).toEqual(before);
+  await page.screenshot({ path: info.outputPath("code-copied.png"), fullPage: true });
+  await expect(button).toHaveText("Copy code");
+  await expect(button).toBeFocused();
+});
+
 test("table copy appears on hover or keyboard focus without moving the message", async ({ page, context }, info) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await login(page);
@@ -101,7 +127,7 @@ test("fallback also copies within the focus-trapped session dialog", async ({ pa
   });
   await page.locator("#copy-session").click();
   await expect(page.locator("#session-copy-feedback")).toBeHidden();
-  expect(await page.evaluate(() => window.nativeClipboard.readText())).toBe(PAYMENTS);
+  expect(await page.evaluate(() => window.nativeClipboard.readText())).toBe(new URL(page.url()).pathname.split("/")[2]);
   await expect(page.locator("#copy-session")).toBeFocused();
   await expect(page.locator("#inspector-dialog")).toBeVisible();
   await expect(page.locator(".clipboard-copy-buffer")).toHaveCount(0);

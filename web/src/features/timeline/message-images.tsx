@@ -46,20 +46,22 @@ export function ImageMessage(props: { entry: TimelineItem; text: string; renderT
       image.name === b[index]?.name && image.mimeType === b[index]?.mimeType),
   });
   const parts = createMemo(() => {
-    const unique = images().filter(image => images().filter(other => other.name === image.name).length === 1);
-    const split = splitImageText(props.text, unique.map(image => image.name));
+    const names = new Map<string, MessageImage | undefined>();
+    for (const image of images()) names.set(image.name, names.has(image.name) ? undefined : image);
+    const unique = [...names].flatMap(([name, image]) => image ? [name] : []);
+    const split = splitImageText(props.text, unique);
     const placed = new Set(split.flatMap(part => part.type === "image" ? [part.name] : []));
-    return [...split.map(part => part.type === "text" ? part : { type: "image" as const, index: unique.find(image => image.name === part.name)!.index }),
-      ...images().filter(image => !placed.has(image.name)).map(image => ({ type: "image" as const, index: image.index }))];
+    return [...split.map(part => part.type === "text" ? part : { type: "image" as const, image: names.get(part.name)! }),
+      ...images().filter(image => !placed.has(image.name)).map(image => ({ type: "image" as const, image }))];
   });
   return <div class="message-media-content"><For each={parts()}>{part => part.type === "text"
     ? <Show when={part.text.trim()}><pre class="event-content">{props.renderText ? props.renderText(part.text) : part.text}</pre></Show>
-    : <MessagePicture entry={props.entry} image={images().find(image => image.index === part.index)!} read={props.read} onAuthError={props.onAuthError} />
+    : <MessagePicture entry={props.entry} image={part.image} read={props.read} onAuthError={props.onAuthError} />
   }</For></div>;
 }
 function MessagePicture(props: { entry: TimelineItem; image: MessageImage; read: ReadMessageImage; onAuthError?: (() => void) | undefined }) {
   const [picture, setPicture] = createSignal<Picture>();
-  const [error, setError] = createSignal(false);
+  const [error, setError] = createSignal("");
   const [retry, setRetry] = createSignal(0);
   createEffect(() => {
     if (!error()) return;
@@ -71,14 +73,15 @@ function MessagePicture(props: { entry: TimelineItem; image: MessageImage; read:
     retry();
     const controller = new AbortController();
     onCleanup(() => controller.abort());
-    setError(false);
+    setError("");
     const loaded = (value: Picture) => {
       if (!controller.signal.aborted) setPicture(value);
     };
     const failed = (error: unknown) => {
       if (controller.signal.aborted) return;
       if (error instanceof RequestFailure && error.kind === "auth") props.onAuthError?.();
-      setError(true);
+      setError(error instanceof RequestFailure && error.code === "history_unavailable" && error.sourceMessage?.startsWith("Claude image unavailable:")
+        ? error.sourceMessage : "Image unavailable");
     };
     try {
       const value = props.read(props.entry, props.image, controller.signal);
@@ -88,11 +91,11 @@ function MessagePicture(props: { entry: TimelineItem; image: MessageImage; read:
   });
   return <figure class="message-picture">
     <Show when={picture()} fallback={<div class="message-picture-placeholder" role="status">
-      {error() ? "Image unavailable" : "Loading image…"}
+      {error() || "Loading image…"}
       <Show when={error()}><button type="button" class="button text-button" onClick={() => setRetry(value => value + 1)}>Reload</button></Show>
     </div>}>{image => <a href={image().url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${props.image.name}`}>
       <img src={image().url} alt={props.image.name} width={image().width} height={image().height} decoding="async"
-        onError={() => { setPicture(undefined); setError(true); }} />
+        onError={() => { setPicture(undefined); setError("Image unavailable"); }} />
     </a>}</Show>
   </figure>;
 }

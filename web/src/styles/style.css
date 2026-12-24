@@ -260,8 +260,10 @@ code, kbd { font-family: var(--mono); font-size: .9em; }
 .virtual-flow > .virtual-inline { flex: 0 0 auto; max-width: 100%; }
 .virtual-item { display: flow-root; padding-bottom: 14px; min-width: 0; }
 .virtual-item:has(> .tool-call) { padding-bottom: 6px; }
-.virtual-spaced > .virtual-item { padding-bottom: 0; }
-.virtual-spaced { background: var(--copilot-section); }
+/* Keep the fold overlay's containing block stable, and paint positioned
+   avatars and user bands together with their row across WebKit relayouts. */
+.virtual-spaced { position: relative; background: var(--copilot-section); }
+.virtual-spaced > .virtual-item { padding-bottom: 0; isolation: isolate; }
 .virtual-item > .event, .virtual-item > .activity-entry { margin: 0; }
 .message-load-note { margin-top: 6px; }
 .empty-copy:not(.empty-state) { color: var(--muted); padding: 30px 12px; font-size: var(--text-caption); text-align: center; }
@@ -351,6 +353,7 @@ svg.copilot-avatar-icon.model-brand-icon { width: 18px; height: 18px; display: b
 .markdown hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
 .code-block { max-width: min(100%, 92ch); margin: 10px 0 12px; border: 0; border-radius: var(--radius); background: var(--surface); overflow: hidden; }
 .code-toolbar { display: flex; justify-content: space-between; align-items: center; padding: 3px 7px; border-bottom: 1px solid var(--line); font-size: var(--text-micro); color: var(--muted); }
+.code-toolbar .copy-button { min-inline-size: 7em; }
 .code-block pre { margin: 0; padding: 11px 12px; overflow: auto; overscroll-behavior-x: none; }
 .code-block code, .terminal-content { font: var(--weight-medium) var(--text-caption)/var(--leading-prose) var(--mono); white-space: pre; }
 .copy-button { color: var(--muted); background: transparent; border: 0; border-radius: var(--radius); padding: 3px 6px; font-size: var(--text-micro); }

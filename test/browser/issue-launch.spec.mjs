@@ -747,7 +747,64 @@ test("closing and reopening an issue chat keeps the edited local draft without c
   await expect.poll(() => commands(request)).toMatchObject([{ text: "Not ready" }]);
 });
 
-for (const fault of ["none", "lost workspace reply", "missed changes", "lost start reply", "lost link reply"]) {
+for (const phone of [false, true]) test.describe(`pending issue links on ${phone ? "phone" : "desktop"}`, () => {
+  test.use(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : {});
+  test("New keeps its pending session on the original issue across immediate sidebar switches", async ({ page, request }, info) => {
+    await switchPendingIssue(page, request, info, phone);
+  });
+});
+
+async function switchPendingIssue(page, request, info, phone) {
+  const other = { ...issue, id: 2, title: "Another issue" };
+  const plan = { nextIssue: 3, issues: [issue, other], milestones: [], updates: [], resources: [] };
+  const starts = await start(page, request, { plan, openOnly: true });
+  const activate = item => phone ? item.tap() : item.click();
+  await openSidebar(page);
+  await page.locator("#filter-toggle").click();
+  await page.locator("#registry-options").getByRole("button", { name: "Issues", exact: true }).click();
+  await page.locator("#filter-toggle").click();
+  const row = name => page.locator("#sidebar-issues [data-issue-key]").filter({ hasText: name });
+  await expect(row(other.title)).toBeVisible();
+  if (phone) await activate(row(title));
+  const held = Promise.withResolvers();
+  await page.route("**/api/machines/*/workspace", async route => {
+    if (route.request().postDataJSON().operation === "session-capabilities") await held.promise;
+    await route.fallback();
+  });
+  const pending = page.getByRole("button", { name: "View starting session" });
+  let id;
+  try {
+    await activate(page.getByRole("button", { name: "Start session", exact: true }));
+    await openSidebar(page);
+    await activate(row(other.title));
+    await expect(page.locator("#issue-title")).toHaveValue(other.title);
+    await expect(pending).toBeHidden();
+    await openSidebar(page);
+    await activate(row(title));
+    await expect(pending).toBeVisible();
+    id = await pending.getAttribute("data-pending-session");
+    expect(id).toMatch(new RegExp(`^${MACHINE}:extension:[0-9a-f-]{36}$`));
+    await expect(row(title)).toHaveAttribute("data-pending-session", id);
+    await expect(row(other.title)).not.toHaveAttribute("data-pending-session");
+    expect(starts).toHaveLength(0);
+    await page.screenshot({ path: info.outputPath("pending-on-return.png"), fullPage: true, animations: "disabled" });
+    await openSidebar(page);
+    await activate(row(other.title));
+  } finally { held.resolve(); }
+  await expect.poll(() => starts.length).toBe(1);
+  expect(sessionId(starts[0])).toBe(id);
+  await register(request, starts[0]);
+  await expect.poll(() => commands(request)).toMatchObject([{ sessionId: id, text: initialDraft }]);
+  await expect(row(title)).toHaveAttribute("data-assigned", id);
+  await expect(page.locator("#issue-title")).toHaveValue(other.title);
+  await openSidebar(page);
+  await activate(row(title));
+  await expect(page.locator(`.issue-link-row[data-session-id="${id}"]`)).toBeVisible();
+  await expect(page.locator("#sessions-page")).toBeHidden();
+  expect((await project(request)).plan.issues.map(row => row.sessionIds)).toEqual([[id], []]);
+}
+
+for (const fault of ["none", "lost workspace reply", "missed changes", "lost start reply", "lost link reply", "switch issues"]) {
   test(`Herdr starts and links in place without opening chat: ${fault}`, async ({ page, request }, info) => {
     // Use the fixture's real workspace endpoint, launch receipt and registration, not start()'s synthetic receipt.
     const workspace = `/api/machines/${MACHINE}/workspace`;
@@ -759,7 +816,8 @@ for (const fault of ["none", "lost workspace reply", "missed changes", "lost sta
     expect((await control("session", { id: PAYMENTS, patch: { cwd: root } })).ok()).toBe(true);
     const projectUrl = `/api/project?${new URLSearchParams({ machineId: MACHINE, cwd: root })}`;
     const read = async () => (await request.get(projectUrl, { headers })).json();
-    const plan = { nextIssue: 2, issues: [issue], milestones: [], updates: [], resources: [] };
+    const other = { ...issue, id: 2, title: "Unrelated issue" };
+    const plan = { nextIssue: 3, issues: [issue, other], milestones: [], updates: [], resources: [] };
     expect((await request.put("/api/project", { headers, data: { ...await read(), plan } })).ok()).toBe(true);
     let starting = false, workspaceReads = 0;
     if (fault === "missed changes") await page.routeWebSocket("**/bridge/browser", socket => {
@@ -767,7 +825,7 @@ for (const fault of ["none", "lost workspace reply", "missed changes", "lost sta
         if (!starting || JSON.parse(message).type !== "changed") socket.send(message);
       });
     });
-    const held = Promise.withResolvers(), launches = [], links = [];
+    const held = Promise.withResolvers(), receipt = Promise.withResolvers(), launches = [], links = [];
     await page.route("**/api/machines/*/workspace", async route => {
       const query = route.request().postDataJSON();
       if (query.operation === "herdr-workspaces") {
@@ -777,6 +835,11 @@ for (const fault of ["none", "lost workspace reply", "missed changes", "lost sta
       }
       if (query.operation === "session-open") {
         launches.push(query);
+        if (fault === "switch issues") {
+          const response = await route.fetch();
+          await receipt.promise;
+          return route.fulfill({ response });
+        }
         if (fault === "lost start reply") {
           expect((await route.fetch()).ok()).toBe(true);
           return route.abort();
@@ -800,18 +863,32 @@ for (const fault of ["none", "lost workspace reply", "missed changes", "lost sta
       await page.getByRole("button", { name: "Start session", exact: true }).click();
       await expect(page.locator("#sessions-page")).toBeHidden();
       await expect(page.getByRole("button", { name: "View starting session" })).toContainText("Creating");
+      if (fault === "switch issues") {
+        await page.locator("#project-issue-dialog-title button").click();
+        await page.getByRole("button", { name: `Open issue ${other.title}`, exact: true }).click();
+      }
       if (fault === "none") await page.screenshot({ path: info.outputPath("herdr-pending.png"), fullPage: true, animations: "disabled" });
       starting = true;
     } finally { held.resolve(); }
     await expect.poll(() => launches.length).toBe(1);
     expect(launches[0]).toMatchObject({ launcher: "herdr", cwd: root });
     const id = sessionId(launches[0]);
-    await expect.poll(async () => (await read()).plan.issues[0].sessionIds).toEqual([id]);
+    try {
+      await expect.poll(async () => (await read()).plan.issues.map(row => row.sessionIds)).toEqual([[id], []]);
+      if (fault === "switch issues") {
+        expect(links).toEqual([]);
+        expect(await commands(request)).toEqual([]);
+        await page.locator("#project-issue-dialog-title button").click();
+        await page.getByRole("button", { name: `Open issue ${title}`, exact: true }).click();
+        await expect(page.locator(`.issue-link-row[data-session-id="${id}"]`)).toBeVisible();
+      }
+    } finally { receipt.resolve(); }
     await expect.poll(() => commands(request)).toMatchObject([{ sessionId: id, generation: "created-session",
       kind: "prompt", text: expect.stringContaining(`Project: ${root}`) }]);
     await expect(page.locator(`.issue-link-row[data-session-id="${id}"]`)).toBeVisible();
     await expect(page.locator("#sessions-page")).toBeHidden();
     expect(links).toEqual([{ machineId: MACHINE, cwd: root, issueId: 1, sessionId: id, generation: "created-session" }]);
+    expect((await read()).plan.issues[0].activity.filter(item => item.text === "Started lead session")).toHaveLength(1);
     expect(workspaceReads).toBe(fault === "lost workspace reply" ? 2 : 1);
     expect(launches).toHaveLength(1);
     if (fault === "none") await page.screenshot({ path: info.outputPath("herdr-linked.png"), fullPage: true, animations: "disabled" });

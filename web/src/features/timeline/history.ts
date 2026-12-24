@@ -1,3 +1,4 @@
+import { isNativeAdapter } from "../../../../src/sessions/session-visibility.ts";
 import type { TimelineController } from "./controller.ts";
 import type { Session, TimelineEntry } from "../../domain/model.ts";
 import type { Direction } from "./state.ts";
@@ -30,13 +31,13 @@ function pageSize(t: TimelineController) {
 }
 
 export function awaitingFirstJournal(t: TimelineController): boolean {
-  return Boolean(t.sourceMissing && t.session?.connected && t.session.adapter === "extension" && t.session.capabilities.prompt &&
+  return Boolean(t.sourceMissing && t.session?.connected && isNativeAdapter(t.session.adapter) && t.session.capabilities.prompt &&
     !t.session.lastResponse && !t.liveCursor && !t.userCursor && !t.hasEarlier && !t.window.entries.length);
 }
 
 export function firstMessageReady(t: TimelineController): boolean {
   if (t.list.items.length) return false;
-  return awaitingFirstJournal(t) || Boolean(t.session?.connected && t.session.adapter === "extension" &&
+  return awaitingFirstJournal(t) || Boolean(t.session?.connected && isNativeAdapter(t.session.adapter) &&
     t.session.capabilities.prompt && !t.session.lastResponse && t.mainTail &&
     !t.sourceUnavailable && t.windowReady && !t.loading && !t.hasEarlier);
 }
@@ -46,7 +47,7 @@ export function resolveSourceErrorCode(t: TimelineController, error: Record<stri
     return error.code;
   }
   if (error.kind === "http" && error.status === 502 && error.code === undefined &&
-      t.session?.connected && t.session.adapter === "extension" && t.session.capabilities.prompt &&
+      t.session?.connected && isNativeAdapter(t.session.adapter) && t.session.capabilities.prompt &&
       !t.session.lastResponse && !t.list.items.length && !t.historyEpoch) {
     return "history_missing";
   }
@@ -78,7 +79,7 @@ export function updateLoading(this: TimelineController) {
 
 export async function sync(this: TimelineController, session: Session, externalSignal?: AbortSignal) {
   if (!this.session || this.session.id !== session.id || !session.capabilities.read) return;
-  if (session.adapter !== "extension" && session.generation !== this.session.generation) return;
+  if (!isNativeAdapter(session.adapter) && session.generation !== this.session.generation) return;
   const activityChanged = this.session.activity !== session.activity;
   const generationChanged = this.session.generation !== session.generation;
   const connectionChanged = this.session.connected !== session.connected;

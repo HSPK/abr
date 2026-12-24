@@ -1390,7 +1390,7 @@ class EarlierRootPage {
   }
 }
 
-class PageCollector {
+export class PageCollector {
   private readonly rows: { sequence: number; endSequence: number; bytes: number; stored?: StoredEvent; user?: UserMessageEntry }[] = [];
   private readonly reversed: boolean;
   private readonly limit: number;
@@ -1522,7 +1522,7 @@ class PageCollector {
   }
 }
 
-function searchCollector(options: SearchOptions, budget: number): PageCollector {
+export function searchCollector(options: SearchOptions, budget: number): PageCollector {
   const tail = options.tail === true || (options.tail === undefined && options.after === undefined && options.before === undefined);
   return new PageCollector({ ...options, tail, compact: true, visible: true }, budget, false, options.q.trim().toLocaleLowerCase());
 }

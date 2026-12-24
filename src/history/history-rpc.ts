@@ -6,7 +6,7 @@ import { HISTORY_REPLY_BUDGET, HistorySourceError, historyBinding, historyFailur
   type HistoryQuery, type HistoryRead, type HistoryReply } from "./history-source.js";
 import { matchesSubagentFilter, type SubagentEventFilter } from "./event-public.js";
 import { sendWire } from "../shared/transport.js";
-import { userMessageEntrySchema, userOverviewSchema as overview, userWindowSchema as userWindow } from "../protocol/navigation-protocol.js";
+import { livePreviewSchema, userMessageEntrySchema, userOverviewSchema as overview, userWindowSchema as userWindow } from "../protocol/navigation-protocol.js";
 import { MAX_HISTORY_IMAGE_BASE64, MAX_HISTORY_IMAGE_BYTES, MAX_HISTORY_IMAGE_TOTAL_BYTES } from "../../extensions/copilot/message-images.mjs";
 import { imageInfo } from "../../extensions/copilot/image-input.mjs";
 
@@ -26,7 +26,7 @@ const tools = z.object({
   status: z.enum(["found", "missing", "unavailable"]), tool: toolDetailsSchema.nullable(),
   error: z.string().max(4096).optional(),
 }).strict();
-const sync = z.object({ events, users, search: events.optional(), highWatermark: sequence }).strict();
+const sync = z.object({ events, users, search: events.optional(), highWatermark: sequence, preview: livePreviewSchema.optional() }).strict();
 const imageData = z.object({ mimeType: z.enum(["image/png", "image/jpeg", "image/webp"]),
     data: z.string().max(MAX_HISTORY_IMAGE_BASE64).regex(/^[A-Za-z0-9+/]+={0,2}$/),
     width: z.number().int().min(1).max(16384), height: z.number().int().min(1).max(16384) }).strict();
@@ -97,12 +97,24 @@ export function validateHistoryReply(session: Session, query: HistoryQuery, valu
     };
     if ("event" in data && (data.event.sessionId !== session.id || query.operation !== "event" || data.event.id !== query.eventId ||
         query.sequence !== undefined && data.sequence !== query.sequence)) throw new Error("Event target mismatch");
+    if ("event" in data && query.operation === "event" && (query.offset !== undefined || data.event.data.contentOffset !== undefined)) {
+      const { content, contentOffset, nextContentOffset, previousContentOffset, fullContentLength } = data.event.data;
+      const offset = query.offset ?? 0;
+      if (data.event.generation !== `native:${outer.historyEpoch}` || typeof content !== "string" ||
+          contentOffset !== offset || !sequence.safeParse(fullContentLength).success || Number(fullContentLength) <= offset ||
+          nextContentOffset !== undefined && (!sequence.safeParse(nextContentOffset).success ||
+            Number(nextContentOffset) <= offset || Number(nextContentOffset) >= Number(fullContentLength)) ||
+          previousContentOffset !== undefined && (!sequence.safeParse(previousContentOffset).success || Number(previousContentOffset) >= offset)) {
+        throw new Error("Invalid message segment");
+      }
+    }
     if ("events" in data) {
       if (Array.isArray(data.events)) {
         const filter = query.operation === "history" ? query.options : undefined;
         checkEvents(data as z.infer<typeof events>, filter);
       } else {
         const result = data as z.infer<typeof sync>;
+        if (result.preview && (session.adapter !== "claude" || result.preview.generation !== session.generation)) throw new Error("Invalid live preview");
         const filter = query.operation === "sync" && (query.options.excludeSubagents || query.options.excludeTools)
           ? {
             ...(query.options.excludeSubagents ? { excludeSubagents: true } : {}),

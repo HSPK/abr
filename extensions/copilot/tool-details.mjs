@@ -8,6 +8,31 @@ const highSurrogate = /[\uD800-\uDBFF]$/;
 const lowSurrogate = /^[\uDC00-\uDFFF]/;
 const privateRoles = new Set(["system", "developer"]);
 
+// A page boundary may fall inside a credential. Locate matches in the surrounding
+// window before clipping, then replace each intersecting span just once.
+export function textRangeSnapshot(value, start, end, secrets = []) {
+  const spans = [];
+  function mark(left, right) {
+    if (left < end && right > start) spans.push([Math.max(start, left), Math.min(end, right)]);
+  }
+  for (const secret of secrets) {
+    if (!secret) continue;
+    for (let i = value.indexOf(secret); i !== -1; i = value.indexOf(secret, i + secret.length)) mark(i, i + secret.length);
+  }
+  for (const pattern of [authorization, basicAuth, privateKey, credential]) {
+    for (const match of value.matchAll(pattern)) {
+      if (pattern === basicAuth && !Buffer.from(match[1], "base64").includes(58)) continue;
+      mark(match.index, match.index + match[0].length);
+    }
+  }
+  let cursor = start, text = "";
+  for (const [left, right] of spans.sort((a, b) => a[0] - b[0])) {
+    if (left >= cursor) text += value.slice(cursor, left) + "[redacted]";
+    cursor = Math.max(cursor, right);
+  }
+  return { text: text + value.slice(cursor, end), redacted: spans.length > 0 };
+}
+
 export function textSnapshot(value, secrets = [], limit = 65536) {
   let lookahead = 512;
   if (value.length > limit + lookahead) {

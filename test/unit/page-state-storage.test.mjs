@@ -29,6 +29,17 @@ test("private page state round trips with exact generation and is discarded for 
   f.state.write(value); f.state.clear();
   assert.equal(f.entries.size, 0);
 });
+test("a draft over the send limit keeps its tail and caret across refresh", () => {
+  const f = fixture(), value = snapshot();
+  value.drafts[0].text = "x".repeat(65536) + "Z";
+  value.caret = [65537, 65537];
+  f.state.write(value);
+  const restored = f.state.read(value.scope);
+  assert.equal(restored?.drafts[0].text, value.drafts[0].text);
+  assert.deepEqual(restored?.caret, value.caret);
+  assert.deepEqual(f.warnings, []);
+});
+
 test("legacy collapse-only and current expansion snapshots remain compatible", () => {
   for (const projects of [
     { collapsedProjects: ["old"] },

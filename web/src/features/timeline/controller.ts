@@ -1,3 +1,4 @@
+import { isNativeAdapter } from "../../../../src/sessions/session-visibility.ts";
 import { OrderedWindow, BoundedCache, estimatedBytes } from "./state.ts";
 import type { Direction } from "./state.ts";
 import { VirtualList } from "./virtual-list.ts";
@@ -50,6 +51,7 @@ export class TimelineController {
   fullEventsVersion = 0;
   declare session: Session | null;
   historyEpoch: string | null = null;
+  preview?: import("../../../../src/protocol/navigation-protocol.ts").LivePreview;
   sourceUnavailable = false;
   cached = false;
   runningTurnBinding: string | null = null;
@@ -308,7 +310,7 @@ export class TimelineController {
     });
   }
 
-  scope() { return this.session?.adapter === "extension" ? "" : `&generation=${encode(this.session!.generation)}`; }
+  scope() { return isNativeAdapter(this.session?.adapter) ? "" : `&generation=${encode(this.session!.generation)}`; }
   path(suffix: string, epoch: string | null = this.historyEpoch) {
     const source = epoch ? `${suffix.includes("?") ? "&" : "?"}historyEpoch=${encode(epoch)}` : "";
     return `/api/sessions/${encode(this.session!.id)}/${suffix}${source}`;
@@ -335,7 +337,7 @@ export class TimelineController {
     if (code === "history_changed") {
       const now = Date.now();
       if (now - this.lastSourceReset < 1000) {
-        return this.handleSourceError({ code: "history_unavailable", sourceMessage: "Copilot history keeps changing. Retry when the native journal is stable." });
+        return this.handleSourceError({ code: "history_unavailable", sourceMessage: "History keeps changing. Retry when the native journal is stable." });
       }
       this.lastSourceReset = now;
       reloadSource(this);
@@ -367,7 +369,8 @@ export class TimelineController {
       typeof error.sourceMessage === "string" && error.sourceMessage ? `History unavailable · ${this.render.safe(error.sourceMessage).slice(0, 160)}` : "History unavailable");
     const notice = this.ui["history-source-notice"], hideNotice = awaitingFirstJournal(this);
     if (notice.hidden !== hideNotice) notice.hidden = hideNotice;
-    setStatusText(this.ui["history-empty"], code === "history_missing" ? "No native history file is available yet." : "Copilot history unavailable.");
+    setStatusText(this.ui["history-empty"], code === "history_missing" ? "No native history file is available yet." :
+      this.session.adapter === "extension" ? "Copilot history unavailable." : "Native history unavailable.");
     this.stateChanged();
     return true;
   }
@@ -442,7 +445,7 @@ export class TimelineController {
     if (!session || !this.bootstrapIntent?.matches(session)) {
       this.bootstrapIntent?.cancel();
       this.bootstrapIntent = undefined;
-      if (session?.adapter === "extension" && session.capabilities.read &&
+      if (session && isNativeAdapter(session.adapter) && session.capabilities.read &&
           session.id !== this.session?.id && !this.sessions.has(session)) {
         this.bootstrapIntent = new BootstrapIntent(this.request, session);
       }
@@ -455,7 +458,7 @@ export class TimelineController {
   }
   select(session: Session, restore = true) {
     if (!restore || !this.bootstrapIntent?.matches(session)) this.prepareSelection();
-    if (restore && this.session?.id === session.id && session.adapter === "extension") {
+    if (restore && this.session?.id === session.id && isNativeAdapter(session.adapter)) {
       if (this.session.generation !== session.generation) rebind(this, session);
       return;
     }
@@ -587,6 +590,7 @@ export class TimelineController {
     this.contextController = new AbortController();
     this.session = null;
     this.historyEpoch = null;
+    this.preview = undefined;
     this.sourcePending = false;
     this.sourceUnavailable = false;
     this.sourceMissing = false;
@@ -707,12 +711,13 @@ export class TimelineController {
       }
     } else {
       const full = this.fullEvents.peek(item.event.id);
-      if (full?.event) return { ...item, event: full.event, messageText: messageText(full.event.data), messageDetailLoaded: true, revision: `${item.revision}:full` };
+      if (full?.event) return { ...item, event: full.event, messageText: messageText(full.event.data), messageDetailLoaded: true,
+        revision: `${item.revision}:full:${full.event.data.contentOffset ?? 0}` };
       if (full?.error) return { ...item, detailError: full.error, revision: `${item.revision}:failed` };
     }
     return item;
   }
-  callKey(event: BridgeEvent) { return JSON.stringify([event.sessionId, this.session?.adapter === "extension" ? null : event.generation, event.data.agentId ?? "", event.data.toolCallId]); }
+  callKey(event: BridgeEvent) { return JSON.stringify([event.sessionId, isNativeAdapter(this.session?.adapter) ? null : event.generation, event.data.agentId ?? "", event.data.toolCallId]); }
 
   schedulePaint() {
     this.projectionDirty = true;

@@ -251,7 +251,7 @@ export function CreateIssue(props: {
       }
       if (disposed) return;
       if (finish) { props.close(); return; }
-      initial = { ...issue, title: "", description: "", images: undefined, relations: [], activity: [] };
+      initial = { ...issue, title: "", description: "", images: undefined, sessionIds: [], relations: [], activity: [] };
       batch(() => {
         setDraft(initial);
         setLabelText("");
@@ -279,7 +279,7 @@ export function CreateIssue(props: {
   const session = () =>
     <Picker id={`${prefix}-session`} label="Link session" icon={inline ? "unassigned" : "messages"}
       placeholder={inline ? "Assignee" : "Session"} search="Search sessions" clearable
-      value={draft.sessionIds[0]} disabled={saving() || !!props.current} options={sessions()} onOpenChange={setSessionOpen}
+      value={draft.sessionIds[0]} disabled={saving()} options={sessions()} onOpenChange={setSessionOpen}
       onChange={id => edit({ sessionIds: id ? [id] : [] })} />;
   const attach = () =>
     <Button class="button chip icon-button" aria-label={inline ? "Add sub-issue images" : "Add issue images"}

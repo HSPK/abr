@@ -5,11 +5,11 @@ export const MAX_HISTORY_IMAGE_TOTAL_BYTES = 16 * 1024 * 1024;
 export const historyImageTypes = ["image/png", "image/jpeg", "image/webp"];
 export function messageImages(data) {
   if (!object(data)) return [];
-  if (Array.isArray(data.images)) return data.images.slice(0, 16).filter(item => object(item) &&
-    Number.isInteger(item.index) && item.index >= 0 && item.index < 16 && historyImageTypes.includes(item.mimeType) &&
+  if (Array.isArray(data.images)) return data.images.filter(item => object(item) &&
+    Number.isSafeInteger(item.index) && item.index >= 0 && historyImageTypes.includes(item.mimeType) &&
     typeof item.name === "string" && item.name.length <= 256).map(item => ({ index: item.index, mimeType: item.mimeType, name: item.name }));
   if (!Array.isArray(data.attachments)) return [];
-  return data.attachments.slice(0, 16).flatMap((item, index) => {
+  return data.attachments.flatMap((item, index) => {
     if (!object(item) || !["blob", "file"].includes(item.type) || !historyImageTypes.includes(item.mimeType)) return [];
     return [{ index, mimeType: item.mimeType, name: typeof item.displayName === "string" ? item.displayName.slice(0, 256) : `Image ${index + 1}` }];
   });

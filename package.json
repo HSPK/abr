@@ -1,7 +1,7 @@
 {
   "name": "erga-cli",
-  "version": "0.1.16",
-  "description": "Get Your Work Done. Manage projects, issues and Copilot CLI sessions across machines.",
+  "version": "0.1.17",
+  "description": "Get Your Work Done. Manage projects, issues and Copilot CLI, Claude Code and Codex sessions across machines.",
   "type": "module",
   "repository": {
     "type": "git",
@@ -9,7 +9,11 @@
   },
   "files": [
     "dist/*.js",
-    "dist/{cli,history,http,protocol,sessions,shared,storage,teams,updates,workspace}/*.js",
+    "dist/{claude,cli,codex,history,http,protocol,sessions,shared,storage,teams,updates,workspace}/*.js",
+    "extensions/claude/.claude-plugin/plugin.json",
+    "extensions/claude/hooks/*",
+    "docs/claude-code.md",
+    "docs/codex.md",
     "dist/web",
     "extensions/copilot/*.mjs",
     "extensions/copilot/version.json",

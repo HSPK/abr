@@ -1,4 +1,4 @@
-import { sourceLabels, sessionStatus, sessionIndicator, SessionInventory, filterMachines, currentModelName, SESSION_PAGE_SIZE } from "../domain/model.ts";
+import { isNativeAdapter, sourceLabels, sessionStatus, sessionIndicator, SessionInventory, filterMachines, currentModelName, SESSION_PAGE_SIZE } from "../domain/model.ts";
 import { createRenderer } from "../features/timeline/renderer.tsx";
 import { view, setView, resetView, updateRows, closeDialog, dialogOpen, notice, isConversationPage } from "./state.ts";
 import { BrowserConnection, type SyncChange } from "../shared/connection.ts";
@@ -97,7 +97,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
         label: item.agentTask?.label,
       });
     },
-    onMessageRetry: (item) => timeline.messageRecovery.load(item),
+    onMessageRetry: (item, offset) => timeline.messageRecovery.load(item, offset),
     onDismissUnconfirmed: (id) => dismissCommand(id),
     onRetryDelivery: (id, delivery) => retryCommand(id, delivery),
   });
@@ -207,10 +207,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     setMessagePinned: messagePins.setPinned,
     state, aliases, setProjectColor: projectColors.save, setRead: readMarkers.set, setStarred: favorites.setStarred, ui, layout, render, request, input, timeline, storeDraft, confirmedTarget, notice, notify, disconnect,
     rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, manualRefresh, submitModel, updateCommand, openInspector: inspector.open,
-    selectEmbedded: (id, restored) => {
-      selectSession(id, restored, true);
-      if (!restored && view.sessionPanel) setView("sessionPanel", "");
-    },
+    selectEmbedded: (id, restored) => selectSession(id, restored, true),
     refreshEmbedded: () => { input.close(); layout.close(); renderTarget(); },
     syncLifecycle: () => requestSync({ sessions: true, commands: true }, 0),
     restartChanged: () => { rebuildInventory(); renderSessions(); renderTarget(); },
@@ -439,7 +436,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
       runReconnecting, metadataLive: Boolean(session?.connected && state.online),
       readOnly: draft ? !writing : !target || !session?.capabilities.prompt || Boolean(session.restarting) || Boolean(state.sending && state.sending.clearedVersion === undefined),
       interrupt: Boolean(session?.connected && session.capabilities.interrupt),
-      userNavigation: isConversationPage(state.page) && session?.adapter === "extension",
+      userNavigation: isConversationPage(state.page) && isNativeAdapter(session?.adapter),
       canChangeMode: Boolean(session?.capabilities.input?.slashCommands.some(command => command.name === "mode")),
       canChangeModel: Boolean(session?.capabilities.input?.slashCommands.some(command => command.name === "model")),
       modelEnabled: ready && !changingModel && Boolean(session?.capabilities.prompt) && state.pendingCommands.size < MAX_PENDING_COMMANDS,
@@ -515,7 +512,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
       path: safe(session?.cwd || "No workspace path"), hasPath: Boolean(session?.cwd?.trim()),
       pid: session?.pid ? `PID ${session.pid}` : "PID unavailable",
       capability: session?.capabilities.prompt ? "Messages and interruption" : "Read-only observation",
-      generation: state.selection.generation, status: status.label, sdk: session?.adapter === "extension",
+      generation: state.selection.generation, status: status.label, sdk: isNativeAdapter(session?.adapter),
       statusState: sessionIndicator({ status: status.label, statusTone: status.tone }).state,
     });
     let message = "";
@@ -615,7 +612,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
           projectColors.receive(data.projectColors);
           messagePins.receive(data.messagePins);
           const parsedAnnotations = inventoryAnnotations(data.annotations ?? {});
-          state.nativeSessions = sessions.filter(session => session.adapter === "extension");
+          state.nativeSessions = sessions.filter(session => isNativeAdapter(session.adapter));
           state.machineRegistry = data.machines;
           state.annotations = parsedAnnotations;
           rebuildInventory();
@@ -775,7 +772,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   const { clearFilters, setSessionFilter, renderTheme } = bindEvents({
     state, ui, input, layout, timeline, projectRequest, browserConnection, mobile, controls,
     renderSessions, renderMachines, setMachineStatus, signIn, signOut: async () => { if (confirmSignOut()) await signOut(); }, requestSync,
-    setSidebar, showSessions, sendCommand: kind => activeDraft() && kind === "prompt" ? conversations.submit() : sendCommand(kind), connection, restoreSession,
+    setSidebar, showSessions, sendPrompt: () => activeDraft() ? conversations.submit() : sendCommand("prompt"), connection, restoreSession,
     onPresence: visible => { state.viewVisible = visible; controls(); updateReaders(); markCurrentResponseRead(); },
     suspend: () => disconnect("", true), closeSettings,
   });
@@ -791,7 +788,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     aliases, setSessionFilter, toggleSessionPin: () => mobile.matches ? setSidebar(false) : setSidebarCollapsed(!state.sidebarCollapsed), toggleFavorite: favorites.toggle, userNavigation: timeline.navigation, selectSession, markSessionRead, browseMachine, setMachineStatus, showSessions, contextFor, contextAction, showSelectedMenu,
     sessionAvailable: (id, generation) => state.authenticated && state.sessions.some(session => session.id === id && session.connected &&
       (generation === undefined || session.generation === generation)),
-    machineRequest, conversations,
+    machineRequest, conversations, interrupt: target => sendCommand("interrupt", target),
     machineModelSource: id => { view.inventoryRevision; return machineModelSource(state, id); },
     machineModels: (source, cached, signal) => machineModels(request, source, cached, signal),
     ...createGlobalSearchActions({ state, timeline, request }),

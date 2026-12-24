@@ -35,7 +35,7 @@ export const pageStateSchema = z.object({
   version: z.literal(1),
   scope: z.string().regex(/^[a-f0-9]{64}$/),
   selection: target.extend({ needsConfirmation: z.boolean().optional() }).nullable(),
-  drafts: z.array(target.extend({ text: z.string().max(65536), mode: z.enum(["auto", "immediate", "enqueue"]).optional() })).max(100),
+  drafts: z.array(target.extend({ text: z.string().max(maximumLength), mode: z.enum(["auto", "immediate", "enqueue"]).optional() })).max(100),
   recentSessions: z.array(z.string().min(1).max(512)).max(100).optional(),
   sessionFileStates: z.array(z.union([
     z.tuple([z.string().min(1).max(512), z.string().min(1).max(4096), z.enum(["changes", "repository"])]),
@@ -51,7 +51,7 @@ export const pageStateSchema = z.object({
     .transform(page => page === "focus" ? "sessions" : page),
   projectId: z.string().max(26000).optional(),
   openIssueWindows: z.array(target.extend({
-    projectId: z.string().min(1).max(26000), issueId: z.number().int().positive(), maximized: z.boolean(),
+    projectId: z.string().min(1).max(26000), issueId: z.number().int().positive(), maximized: z.boolean(), panel: panelKind.optional(),
   }).strict()).max(24).optional(),
   sidebarOpen: z.boolean(), sidebarCollapsed: z.boolean(), filtersOpen: z.boolean(),
   issueSidebar: issueSidebar.optional(),
@@ -77,7 +77,7 @@ export const pageStateSchema = z.object({
   machineQuery: z.string().max(65536), machineStatus: z.enum(["all", "online", "offline"]),
   visibleSessions: z.number().int().min(1).max(100000), visibleMachines: z.number().int().min(1).max(100000),
   sidebarScroll: position, machineScroll: position, userIndexOpen: z.boolean(),
-  caret: z.tuple([z.number().int().min(0).max(65536), z.number().int().min(0).max(65536)]),
+  caret: z.tuple([z.number().int().min(0).max(maximumLength), z.number().int().min(0).max(maximumLength)]),
   reading: target.extend({
     epoch: z.string().min(1).max(256), sequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
     key: z.string().max(4096), offset: z.number().finite().min(-10_000_000).max(10_000_000),

@@ -4,7 +4,7 @@ import WebSocket, { WebSocketServer } from "ws";
 import { RuntimeStore } from "./storage/runtime-store.js";
 import { createHttpService } from "./http/http.js";
 import { HttpError, closeServer, heartbeatSockets, listen, validateListen, type RunningService, type ServiceOptions } from "./shared/service.js";
-import { commandReceiptTimeout, commandResult, existingCommandAsync as existingCommand, validateTarget } from "./sessions/commands.js";
+import { receiptDeadline, scheduleReceiptTimeout, commandResult, existingCommandAsync as existingCommand, validateTarget } from "./sessions/commands.js";
 import { authorized, parseWire, sendWire } from "./shared/transport.js";
 import { errorMessage, sessionKey, type Command, type CommandResult, type Session } from "./protocol.js";
 import { HistorySourceError, historyBinding, type HistoryRead } from "./history/history-source.js";
@@ -143,17 +143,17 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
       const rejected = commandResult(command, "rejected", errorMessage(error));
       await store.setResult(rejected); return rejected;
     }
-    const timer = setTimeout(() => {
-      deliveryTimers.delete(timer);
+    const deadline = receiptDeadline(command, session.adapter);
+    scheduleReceiptTimeout(deadline, deliveryTimers, () => {
       void (async () => {
         if ((await store.commandReceipt(command.id))?.result.status === "queued") {
           const unknown = commandResult(command, "delivery_unknown", "No delivery receipt arrived before the deadline; the command was not retried");
           await store.setResult(unknown);
         }
       })().catch(error => console.error(`[erga-server] receipt timeout: ${errorMessage(error)}`));
-    }, commandReceiptTimeout(command));
-    deliveryTimers.add(timer);
-    if (!sendWire(daemon, { type: "command", command })) {
+    });
+    const stopDeadline = session.adapter === "claude" && command.kind === "interrupt" ? deadline : undefined;
+    if (!sendWire(daemon, { type: "command", command, ...(stopDeadline !== undefined && { stopDeadline }) })) {
       const unknown = commandResult(command, "delivery_unknown", "Machine disconnected during submission; command was not retried");
       await store.setResult(unknown);
       return unknown;
@@ -246,7 +246,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
           sessionsBySocket.set(socket, machineId);
           if (previous && previous !== socket) previous.close(1000, "Replaced by a new connection");
           store.registerMachine(machineId, message.hostname);
-          store.offline(machineId);
+          const offline = store.offline(machineId);
+          if (previous && previous !== socket) {
+            // The superseded socket's close handler no longer owns this machine.
+            const ids = new Set(offline.filter(s => s.adapter === "claude").map(s => s.id));
+            if (ids.size) void store.markUnconfirmed(ids, "Machine connection replaced before confirming delivery; no automatic retry")
+              .catch(error => console.error(`[erga-server] replacement receipts: ${errorMessage(error)}`));
+          }
           for (const session of message.sessions) store.putSession(session);
           if (message.receiptAcknowledgements) {
             receiptDaemons.add(socket);
@@ -287,7 +293,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
         } else if (message.type === "history-changed") {
           const session = store.getSession(message.sessionId);
           if (!session || session.machineId !== machineId || session.generation !== message.generation ||
-              session.adapter !== "extension") throw new Error("History notification target mismatch");
+              !isNativeAdapter(session.adapter)) throw new Error("History notification target mismatch");
           store.notifyHistoryChanged(session.id);
         } else if (message.type === "event") {
           if (message.event.type === "terminal.snapshot") {
@@ -409,3 +415,4 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
 }
 
 import { MAX_COMMAND_BYTES } from "../extensions/copilot/image-input.mjs";
+import { isNativeAdapter } from "./sessions/session-visibility.js";

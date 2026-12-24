@@ -1,3 +1,5 @@
+import { isNativeAdapter } from "../../../../src/sessions/session-visibility.ts";
+import { livePreviewSchema } from "../../../../src/protocol/navigation-protocol.ts";
 import { lifecycleEvent, type Session, type UserMessageItem } from "../../domain/model.ts";
 import type { TimelineController } from "./controller.ts";
 import type { SyncPage, TimelinePage, TimelineRequest, UserPage } from "./types.ts";
@@ -7,6 +9,7 @@ import { pageCursor } from "./state.ts";
 
 type TimelineEntry = TimelinePage["events"][number];
 export type BootstrapData = {
+  preview?: SyncPage["preview"];
   epoch: string | null;
   events: TimelinePage;
   users: UserPage;
@@ -30,7 +33,9 @@ export function validateBootstrap(source: SyncPage, session: Session, expected: 
   const events = timelinePage(source.events, session, epoch, entry => {
     if (rootLifecycle(entry)) lifecycle.push(entry);
   });
-  return { epoch, events, users: userPage(source.users, session, epoch), highWatermark: source.highWatermark, lifecycle };
+  const preview = source.preview && livePreviewSchema.parse(source.preview);
+  if (preview && (session.adapter !== "claude" || preview.generation !== session.generation)) throw new Error("Invalid live preview");
+  return { epoch, events, users: userPage(source.users, session, epoch), highWatermark: source.highWatermark, lifecycle, preview };
 }
 
 export const responseRevision = (session: Session) => JSON.stringify([session.lastResponse?.id, session.lastResponse?.completed]);
@@ -100,6 +105,7 @@ export function bootstrapUserBoundary(t: TimelineController) {
 export function seedBootstrap(t: TimelineController, source: BootstrapData) {
   const { events, users, epoch } = source;
   t.historyEpoch = epoch;
+  t.preview = source.preview;
   t.sourcePending = false;
   t.sourceRecovered();
   t.rangedHistory = events.scanBefore !== undefined;
@@ -109,7 +115,7 @@ export function seedBootstrap(t: TimelineController, source: BootstrapData) {
   t.liveEarlier = events.hasEarlier;
   t.liveCursor = pageCursor(events, source.highWatermark);
   t.users.replace(users.messages);
-  t.userCursor = t.session!.adapter === "extension" ? pageCursor(users, source.highWatermark) : t.liveCursor;
+  t.userCursor = isNativeAdapter(t.session!.adapter) ? pageCursor(users, source.highWatermark) : t.liveCursor;
   t.latestUserSequence = t.users.newest;
   const trimmed = t.users.entries.length < users.messages.length;
   t.usersEarlier = users.hasEarlier || trimmed;

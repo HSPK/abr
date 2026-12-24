@@ -169,6 +169,7 @@ export function compactPublicEvent(event: BridgeEvent, knownMessageText?: string
     if (event.type === "user.message" && !isPrivateMessage(event)) {
       const images = messageImages(data);
       if (images.length) compactData.images = images;
+      if (typeof data.imageNotice === "string") compactData.imageNotice = data.imageNotice.slice(0, 256);
     }
     if (event.type === "assistant.message" && !isPrivateMessage(event)) {
       const citations = normalizeCitations(data.citations, value => detailSnapshot(value).text);

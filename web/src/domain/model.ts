@@ -1,6 +1,8 @@
 import { messageText, isUserMessage } from "../../../extensions/copilot/message-content.mjs";
-import { isListedSession } from "../../../src/sessions/session-visibility.ts";
+import { isListedSession, isNativeAdapter } from "../../../src/sessions/session-visibility.ts";
+export { isNativeAdapter };
 import { matchesHistoryAge, weekMs } from "./session-recency.ts";
+import { shortId } from "../shared/short-id.ts";
 import { resolveModelProvider, resolveModelDisplayName, type ModelProvider } from "./model-identity.ts";
 import { currentTurnToolProgress, subagentTurnProgress } from "./tool-groups.ts";
 import type {
@@ -18,7 +20,7 @@ export const activityLabels = {
   idle: "Idle", running: "Working", waiting: "Waiting", waiting_input: "Input required",
   waiting_permission: "Approval required", unknown: "Unknown",
 };
-export const sourceLabels = { extension: "Copilot SDK", tmux: "tmux", herdr: "herdr", process: "Process" };
+export const sourceLabels = { extension: "Copilot SDK", claude: "Claude Code", codex: "Codex", tmux: "tmux", herdr: "herdr", process: "Process" };
 
 export function sessionUserLabel(user?: Session["user"]) {
   return user ? user.host && user.host !== "github.com" ? `${user.login} (${user.host})` : user.login : "Not reported";
@@ -73,7 +75,7 @@ export function summarize(sessions: readonly Session[]) {
 const visibleDuringRestart = (session: Session) => session.restarting || isListedSession(session);
 
 export function primarySessions<T extends Session>(sessions: readonly T[]) {
-  const rank = { extension: 0, herdr: 1, tmux: 2, process: 3 };
+  const rank = { extension: 0, claude: 0, codex: 0, herdr: 1, tmux: 2, process: 3 };
   const primary = new Map<string, { rank: number; sessions: T[] }>();
   const separate: T[] = [];
   for (const session of sessions.filter(visibleDuringRestart)) {
@@ -122,6 +124,7 @@ function sessionSearchText(session: Session, hostname = "") {
 
 function sessionFilter({ query = "", status = "all", source = "all", machine = "all", tag = "", starredOnly = false, age = "all" }: SessionFilters = {}, searchText: (session: Session) => string = sessionSearchText) {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const token = /^[\w-]{8}$/.test(query.trim()) ? query.trim() : undefined;
   const cutoff = Date.now() - weekMs;
   return (session: Session) => {
     if (!matchesHistoryAge(session, age, cutoff)) return false;
@@ -132,7 +135,7 @@ function sessionFilter({ query = "", status = "all", source = "all", machine = "
     if (status === "working" && (!session.connected || !["running", "waiting"].includes(session.activity))) return false;
     if (status === "attention" && !needsAttention(session)) return false;
     if (status === "offline" && session.connected) return false;
-    if (!terms.length) return true;
+    if (!terms.length || token && shortId(session.id) === token) return true;
     const searchable = searchText(session);
     for (let i = 0; i < terms.length; i++) {
       if (!searchable.includes(terms[i]!)) return false;
@@ -157,7 +160,7 @@ export class SessionInventory<T extends Session = Session> {
   private searchText = new Map<Session, string>();
   constructor(sessions: readonly T[] = [], registry: readonly Machine[] = []) {
     const sorted = filterSessions(sessions.filter(visibleDuringRestart));
-    const primary = sorted.some(session => session.adapter !== "extension")
+    const primary = sorted.some(session => !isNativeAdapter(session.adapter))
       ? new Set(primarySessions(sessions)) : undefined;
     const primarySorted = !primary || primary.size === sorted.length ? sorted : sorted.filter(session => primary.has(session));
     this.all = { sessions: sorted, counts: summarize(sorted) };
@@ -248,7 +251,7 @@ export function messageReadState(entry: TimelineItem, displayedLength: number) {
 const senderText = (value: unknown) => typeof value === "string" && value.trim() ? value.slice(0, 512) : undefined;
 
 export function currentModelName(session?: Session | null) {
-  const model = session?.adapter === "extension" ? senderText(session.model) : undefined;
+  const model = session && isNativeAdapter(session.adapter) ? senderText(session.model) : undefined;
   return model ? senderText(session?.modelName) || model : "";
 }
 
@@ -283,7 +286,8 @@ export function messageSpeaker(item: TimelineItem, session?: Session | null, opt
       return { name: "Prompt", kind: "user", avatar: undefined, agentId: item.event.data.agentId };
     }
     const user = item.event.data.user ?? session?.user;
-    const name = senderText(user?.displayName) || senderText(user?.login) || "Unknown user";
+    const name = senderText(user?.displayName) || senderText(user?.login) ||
+      (session?.adapter === "claude" || session?.adapter === "codex" ? "You" : "Unknown user");
     const avatar = user?.host === "github.com" && typeof user.login === "string" &&
       /^[a-z\d](?:[a-z\d-]{0,38})$/i.test(user.login) && session?.user?.login === user.login
       ? `/api/sessions/${encodeURIComponent(session.id)}/avatar?login=${encodeURIComponent(user.login)}` : undefined;
@@ -299,8 +303,9 @@ export function messageSpeaker(item: TimelineItem, session?: Session | null, opt
   const modelName = explicitModelName ? resolvedName
     : resolvedName && resolvedName !== model ? resolvedName
     : sessionModelName ?? resolvedName;
-  const provider = resolveModelProvider(model, modelName);
-  const name = owner ? (options.preferModelSpeaker && modelName ? modelName : owner.label) : modelName || "Copilot";
+  const fallback = session?.adapter === "claude" || session?.adapter === "codex" ? sourceLabels[session.adapter] : "Copilot";
+  const provider = resolveModelProvider(model, modelName ?? fallback);
+  const name = owner ? (options.preferModelSpeaker && modelName ? modelName : owner.label) : modelName || fallback;
   return {
     name,
     kind: "copilot",

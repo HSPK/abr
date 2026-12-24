@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { textHint } from "../../shared/text-hint.ts";
+import { shortId } from "../../shared/short-id.ts";
 import { Button, EmptyState, Icon } from "../../components/index.ts";
 import { CopyButton } from "../../components/copy-button.tsx";
 import { InventoryRow, InventoryToolbar, inventoryScrollEdges, toggleInventorySection } from "../../components/inventory.tsx";
@@ -104,7 +105,7 @@ function TeamsAccount(props: { controller: ConnectionsController; id: string }) 
   const identifiers = createMemo(() => [
     { name: "Account ID", value: props.id },
     { name: "Tenant", value: account()?.tenant },
-    { name: "Session ID", value: status()?.sessionId },
+    { name: "Session ID", value: status()?.sessionId && shortId(status()!.sessionId!) },
     { name: "Generation", value: status()?.generation },
     { name: "Revision", value: status()?.revision },
   ].filter(item => item.value));

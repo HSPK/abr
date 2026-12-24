@@ -17,7 +17,9 @@ import { readMarkerMutationSchema } from "../protocol/read-markers.js";
 import { WebAuth, WebAuthError } from "./web-auth.js";
 import { AvatarError, GitHubAvatars, sessionAvatarLogin } from "./avatar.js";
 import { InventoryResponses } from "./inventory.js";
+import { IssueLaunches } from "./issue-launches.js";
 import { HistorySourceError, historyBinding, historySession, type HistoryQuery, type HistoryRead } from "../history/history-source.js";
+import { isNativeAdapter } from "../sessions/session-visibility.js";
 import { validateHistoryReply } from "../history/history-rpc.js";
 import { deferReplyActivity } from "../history/reply-activity.js";
 import type { InteractionRead, InspectionRead } from "../sessions/session-read-rpc.js";
@@ -187,6 +189,7 @@ export interface HttpOptions {
 export function createHttpService(options: HttpOptions): Server {
   const avatars = new GitHubAvatars();
   const inventories = new InventoryResponses();
+  const issueLaunches = options.web ? new IssueLaunches(options.store) : undefined;
   const staticAssets = new Map<string, StaticAsset>();
   let avatarCallers = 0;
   let extensionReloadBatches = 0;
@@ -205,6 +208,7 @@ export function createHttpService(options: HttpOptions): Server {
       }
     });
   });
+  server.once("close", () => issueLaunches?.close());
   server.requestTimeout = 30000;
   server.headersTimeout = 15000;
   server.maxHeadersCount = 64;
@@ -356,7 +360,7 @@ export function createHttpService(options: HttpOptions): Server {
     if (request.method === "GET" && url.pathname === "/api/sessions") {
       const clientVersion = optionalBounded(url.searchParams.get("version"), 64, "version");
       if (clientVersion !== undefined && !/^[a-zA-Z0-9]+$/.test(clientVersion)) throw new HttpError(400, "Invalid version");
-      const sessions = options.store.sessions().filter(session => session.adapter === "extension");
+      const sessions = options.store.sessions().filter(session => isNativeAdapter(session.adapter));
       const known = new Set(sessions.map(session => session.id));
       const annotations = Object.fromEntries(Object.entries(options.store.annotations()).filter(([id]) => known.has(id)));
       const colors = options.store.projectColors();
@@ -372,7 +376,7 @@ export function createHttpService(options: HttpOptions): Server {
     if (options.web && url.pathname === "/api/message-pins" && request.method === "PUT") {
       const parsed = messagePinMutationSchema.safeParse(await body(request, 4096));
       if (!parsed.success) throw new HttpError(400, "Invalid message pin");
-      if (options.store.getSession(parsed.data.sessionId)?.adapter !== "extension") throw new HttpError(404, "Session is no longer available");
+      if (!isNativeAdapter(options.store.getSession(parsed.data.sessionId)?.adapter)) throw new HttpError(404, "Session is no longer available");
       const pins = await options.store.setMessagePin(parsed.data);
       if (!pins) throw new HttpError(409, "Unpin a message before adding another.");
       return json(response, 200, pins, redact);
@@ -410,7 +414,7 @@ export function createHttpService(options: HttpOptions): Server {
       if (!parsed.success) throw new HttpError(400, "Invalid favorite target");
       const { target, starred } = parsed.data;
       if (starred && !(target.kind === "session"
-        ? options.store.getSession(target.sessionId)?.adapter === "extension" : options.store.hasProject(target.machineId, target.cwd))) {
+        ? isNativeAdapter(options.store.getSession(target.sessionId)?.adapter) : options.store.hasProject(target.machineId, target.cwd))) {
         throw new HttpError(404, "Favorite target is no longer available");
       }
       await options.store.setFavorite(target, starred);
@@ -493,7 +497,11 @@ export function createHttpService(options: HttpOptions): Server {
       if (!parsed.success) throw new HttpError(400, "Invalid machine workspace request");
       try {
         if (!options.workspaceCall) throw new HttpError(409, "Machine workspace is unavailable");
-        const reply = workspaceReplySchema.parse(await options.workspaceCall(machineId, parsed.data));
+        const issue = request.headers["x-erga-issue-id"];
+        if (issue !== undefined && !issueLaunches) throw new HttpError(400, "Issue launches require the server");
+        const reply = workspaceReplySchema.parse(issue !== undefined && issueLaunches
+          ? await issueLaunches.open(machineId, issue, parsed.data, options.workspaceCall)
+          : await options.workspaceCall(machineId, parsed.data));
         json(response, 200, reply, redact);
       } catch (error) {
         if (!(error instanceof HttpError)) throw error;
@@ -506,7 +514,7 @@ export function createHttpService(options: HttpOptions): Server {
       webAuth?.sameOrigin(request, false);
       const id = decodeSegment(annotation[1], "session identifier");
       const session = options.store.getSession(id);
-      if (!session || session.adapter !== "extension") throw new HttpError(404, "Extension session not found");
+      if (!session || !isNativeAdapter(session.adapter)) throw new HttpError(404, "Native session not found");
       const parsed = sessionAnnotationsSchema.safeParse(await body(request));
       if (!parsed.success) throw new HttpError(400, "Invalid annotations: name max 128 characters; up to 8 unique tags of 1–32 characters; revision required");
       const value = await options.store.setAnnotations(id, parsed.data);
@@ -543,8 +551,7 @@ export function createHttpService(options: HttpOptions): Server {
     if (request.method === "GET" && imageDetail?.[1] && imageDetail[2] && imageDetail[3]) {
       const id = decodeSegment(imageDetail[1], "session identifier");
       const eventId = decodeSegment(imageDetail[2], "event identifier");
-      const index = Number(imageDetail[3]);
-      if (index > 15) throw new HttpError(400, "Invalid image index");
+      const index = parseSequence(imageDetail[3], "image index", 0);
       const sequence = parseSequence(url.searchParams.get("sequence"), "sequence", 1);
       const before = url.searchParams.has("before") ? parseSequence(url.searchParams.get("before"), "before", 0) : undefined;
       const offset = url.searchParams.has("offset") ? parseSequence(url.searchParams.get("offset"), "offset", 0) : undefined;
@@ -557,10 +564,17 @@ export function createHttpService(options: HttpOptions): Server {
     if (request.method === "GET" && eventDetail?.[1] && eventDetail[2]) {
       const id = decodeSegment(eventDetail[1], "session identifier");
       const eventId = decodeSegment(eventDetail[2], "event identifier");
-      if (!options.store.getSession(id)) throw new HttpError(404, "Session not found");
+      const session = options.store.getSession(id);
+      if (!session) throw new HttpError(404, "Session not found");
       if (eventId.length === 0 || eventId.length > 128) throw new HttpError(400, "Invalid event identifier");
       const sequence = url.searchParams.has("sequence") ? parseSequence(url.searchParams.get("sequence")!, "sequence", 1) : undefined;
-      await json(response, 200, await readHistory(id, { operation: "event", eventId, ...(sequence === undefined ? {} : { sequence }) }, url), redact, request);
+      const offset = url.searchParams.has("offset") ? parseSequence(url.searchParams.get("offset"), "offset", 0) : undefined;
+      if (offset !== undefined && (!sequence || !url.searchParams.get("historyEpoch") ||
+          !["claude", "codex"].includes(session.adapter))) {
+        throw new HttpError(400, "Message segments require a supported session, sequence and historyEpoch");
+      }
+      await json(response, 200, await readHistory(id, { operation: "event", eventId, ...(sequence === undefined ? {} : { sequence }),
+        ...(offset === undefined ? {} : { offset }) }, url), redact, request);
       return;
     }
     const toolDetail = /^\/api\/sessions\/([^/]+)\/tool-calls\/([^/]+)$/.exec(url.pathname);
@@ -633,7 +647,7 @@ export function createHttpService(options: HttpOptions): Server {
       const generation = optionalBounded(url.searchParams.get("generation"), 128, "generation");
       const session = options.store.getSession(id);
       if (!session) throw new HttpError(404, "Session not found");
-      if (!generation || generation !== session.generation || session.adapter !== "extension" || !session.connected) {
+      if (!generation || generation !== session.generation || !isNativeAdapter(session.adapter) || !session.connected) {
         throw new HttpError(409, "Session binding changed or is unavailable");
       }
       if (!session.capabilities.interactions || !options.interactionRead) throw new HttpError(409, "Reload the updated extension to handle pending requests on the web");

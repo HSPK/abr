@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
-import { TEST_TOKEN, CONTROL_URL, DOCS } from "./fixtures.mjs";
+import { TEST_TOKEN, CONTROL_URL, DOCS, MACHINE } from "./fixtures.mjs";
 
 const source = "Long native response. ".repeat(4000).slice(0, 70000);
 async function control(request, action, data = {}) {
@@ -15,6 +15,26 @@ async function login(page) {
   await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
+
+test("native history can open the seventeenth inline image by its original index", async ({ page, request }) => {
+  const id = `${MACHINE}:claude:docs`;
+  await control(request, "session", { id: DOCS, patch: { id, adapter: "claude" } });
+  const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA1sAAAAASUVORK5CYII=";
+  const images = Array.from({ length: 17 }, (_, index) => ({ index, name: `Image ${index + 1}`, mimeType: "image/png" }));
+  await control(request, "events", { id, type: "user.message", data: { content: "Images", images, imageNotice: "1 image over the 16 MiB read budget",
+    attachments: images.map(image => ({ type: "blob", mimeType: image.mimeType, displayName: image.name, data })) } });
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  await expandSessionProjects(page);
+  const last = page.waitForResponse(response => /\/images\/[^/]+\/16\?/.test(response.url()));
+  await page.locator(`.session-card[data-session-id="${id}"]`).click();
+  const pictures = page.locator("#events .message-picture img");
+  await expect(pictures).toHaveCount(17);
+  expect((await last).ok()).toBe(true);
+  await expect(pictures.last()).toHaveJSProperty("naturalWidth", 1);
+  await expect(page.locator("#events")).toContainText("1 image over the 16 MiB read budget");
+});
 
 for (const width of [1440, 320]) for (const type of ["assistant.message", "user.message"]) {
   test(`${type} loading stays beside time without changing vertical layout in chat at ${width}px`, async ({ page, request }, info) => {
@@ -68,6 +88,45 @@ for (const width of [1440, 320]) for (const type of ["assistant.message", "user.
 for (const width of [1440, 390]) {
   test.describe(`message read limits at ${width}px`, () => {
     test.use({ viewport: { width, height: 900 }, isMobile: width <= 820, hasTouch: width <= 820 });
+    test("native message segments replace the visible part without losing the draft", async ({ page, request }, info) => {
+      const adapter = width === 390 ? "codex" : "claude";
+      const id = `${MACHINE}:${adapter}:docs`;
+      await control(request, "session", { id: DOCS, patch: { id, adapter } });
+      await control(request, "events", { id, prefix: source });
+      const offsets = [];
+      await page.route(`**/api/sessions/${encodeURIComponent(id)}/events/*`, async route => {
+        const url = new URL(route.request().url());
+        const offset = Number(url.searchParams.get("offset") ?? 0);
+        url.searchParams.delete("offset");
+        const response = await route.fetch({ url: url.href }), result = await response.json();
+        expect(url.searchParams.get("sequence")).toBe(String(result.sequence));
+        expect(url.searchParams.get("historyEpoch")).toBe(result.historyEpoch);
+        offsets.push(offset);
+        result.event.generation = `native:${result.historyEpoch}`;
+        result.event.data = { content: offset ? "End of native answer" : "Start of native answer", contentTruncated: true,
+          contentOffset: offset, fullContentLength: 70000, ...(offset ? { previousContentOffset: 0 } : { nextContentOffset: 65536 }) };
+        await route.fulfill({ response, json: result });
+      });
+      await page.goto("/");
+      await page.locator("#token").fill(TEST_TOKEN);
+      await page.locator("#connect").click();
+      await expandSessionProjects(page);
+      const press = button => width === 390 ? button.tap() : button.click();
+      await press(page.locator(`.session-card[data-session-id="${id}"]`));
+      const message = page.locator("#events .event.assistant").last();
+      await expect(message).toContainText("Start of native answer");
+      await page.locator("#message").fill("Keep this draft");
+      expect(offsets).toEqual([0]);
+      await press(message.getByRole("button", { name: "Next part" }));
+      await expect(message).toContainText("End of native answer");
+      await expect(message).not.toContainText("Start of native answer");
+      await page.screenshot({ path: info.outputPath("message-part.png"), fullPage: true });
+      await press(message.getByRole("button", { name: "Previous part" }));
+      await expect(message).toContainText("Start of native answer");
+      await expect(page.locator("#message")).toHaveValue("Keep this draft");
+      expect(offsets).toEqual([0, 65536, 0]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    });
     for (const type of ["assistant.message", "user.message"]) {
       test(`${type} shows completed truncation rather than indefinite loading`, async ({ page, request }, info) => {
         await control(request, "events", { id: DOCS, type, prefix: source });

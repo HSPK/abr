@@ -1,4 +1,6 @@
 import { draftKey, type Selection } from "./runtime-state.ts";
+import { promptDraft } from "../../../src/shared/session-input.ts";
+import { isNativeAdapter } from "../domain/model.ts";
 import type { UIElements } from "../shared/dom.ts";
 import type { WorkspaceLayout } from "./workspace.ts";
 import type { InputComposer } from "../features/composer/controller.ts";
@@ -169,7 +171,7 @@ export class PageState {
   prepareReading() {
     const reading = this.reading, { state, timeline } = this.options;
     if (!reading) return;
-    if (state.selection?.id !== reading.id || (state.selection.generation !== reading.generation && timeline.session?.adapter !== "extension")) { this.reading = null; return; }
+    if (state.selection?.id !== reading.id || (state.selection.generation !== reading.generation && !isNativeAdapter(timeline.session?.adapter))) { this.reading = null; return; }
     timeline.reading.restore(reading);
   }
   afterSync() {
@@ -228,7 +230,8 @@ export class PageState {
       if (record.status !== "sending" || record.clearedVersion !== undefined || record.preserveDraft || record.command.kind === "interrupt") continue;
       const key = draftKey({ id: record.command.sessionId, generation: record.command.generation });
       const draft = drafts.get(key);
-      if (draft?.text === record.command.text) drafts.set(key, { text: "", mode: draft.mode });
+      const text = record.command.kind === "prompt" ? promptDraft(record.command) : record.command.text;
+      if (draft?.text === text) drafts.set(key, { text: "", mode: draft.mode });
     }
     let reading = this.reading;
     if (!reading && state.selection && timeline.historyEpoch && timeline.windowReady) {

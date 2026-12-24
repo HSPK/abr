@@ -22,11 +22,15 @@ export function createIssueAgent(context: {
     return () => { if (loadedProject === read) loadedProject = undefined; };
   }
 
-  function saveWindow(projectId: string, issueId: number, target: SessionTarget & { maximized: boolean } | null) {
+  function savedWindow(projectId: string, issueId: number) {
+    return view.openIssueWindows.find(item => item.projectId === projectId && item.issueId === issueId);
+  }
+
+  function saveWindow(projectId: string, issueId: number, target: Omit<IssueWindow, "projectId" | "issueId"> | null) {
     setView("openIssueWindows", windows => {
       const last = windows.at(-1);
       if (target && last?.projectId === projectId && last.issueId === issueId && last.id === target.id &&
-          last.generation === target.generation && last.maximized === target.maximized) return windows;
+          last.generation === target.generation && last.maximized === target.maximized && last.panel === target.panel) return windows;
       const next = windows.filter(item => item.projectId !== projectId || item.issueId !== issueId);
       if (target) next.push({ projectId, issueId, ...target });
       else if (next.length === windows.length) return windows;
@@ -38,7 +42,7 @@ export function createIssueAgent(context: {
     const agent = view.issueAgent;
     if (!agent || !issueAgentOpen() || !agent.generation || agent.status === "linking") return;
     const { projectId, issueId, id, generation, maximized } = agent;
-    saveWindow(projectId, issueId, { id, generation, maximized });
+    saveWindow(projectId, issueId, { id, generation, maximized, panel: maximized ? view.sessionPanel : "" });
   });
 
   // A pending window is chrome only. Never select a session from a cached link.
@@ -72,7 +76,7 @@ export function createIssueAgent(context: {
 
   function restore(projectId: string, issueId: number, project?: Project) {
     if (issueAgentOpen() || view.projectId !== projectId || view.projectRoute !== `/i/${issueId}`) return;
-    const saved = view.openIssueWindows.find(item => item.projectId === projectId && item.issueId === issueId);
+    const saved = savedWindow(projectId, issueId);
     if (!saved) return;
     if (!project) return preview(saved);
     if (!view.projectSessions.some(row => row.id === saved.id && row.generation === saved.generation) ||
@@ -80,23 +84,26 @@ export function createIssueAgent(context: {
       saveWindow(projectId, issueId, null);
       return;
     }
-    open(issueId, saved.id, saved.generation, saved.maximized);
+    open(issueId, saved.id, saved.generation, saved);
   }
 
   function switchMaximized(projectId: string, issueId: number, sessionId: string) {
     if (view.projectId !== projectId || view.projectRoute !== `/i/${issueId}`) return;
     const session = state.sessions.find(row => row.id === sessionId && projectKey(row.machineId, row.cwd) === projectId);
     if (!session) return;
+    const saved = savedWindow(projectId, issueId);
+    const panel = saved?.id === session.id && saved.generation === session.generation ? saved.panel ?? "" : "";
+    const target = { id: session.id, generation: session.generation, maximized: true, panel };
     // Hand off directly only within the confirmed project. Otherwise wait for normal restore.
     const project = loadedProject?.();
     if (view.issueAgent?.projectId === projectId && view.issueAgent.issueId !== issueId &&
         project && projectKey(project.machineId, project.cwd) === projectId &&
         issueLead(project.plan?.issues.find(issue => issue.id === issueId)) === sessionId &&
         view.projectSessions.some(row => row.id === sessionId && row.generation === session.generation)) {
-      open(issueId, sessionId, session.generation, true);
+      open(issueId, sessionId, session.generation, target);
       return;
     }
-    saveWindow(projectId, issueId, { id: session.id, generation: session.generation, maximized: true });
+    saveWindow(projectId, issueId, target);
   }
 
   function close() {
@@ -125,7 +132,7 @@ export function createIssueAgent(context: {
       !view.projectSessions.some(row => row.id === agent.id && row.generation === agent.generation)));
   }, invalid => { if (invalid) close(); }));
 
-  function open(issueId: number, id: string, generation: string, maximized = false) {
+  function open(issueId: number, id: string, generation: string, layout?: Pick<IssueWindow, "maximized" | "panel">) {
     if (issueAgentOpen() && view.issueAgent?.id === id && view.issueAgent.generation === generation) return;
     if (state.page !== "project" || view.projectRoute !== `/i/${issueId}` ||
         generation && !state.sessions.some(s => s.id === id && s.generation === generation &&
@@ -134,9 +141,12 @@ export function createIssueAgent(context: {
     batch(() => {
       setView("pendingIssueWindow", null);
       setView("issueAgent", null);
-      setView("issueAgent", { projectId: view.projectId, issueId, id, generation, maximized,
+      setView("issueAgent", { projectId: view.projectId, issueId, id, generation, maximized: layout?.maximized ?? false,
         status: generation ? "ready" : "draft" });
-      if (generation) context.select(id);
+      if (generation) {
+        context.select(id);
+        setView("sessionPanel", layout?.panel ?? "");
+      }
     });
   }
 
@@ -145,6 +155,7 @@ export function createIssueAgent(context: {
     batch(() => {
       setView("issueAgent", { id: target.id, generation: target.generation, status: "ready" });
       context.select(target.id);
+      setView("sessionPanel", "");
     });
   }
 

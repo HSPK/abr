@@ -2,7 +2,8 @@
 
 [Quick start](#quick-start) · [Projects](#projects) · [Multi-machine setup](#multi-machine--remote-setup) · [CLI](#cli-reference) · [Operations](#configuration--operations) · [Updates](#releases-and-updates)
 
-Running coding agents across laptops, dev servers, and remote boxes quickly turns into a wall of disconnected terminals. **erga** brings every session into a single workspace you can watch, steer, and script from desktop, phone, CLI, or Teams—while keeping your agents running natively on their own machines.
+**erga** brings connected sessions into one workspace on desktop, phone and CLI.
+Agents keep running on their own machines. Copilot sessions can also connect to Teams.
 
 ## Highlights
 
@@ -13,7 +14,7 @@ Running coding agents across laptops, dev servers, and remote boxes quickly turn
 | **Background launch &amp; fork** | Start, fork, resume, restart, and close background sessions in **tmux** or **Herdr** directly from the web UI or CLI. |
 | **Remote files &amp; terminals** | Browse, search, preview, and download files on any connected machine. Play and seek local audio and video directly in Files using your browser's supported codecs, or open a standalone web terminal when you need a shell. |
 | **Safe, no-resend delivery** | Unconfirmed prompts never silently resend or duplicate work; reconnecting or refreshing simply reloads history safely. |
-| **Scriptable CLI &amp; Teams bridge** | Automate sessions, history, launches, files, and terminals with `--json` output, or forward sessions to Microsoft Teams. |
+| **Scriptable CLI &amp; Teams bridge** | Automate sessions, history, launches, files, and terminals with `--json` output, or forward Copilot sessions to Microsoft Teams. |
 
 Local file links in a conversation open directly in that session's **Files**
 panel. Open several files as tabs, use the leftmost toolbar button to hide or
@@ -38,7 +39,7 @@ Use **Description** in **Overview** for formatted project notes, separate from t
 
 **Issues** groups the list by status and also offers a Board view. Issues open in the project workspace with the issue ID in the project header and all properties visible. Sub-issues inherit their parent's milestone unless assigned another one. Progress counts non-canceled leaf issues only; Started includes work in progress or in review. **Activity** shows the update history and lets you write a progress note or generate an editable draft from issue states and linked session titles. **Overview** shows the latest update.
 
-**New issue** opens a compact composer on desktop and a full-screen editor on phones. Type or paste Markdown directly into the formatted description. Choose status, priority, linked session, project, labels and milestone, or open **More properties** for due dates, parents and relations. **Create more** keeps the selected properties for the next issue without copying its title, description, images or relations.
+**New issue** opens a compact composer on desktop and a full-screen editor on phones. Type or paste Markdown directly into the formatted description. Choose status, priority, linked session, project, labels and milestone, or open **More properties** for due dates, parents and relations. **Create more** keeps the selected properties for the next issue without copying its title, description, images, session or relations.
 
 In an issue’s **Activity**, type or paste Markdown into a comment to see the formatting as you write, just like in project, milestone and issue descriptions. Click the send arrow or press **Ctrl+Enter** (**Cmd+Enter** on Mac) to post up to 4,096 Markdown characters.
 
@@ -46,7 +47,7 @@ Under **Agent** on an issue or sub-issue, the first linked session is the lead. 
 
 **Make lead** transfers responsibility without sending a prompt or interrupting either session. The former lead stays linked as a collaborator. Transfer first before unlinking a lead with collaborators. Older issues keep their previously assigned session. The lead manages issue status and submits the combined result for human review; collaborators report their part in comments.
 
-Choose **Create issue from message** from a message's context menu to go the other way. **Session info** links back to the issues. Review and completion are manual; ending a session does not close an issue.
+Choose **Create issue** from a message's context menu to use its text without assigning the source session. Choose **Link session** to assign one explicitly. Parent and child issues have independent agents. **Session info** links back to explicitly linked issues. Review and completion are manual; ending a session does not close an issue.
 
 The **Sessions** list on the overview includes the entire project, even when the sidebar is filtered. Use the pencil next to **Sessions** to draft a conversation in that directory. Upgrading removes the former Focus workbench, coordinator, tasks and receipts; session history is unaffected.
 
@@ -104,22 +105,29 @@ tag with both full and compact packages via `gh`. Ordinary development pushes do
 
 ## Agents & Roadmap
 
-**erga** is built as a multi-agent workspace across machines, with agent backends added incrementally:
+Choose the integration for the agent running on each machine. Claude Code
+and Codex are opt-in and use local Unix sockets, not ACP.
 
 | Agent | Integration | Status |
 | --- | --- | --- |
 | **GitHub Copilot CLI** | Official Copilot extension | **Supported now** |
-| **Claude Code (`cc`)** | Agent Client Protocol (ACP) | **Planned** |
-| **OpenAI Codex (`codex`)** | Agent Client Protocol (ACP) | **Planned** |
+| **Claude Code (`claude`)** | [Official Mod API](claude-code.md) | Opt-in: `ERGA_CLAUDE=1` |
+| **OpenAI Codex (`codex`)** | [Shared App Server](codex.md) | Opt-in: `ERGA_CODEX_SOCKET` |
 | **Pi (`pi`)** | Agent Client Protocol (ACP) | **Planned** |
 
-### Why Copilot CLI Extension Mode Has Extra Advantages
+**Claude Code:** Enable the daemon setting and install the [erga Mod](claude-code.md).
+Start `claude` normally or run `/reload-plugins` in an existing interactive terminal.
 
-ACP will bring unified session control across Claude Code, Codex, Pi, and other ACP-compatible agents inside the same mobile UI, CLI, and Teams bridge.
+**Codex:** Connect the terminal with `codex --remote` to the [shared App Server](codex.md#connect).
+Set `ERGA_CODEX_SOCKET` in the daemon environment to the **absolute filesystem path**
+of the same private Unix socket, for example `"$HOME/.codex-erga/app.sock"`.
+Only the Codex commands use the `unix://` prefix. erga joins loaded threads by
+ID; it cannot take over a standalone embedded `codex` session.
 
-For **GitHub Copilot CLI**, `erga` integrates through Copilot's official in-process extension API, which unlocks a few extra benefits beyond standard subprocess/protocol bridges:
-- **Live coexistence with your terminal:** Attach to interactive Copilot sessions you already started in your own terminal—switch seamlessly between terminal and browser/CLI without restarting or taking over the session.
-- **Native session continuity:** Reads Copilot's native on-disk history directly without duplicating transcripts, and supports native fork, model/context switching, interactive prompts, and in-place extension reloads.
+Both integrations share the terminal's session with the web UI and CLI.
+Disconnecting erga does not stop the terminal. Check `erga session info <id> --json`
+for available controls. Background launch, fork, model switching and Teams
+remain Copilot-specific.
 
 ## Quick Start
 
@@ -161,9 +169,10 @@ an empty directory and run `npm ci --omit=dev`, `npm link`, then `erga init` the
 and credentials. `ERGA_HOME`, `ERGA_STORAGE_HOME`, `ERGA_SERVER_TOKEN` and
 `ERGA_DAEMON_TOKEN` take precedence over their `ABR_` equivalents.
 
-### 2. Install the Copilot CLI extension
+### 2. Connect an agent
 
-On each machine running Copilot CLI:
+For [Claude Code](claude-code.md) or [Codex](codex.md), follow the linked setup
+before starting the daemon. On each machine running Copilot CLI:
 
 ```sh
 erga ext install
@@ -183,7 +192,7 @@ erga server run
 erga daemon run --workspace-root ~/projects
 ```
 
-The daemon reads and creates sessions under `$COPILOT_HOME/session-state` (default `~/.copilot/session-state`). To use `./session-state` instead, install the extension in that Copilot home and run:
+The daemon reads and creates **Copilot** sessions under `$COPILOT_HOME/session-state` (default `~/.copilot/session-state`). To use `./session-state` instead, install the extension in that Copilot home and run:
 
 ```sh
 COPILOT_HOME="$PWD" erga ext install
@@ -207,13 +216,16 @@ Search and filters temporarily reveal matching sessions without changing saved e
 
 Copy the address bar to bookmark a session (`/s/<id>`), project (`/p/<id>`),
 machine (`/m/<id>`), connection (`/c/<id>`) or Settings (`/settings`).
-Links use eight-character IDs and still require sign-in. Back and Forward
+Links use eight-character IDs and still require sign-in. **Copy session ID**
+copies just the eight characters after `/s/`. Session search and `erga session`
+accept this case-sensitive ID. Back and Forward
 switch workspaces without stepping through searches, filters or scrolling.
 Project paths also support Activity (`/a`), Issues (`/i`), an issue (`/i/42`),
 a document (`/d/<id>`), a milestone (`/m/<id>`) and its issues (`/m/<id>/i`).
 Session paths can end in a message sequence (`/128`) or a subagent (`/a/<id>`).
 These nested IDs use four characters. Use **Copy link** on a conversation
 message or jump from the message index to get its address.
+**Copy ID** copies only the part after `/s/`, for example `AbCd1234/128`.
 
 Right-click a message (double-tap on touch screens) and choose **Pin message**.
 Scroll the row below the session header horizontally, select a pin to jump back,
@@ -295,7 +307,7 @@ erga project activity
 `project list` discovers recorded session directories across machines. Other
 commands default to the configured machine and exact current directory. Pass
 `--machine <id> --cwd <path>` to target another recorded project. The project
-must already have an erga extension session; no repository files are created.
+must already have a recorded Copilot, Claude Code or Codex session; no repository files are created.
 `project info --full` includes documents and attachment data.
 
 `project info` returns the summary, description, document index, current milestone
@@ -349,6 +361,11 @@ erga session annotations <session> --revision 0 --name Research --tags work,revi
 erga session receipt <command-uuid> --json
 ```
 
+For Claude Code and Codex, paths such as `/tmp/file` are ordinary text.
+When a leading slash could be a command, type `\/` in the composer or CLI:
+`erga session send <session> '\/my folder/file'` sends `/my folder/file`.
+Unescaped commands such as `/model /tmp/file` never fall back to prompts.
+
 In the browser, **Session actions → Switch user** lists accounts already signed in
 to the targeted Copilot session. Select an available account and confirm. **Info → User**
 shows the reported identity. This does not change your erga sign-in or Teams connection.
@@ -385,7 +402,9 @@ The model picker also sets reasoning effort and context length when supported.
 Those defaults apply to new sessions, not to resumes, forks or already open
 sessions. **Copilot default** leaves the choice to the local Copilot CLI.
 
-On an issue, **New** starts the agent in the background without opening chat. The first
+On an issue, **New** reserves a session ID for that issue immediately, without
+opening chat. Switching issues, projects or sessions does not change the target.
+The server saves the link once the launch receipt and registration match. The first
 message includes the title, machine ID, exact project directory, issue key, optional parent
 and effective milestone, description and any images. Images stay in place in
 the text, with one attachment per referenced image. Older attachments without

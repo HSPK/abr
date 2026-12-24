@@ -30,7 +30,7 @@ export function MessageIssueDialog(props: Props) {
     const current = () => draft() === initial && view.signedIn && view.inventorySessions.some(item =>
       item.id === source.id && item.generation === source.generation && item.machineId === source.machineId && item.cwd === source.cwd);
     return <CreateIssue request={props.actions().projectRequest} notify={props.actions().notify} target={source} current={current}
-      initial={{ status: "Todo", title, description: text === title ? "" : text, sessionIds: [source.id] }}
+      initial={{ status: "Todo", title, description: text === title ? "" : text }}
       close={close} />;
   }}</Show>;
 }

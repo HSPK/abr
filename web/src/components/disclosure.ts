@@ -69,21 +69,25 @@ export function toggleLazyDetails(details: HTMLDetailsElement, mount: (open: boo
 
 const rowFolds = new WeakMap<HTMLElement, () => void>();
 
+export function cancelRowDisclosure(container: HTMLElement) {
+  rowFolds.get(container)?.();
+}
+
 // Virtual lists must commit their final geometry once. Move only mounted rows
 // from their previous screen positions; never animate the measured row height.
 export function prepareRowDisclosure(container: HTMLElement, open: boolean) {
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-  if (reduced.matches || !container.clientWidth) {
-    rowFolds.get(container)?.();
+  if (reduced.matches || document.visibilityState !== "visible" || !container.clientWidth) {
+    cancelRowDisclosure(container);
     return;
   }
   const before = new Map<Element, DOMRect>();
   for (const row of container.children) {
     if (!row.hasAttribute("inert")) before.set(row, row.getBoundingClientRect());
   }
-  rowFolds.get(container)?.();
+  cancelRowDisclosure(container);
   return () => {
-    if (!container.isConnected || !container.clientWidth || reduced.matches) return;
+    if (!container.isConnected || !container.clientWidth || reduced.matches || document.visibilityState !== "visible") return;
     const options = { ...timing(open), id: "row-disclosure" };
     const animations: Animation[] = [];
     const bounds = container.getBoundingClientRect();
@@ -141,15 +145,21 @@ export function prepareRowDisclosure(container: HTMLElement, open: boolean) {
       }
     }
     if (!animations.length) return;
+    // A suspended page can freeze the exit layer before animation.finished.
+    const listeners = new AbortController();
     const stop = () => {
-      reduced.removeEventListener("change", stop);
+      listeners.abort();
       rowFolds.delete(container);
       exit?.remove();
       exit?.replaceChildren();
       for (const animation of animations) animation.cancel();
     };
     rowFolds.set(container, stop);
-    reduced.addEventListener("change", stop);
+    const { signal } = listeners;
+    reduced.addEventListener("change", stop, { signal });
+    document.addEventListener("visibilitychange", stop, { signal });
+    window.addEventListener("pagehide", stop, { signal });
+    window.addEventListener("resize", stop, { signal });
     void Promise.allSettled(animations.map(item => item.finished)).then(() => {
       if (rowFolds.get(container) === stop) stop();
     });

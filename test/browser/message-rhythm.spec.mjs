@@ -8,6 +8,88 @@ async function settleDisclosure(events) {
     .filter(animation => animation.id === "row-disclosure").map(animation => animation.finished)));
 }
 
+test.describe("adjacent replies on a phone", () => {
+  test.use({ viewport: { width: 402, height: 874 }, hasTouch: true, isMobile: true, colorScheme: "dark" });
+
+  test("auto-folding and reopening a long turn keeps both senders with their own replies", async ({ page, request }, info) => {
+    const headers = { authorization: `Bearer ${TEST_TOKEN}` };
+    await request.post(`${CONTROL_URL}/reset`, { headers, data: { adjacentReplies: true } });
+    await page.goto("/");
+    await page.locator("#token").fill(TEST_TOKEN);
+    await page.locator("#connect").click();
+    await expandSessionProjects(page);
+    await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).tap();
+    const events = page.locator("#events");
+    await expect(events.locator(".running-row")).toBeVisible();
+    await request.post(`${CONTROL_URL}/events`, { headers, data: {
+      type: "assistant.message", timestamp: "2026-01-01T03:12:12.000Z",
+      data: { content: "Second reply. **Create issue** now fits the menu.", phase: "final_answer" },
+    } });
+    const last = events.getByRole("button", { name: "Thought for 1m 12s" });
+    async function checkOrder(stage) {
+      await expect(last).toBeVisible();
+      await settleDisclosure(events);
+      await expect(events.locator(".fold-exit")).toHaveCount(0);
+      const layout = await events.evaluate(root => {
+        const entries = [...root.querySelectorAll(".event.user, .speaker-row, .tool-call-group, .event.assistant")].slice(-8);
+        const boxes = entries.map(row => row.getBoundingClientRect());
+        return {
+          rows: entries.map(row => row.dataset.userMessage ? "prompt" : row.matches(".speaker-row") ? "sender"
+            : row.matches(".tool-call-group") ? row.textContent : row.textContent.split(".")[0]),
+          ordered: boxes.every((box, i) => !i || box.top >= boxes[i - 1].bottom - 1),
+          aligned: entries.filter(row => row.matches(".speaker-row")).every(row => {
+            const avatar = row.querySelector(".message-avatar").getBoundingClientRect();
+            const label = row.querySelector(".event-label").getBoundingClientRect();
+            return Math.abs(avatar.top - label.top) < 1 && row.contains(document.elementFromPoint(avatar.x + 10, avatar.y + 10));
+          }),
+        };
+      });
+      expect(layout).toEqual({ rows: ["prompt", "sender", "Thought for 1m 24s", "First reply",
+        "prompt", "sender", "Thought for 1m 12s", "Second reply"], ordered: true, aligned: true });
+      const png = await page.screenshot({ path: info.outputPath(`${stage}.png`), scale: "css", fullPage: true });
+      // WebKit can report the right DOM boxes while painting a positioned
+      // avatar on a different line. Check the rendered symbols, too.
+      const painted = await events.evaluate(async (root, data) => {
+        const image = await createImageBitmap(new Blob([Uint8Array.from(atob(data), c => c.charCodeAt(0))], { type: "image/png" }));
+        const canvas = document.createElement("canvas");
+        canvas.width = image.width; canvas.height = image.height;
+        const context = canvas.getContext("2d");
+        context.drawImage(image, 0, 0);
+        image.close();
+        return [...root.querySelectorAll(".speaker-row .event-label")].slice(-2).map(label => {
+          const { top } = label.getBoundingClientRect();
+          const pixels = context.getImageData(14, Math.round(top), 24, 24).data;
+          return pixels.some((value, index) => index % 4 === 0 && value > 140);
+        });
+      }, png.toString("base64"));
+      expect(painted).toEqual([true, true]);
+    }
+    await checkOrder("auto-folded");
+    await last.tap();
+    await expect(last).toHaveAttribute("aria-expanded", "true");
+    await settleDisclosure(events);
+    const interrupted = await last.evaluate(button => {
+      const log = button.closest("#events");
+      button.click();
+      const animations = log.getAnimations({ subtree: true }).filter(animation => animation.id === "row-disclosure");
+      for (const animation of animations) {
+        animation.pause();
+        animation.currentTime = 30;
+      }
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+      const cleared = !log.querySelector(".fold-exit") && animations.every(animation => animation.playState === "idle");
+      delete document.visibilityState;
+      document.dispatchEvent(new Event("visibilitychange"));
+      return { started: animations.length > 0, cleared };
+    });
+    expect(interrupted).toEqual({ started: true, cleared: true });
+    await checkOrder("refolded");
+    await page.reload();
+    await checkOrder("reloaded");
+  });
+});
+
 test("a completed turn transfers its activity once, only after the first expansion", async ({ page, request }, info) => {
   const headers = { authorization: `Bearer ${TEST_TOKEN}` };
   await request.post(`${CONTROL_URL}/reset`, { headers, data: { messageRhythm: true } });

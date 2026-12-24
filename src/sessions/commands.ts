@@ -1,12 +1,31 @@
 import { HttpError } from "../shared/service.js";
+import { inputSyntax } from "../shared/session-input.js";
+import { isNativeAdapter } from "./session-visibility.js";
 import type { Command, CommandResult, Session } from "../protocol.js";
 import { commandFingerprint, type BridgeStore } from "../storage/store.js";
 import type { StoreAccess } from "../storage/store-protocol.js";
 import { messageControlError, promptModelWaitMs, promptSyntaxError } from "../../extensions/copilot/input.mjs";
-import { MAX_PENDING_INPUT_BYTES } from "../../extensions/copilot/image-input.mjs";
+import { imageCountLimit, MAX_PENDING_INPUT_BYTES } from "../../extensions/copilot/image-input.mjs";
 
-export function commandReceiptTimeout(command: Command) {
-  return 30_000 + (command.kind === "prompt" && command.model ? promptModelWaitMs : 0);
+export const RECEIPT_TIMEOUT_MS = 30_000;
+
+export function receiptDeadline(command: Command, adapter: Session["adapter"], stopDeadline?: number) {
+  // Claude acknowledges prompts on entry, which can wait behind a running turn.
+  // The Mod heartbeat and pending command IDs govern delivery instead.
+  if (adapter === "claude" && command.kind === "prompt") return undefined;
+  const deadline = Date.now() + RECEIPT_TIMEOUT_MS + (command.kind === "prompt" && command.model ? promptModelWaitMs : 0);
+  return adapter === "claude" && command.kind === "interrupt" && stopDeadline !== undefined
+    ? Math.min(deadline, stopDeadline) : deadline;
+}
+
+export function scheduleReceiptTimeout(deadline: number | undefined, timers: Set<NodeJS.Timeout>, expire: () => void) {
+  if (deadline === undefined) return undefined;
+  const timer = setTimeout(() => {
+    timers.delete(timer);
+    expire();
+  }, Math.max(0, deadline - Date.now()));
+  timers.add(timer);
+  return timer;
 }
 
 export function commandResult(command: Command, status: CommandResult["status"], error?: string): CommandResult {
@@ -35,7 +54,7 @@ export async function existingCommandAsync(store: StoreAccess, command: Command)
 export function validateTarget(store: Pick<BridgeStore, "getSession" | "pendingPayloadBytes">, command: Command): Session {
   const session = store.getSession(command.sessionId);
   if (!session) throw new HttpError(404, "Session not found");
-  if (session.adapter !== "extension") throw new HttpError(403, "Only extension sessions are supported");
+  if (!isNativeAdapter(session.adapter)) throw new HttpError(403, "Only native sessions are supported");
   if (!session.connected) throw new HttpError(409, "Session is disconnected");
   if (session.generation !== command.generation) throw new HttpError(409, "Session changed; select it again");
   if (command.kind === "message") {
@@ -55,12 +74,17 @@ export function validateTarget(store: Pick<BridgeStore, "getSession" | "pendingP
     if (!command.text.trim() && !command.attachments?.length) throw new HttpError(400, "Prompt must not be empty");
     if (command.attachments?.length) {
       if (!session.capabilities.input?.images) throw new HttpError(403, "Reload the erga extension to enable image input");
+      const limit = imageCountLimit(session.adapter);
+      if (command.attachments.length > limit) throw new HttpError(400, `Attach up to ${limit} images.`);
       if (session.models?.find(model => model.id === (command.model?.id ?? session.model))?.supportsImages === false) throw new HttpError(400, "The selected model does not support images");
       if (store.pendingPayloadBytes() + Buffer.byteLength(JSON.stringify(command)) > MAX_PENDING_INPUT_BYTES) {
         throw new HttpError(429, "Too much input is awaiting delivery. Wait before sending more images.");
       }
     }
-    const syntaxError = promptSyntaxError(command.text);
+    if (command.literal && (session.adapter === "extension" || !command.text.trimStart().startsWith("/"))) {
+      throw new HttpError(400, "Literal slash input requires a Claude or Codex prompt starting with /");
+    }
+    const syntaxError = !command.literal && inputSyntax(session.adapter, command.text) !== "literal" && promptSyntaxError(command.text);
     if (syntaxError) throw new HttpError(400, syntaxError);
     if (command.mode !== undefined && command.mode !== "auto" &&
         !session.capabilities.input?.modes.includes(command.mode)) {
@@ -73,7 +97,7 @@ export function validateTarget(store: Pick<BridgeStore, "getSession" | "pendingP
     if (session.adapter !== "extension" || !session.capabilities.input?.slashCommands.some((item) => item.name === name)) {
       throw new HttpError(403, name === "extensions"
         ? "This session does not advertise extension reload. Update its erga extension files and reload once in Copilot to enable this control."
-        : "Unsupported web slash command; see the session's supported commands or use the local Copilot terminal");
+        : "Unsupported web slash command; see the session's supported commands or use the local terminal");
     }
     if (name === "extensions") {
       if (!/^\/extensions\s+reload$/i.test(command.text.trim())) throw new HttpError(400, "Use /extensions reload");

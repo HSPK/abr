@@ -8,8 +8,10 @@ import type { ApplicationActions } from "./contracts.ts";
 export function createMachineRequest(request: Request, disconnect: (message: string) => void): ApplicationActions["machineRequest"] {
   return async (id, query, signal) => {
     try {
+      const { issueId, ...body } = query;
       const reply = workspaceReplySchema.parse(await request(`/api/machines/${encodeURIComponent(id)}/workspace`,
-        { method: "POST", body: query, signal, ...(["session-open", "session-fork", "session-resume"].includes(query.operation) ? { timeoutMs: 50000 } : {}) }));
+        { method: "POST", body, signal, ...(issueId !== undefined && { headers: { "X-Erga-Issue-Id": String(issueId) } }),
+          ...(["session-open", "session-fork", "session-resume"].includes(query.operation) ? { timeoutMs: 50000 } : {}) }));
       if (reply.operation !== query.operation || "id" in query && (!("id" in reply) || reply.id !== query.id) ||
         "nativeSessionId" in query && (!("nativeSessionId" in reply) || reply.nativeSessionId !== query.nativeSessionId)) throw new RequestFailure("protocol");
       return reply;

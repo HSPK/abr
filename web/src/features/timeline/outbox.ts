@@ -9,6 +9,7 @@ type Prompt = Extract<Command, { kind: "prompt" }>;
 type Outgoing = Pick<Prompt, "id" | "sessionId" | "generation" | "text" | "attachments" | "mode">;
 interface ProjectionWindow { epoch: string | null; newest: number }
 interface LocalPrompt {
+  adapter?: Session["adapter"];
   attachmentCount: number;
   images: { index: number; name: string; mimeType: string }[];
   command: Outgoing;
@@ -63,7 +64,7 @@ export class Outbox {
     return this.entries.size < 100 && bytes <= 4 * 1024 * 1024;
   }
   add(command: Prompt, session: Session, nativeCursor = 0, nativeEpoch: string | null = null, nativeTail = nativeCursor) {
-    this.entries.set(command.id, localPrompt(command, session.user, nativeCursor, nativeEpoch, nativeTail));
+    this.entries.set(command.id, { ...localPrompt(command, session.user, nativeCursor, nativeEpoch, nativeTail), adapter: session.adapter });
   }
   rejectedPrompt(id: string) {
     return this.entries.get(id)?.status === "rejected" ? this.rejected.peek(id)?.command : undefined;
@@ -71,6 +72,11 @@ export class Outbox {
   update(id: string, status: LocalPrompt["status"], result: Partial<CommandResult> = {}, retry?: { command: Prompt; inputBytes: number }) {
     const item = this.entries.get(id);
     if (!item) return;
+    // prompt.submit has no native message UUID. Never correlate by matching text.
+    if (item.adapter === "claude" && status === "accepted" && !result.messageId) {
+      this.entries.delete(id);
+      return;
+    }
     if (status === "rejected") {
       if (!retry) { this.entries.delete(id); return; }
       this.rejected.set(id, retry);

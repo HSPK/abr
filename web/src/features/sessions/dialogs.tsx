@@ -7,6 +7,7 @@ import { SessionCloseDialog } from "./close-confirmation.tsx";
 import { createEffect, createSignal, onCleanup, Show } from "solid-js";
 import { sessionLaunchSchema, type WorkspaceReply } from "../../../../src/protocol/machine-workspace-protocol.ts";
 import { RequestFailure } from "../../shared/request.ts";
+import { shortId } from "../../shared/short-id.ts";
 import { machineError } from "../machines/types.ts";
 import { MessageIssueDialog, SessionIssues } from "../projects/session-issues.tsx";
 
@@ -50,7 +51,7 @@ function InspectorDialog(props: SessionDialogsProps) {
         </div><Notice id="workspace-copy-feedback" class="field-help inspector-copy-feedback" /></dd></div>
         <div><dt>Process</dt><dd id="target-pid">{view.inspector.pid}</dd></div>
         <div><dt>Access</dt><dd id="target-capability">{view.inspector.capability}</dd></div>
-        <div><dt>Session ID</dt><dd><div class="info-workspace"><span id="inspector-session-id">{view.inspector.id}</span>
+        <div><dt>Session ID</dt><dd><div class="info-workspace"><span id="inspector-session-id">{view.inspector.id && shortId(view.inspector.id)}</span>
           <Button id="copy-session" class="button text-button compact" aria-label="Copy session ID" onClick={() => props.actions().copyInspectorField("session")}>Copy</Button>
         </div><Notice id="session-copy-feedback" class="field-help inspector-copy-feedback" /></dd></div>
         <div><dt>Generation</dt><dd id="target-generation">{view.inspector.generation}</dd></div>

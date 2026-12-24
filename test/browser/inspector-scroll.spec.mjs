@@ -33,7 +33,7 @@ for (const viewport of [{ width: 1440, height: 800 }, { width: 390, height: 844 
       await expect(page.locator("#inspector-session-title")).toHaveText(title.trim());
       await expect(page.locator("#target-path")).toHaveText(cwd);
       await page.locator("#copy-session").click();
-      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(PAYMENTS);
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(new URL(page.url()).pathname.split("/")[2]);
       expect(await page.locator("#session-inspector").evaluate(element => element.scrollTop)).toBeGreaterThan(0);
       expect(await page.locator("#inspector-dialog").evaluate(element => element.scrollTop)).toBe(0);
       expect((await close.boundingBox()).y).toBe(top);

@@ -1,7 +1,7 @@
 import { batch } from "solid-js";
 import { navigationPreview, userOverviewResponseSchema as overviewSchema, userWindowResponseSchema as windowSchema } from "../../../../src/protocol/navigation-protocol.ts";
 import type { TimelineController } from "./controller.ts";
-import { isUserMessage, messageText, type UserMessageItem } from "../../domain/model.ts";
+import { isNativeAdapter, isUserMessage, messageText, type UserMessageItem } from "../../domain/model.ts";
 import { RequestFailure } from "../../shared/request.ts";
 import { mergeNavigationWindow, navigationItem, NavigationPages, validateNavigationEntries, type WindowMerge } from "./navigation-window.ts";
 import { RecentQuestions } from "./recent-questions.ts";
@@ -257,7 +257,7 @@ export class UserNavigation implements UserNavigationActions {
 
   setOpen(open: boolean, focus = true) {
     const t = this.timeline;
-    const next = Boolean(open && t.visible && t.session?.adapter === "extension");
+    const next = Boolean(open && t.visible && isNativeAdapter(t.session?.adapter));
     const changed = next !== t.indexOpen;
     const targetOrdinal = next ? view.previewOrdinal ?? this.currentOrdinal() : 1;
     t.indexOpen = next;

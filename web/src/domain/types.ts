@@ -73,6 +73,10 @@ export interface EventData extends Record<string, unknown> {
   hasError?: boolean;
   status?: string;
   contentTruncated?: boolean;
+  imageNotice?: string;
+  contentOffset?: number;
+  nextContentOffset?: number;
+  previousContentOffset?: number;
   fullContentLength?: number;
   truncated?: boolean;
   detailsCaptured?: boolean;

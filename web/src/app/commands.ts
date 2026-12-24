@@ -1,4 +1,5 @@
 import type { Command, CommandResult as Result } from "../../../src/protocol.ts";
+import { inputSyntax, promptDraft, promptInput } from "../../../src/shared/session-input.ts";
 import type { UIElements } from "../shared/dom.ts";
 import type { InputComposer } from "../features/composer/controller.ts";
 import { slashName } from "../features/composer/controller.ts";
@@ -12,7 +13,7 @@ import { commandId, supportsSecureIds } from "../shared/command-id.ts";
 import type { SyncChange } from "../shared/connection.ts";
 import type { TimelineController } from "../features/timeline/controller.ts";
 import { supportsImages, type ImageDrafts } from "../features/composer/images.ts";
-import { MAX_PENDING_INPUT_BYTES } from "../../../extensions/copilot/image-input.mjs";
+import { fitsImageCommand, MAX_PENDING_INPUT_BYTES } from "../../../extensions/copilot/image-input.mjs";
 import { postCommand, readCommandReceipt, rejectedCommand, unconfirmedCommandMessage } from "./command-response.ts";
 interface CommandContext {
   timeline: TimelineController;
@@ -113,7 +114,7 @@ export function createCommands(context: CommandContext) {
       if (status === "delivery_unknown" && previousStatus !== status && record.command.kind !== "prompt") notify("Delivery unconfirmed");
     }
     if (restoreInput) {
-      ui.message.value = record.command.text;
+      ui.message.value = record.command.kind === "prompt" ? promptDraft(record.command) : record.command.text;
       if (record.command.kind === "prompt") images.restore({ id: record.command.sessionId, generation: record.command.generation }, record.command.attachments);
       input.update();
       state.inputVersion++;
@@ -262,9 +263,9 @@ export function createCommands(context: CommandContext) {
 
   async function sendCommand(kind: ComposerCommand["kind"], expected?: SessionTarget, modelCommand?: string, retry?: Prompt) {
     const session = confirmedTarget();
-    const text = retry?.text ?? modelCommand ?? (kind === "interrupt" ? "" : ui.message.value);
+    const text = retry ? promptDraft(retry) : modelCommand ?? (kind === "interrupt" ? "" : ui.message.value);
     const preserveDraft = modelCommand !== undefined;
-    if (!retry && kind === "prompt" && slashName(text) !== null) kind = "slash";
+    if (!retry && kind === "prompt" && inputSyntax(session?.adapter, text) === "slash") kind = "slash";
     const capability = kind === "slash" ? "prompt" : kind;
     if (!state.viewVisible || !isConversationPage(state.page) || !session?.connected || session.restarting || !state.online || state.socketStatus.state !== "connected" || state.authBusy || state.sending || !session.capabilities[capability] || state.pendingCommands.size >= MAX_PENDING_COMMANDS ||
         (kind !== "interrupt" && modelChangePending(state, session)) ||
@@ -291,7 +292,10 @@ export function createCommands(context: CommandContext) {
     const target = { id: commandId(), sessionId: session.id, generation: session.generation };
     const command: Command = retry ? { ...retry, ...target } : kind === "interrupt" ? { ...target, kind }
       : kind === "slash" ? { ...target, kind, text }
-      : { ...target, kind, text, ...(model ? { model } : {}), ...(attachments?.length ? { attachments } : {}), ...(session.capabilities.input ? { mode: input.mode } : {}) };
+      : { ...target, kind, ...promptInput(session.adapter, text), ...(model ? { model } : {}), ...(attachments?.length ? { attachments } : {}), ...(session.capabilities.input ? { mode: input.mode } : {}) };
+    if (command.kind === "prompt" && !fitsImageCommand(command)) {
+      notice("action-error", "Message too large. Remove some images or send them separately."); return;
+    }
     const prepared = pendingCommand(command, preserveDraft ? { preserveDraft: true } : {});
     if (pendingInputBytes(state.pendingCommands, prepared) > MAX_PENDING_INPUT_BYTES) { notice("action-error", "Too much input is awaiting delivery. Wait before sending more."); return; }
     const epoch = state.epoch;

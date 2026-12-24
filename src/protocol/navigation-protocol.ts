@@ -2,11 +2,17 @@ import { z } from "zod";
 import { messageImages, splitImageText } from "../../extensions/copilot/message-images.mjs";
 
 const sequence = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+export const livePreviewSchema = z.object({
+  id: z.string().uuid(), text: z.string().max(8192), tool: z.string().max(128).optional(),
+  offset: sequence.optional(),
+  revision: sequence, timestamp: z.string().datetime(), generation: z.string().min(1).max(128),
+}).strict();
+export type LivePreview = z.infer<typeof livePreviewSchema>;
 export const userMessageEntrySchema = z.object({
   sequence: sequence.min(1), id: z.string().min(1).max(128),
   sessionId: z.string().min(1).max(512), generation: z.string().min(1).max(128),
   timestamp: z.string().datetime(), preview: z.string().max(4096),
-  imageIndices: z.array(z.number().int().min(0).max(15)).max(16).optional(),
+  imageIndices: z.array(sequence).optional(),
 }).strict();
 export const navigationEntrySchema = userMessageEntrySchema.extend({ ordinal: sequence.min(1) });
 

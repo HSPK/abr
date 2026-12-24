@@ -76,7 +76,7 @@ for (const width of [1440, 390, 320]) test(`Connections manages simultaneous acc
   await expect(status(page, "active@example.com")).toHaveAttribute("aria-label", "Connected");
   await expect(second.locator(".connection-metadata")).toBeHidden();
   await expectDisclosure(second.getByRole("button", { name: "Details" }), second.locator(".connection-metadata"), true);
-  await expect(second.locator(".connection-metadata")).toContainText(PAYMENTS);
+  await expect(second.locator(".connection-metadata")).toContainText("dpi5Fe3t");
   await expect(sessionControl(second)).toContainText("Payments API");
   const checked = page.waitForResponse(response => response.url().includes("/api/teams/check?"));
   await second.getByRole("button", { name: "Check", exact: true }).click();
@@ -92,7 +92,7 @@ for (const width of [1440, 390, 320]) test(`Connections manages simultaneous acc
   await expect(sessionControl(first)).toContainText("Documentation build");
   await expect(first.locator(".connection-metadata")).toBeHidden();
   await expect(first.locator("dl")).toContainText("generation-1");
-  await expect(first.locator("dl")).toContainText(DOCS);
+  await expect(first.locator("dl")).toContainText("mfTrtQP6");
   await page.locator(".connections-content").evaluate(element => { element.scrollTop = 0; });
   await page.screenshot({ path: info.outputPath("connections.png"), fullPage: true, animations: "disabled" });
   if (width <= 820) {
@@ -112,7 +112,7 @@ for (const width of [1440, 390, 320]) test(`Connections manages simultaneous acc
   await select(second, DOCS);
   await expect(second.locator(".connection-bound-target")).toContainText("Payments API");
   await second.getByRole("button", { name: "Switch session", exact: true }).click();
-  await expect(second.locator(".connection-metadata")).toContainText(DOCS);
+  await expect(second.locator(".connection-metadata")).toContainText("mfTrtQP6");
   await expect(second.locator(".connection-bound-target")).toHaveCount(0);
   await expect(second.locator(".connection-state")).toHaveText("Connected");
   await open(page, "active@example.com");
@@ -337,7 +337,7 @@ for (const width of [1440, 390, 320]) test(`connection settings use the shared s
   await page.getByRole("option", { name: "Select a session", exact: true }).click();
   await expect(row.getByRole("button", { name: "Switch session", exact: true })).toBeDisabled();
   await expect(row.locator(".connection-bound-target")).toContainText("Payments API");
-  await expect(row.locator(".connection-metadata")).toContainText(PAYMENTS);
+  await expect(row.locator(".connection-metadata")).toContainText("dpi5Fe3t");
   const activity = await control(request, "commands");
   expect(activity.commands).toHaveLength(0);
   expect(activity.teamsSends).toHaveLength(1);

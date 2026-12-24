@@ -6,6 +6,7 @@ import {
   type Command, type CommandResult, type InputMode, type Session, type TerminalContent,
 } from "./protocol.js";
 import { websocketUrl } from "./shared/transport.js";
+import { inputSyntax, promptInput } from "./shared/session-input.js";
 import type { StoredCommand } from "./storage/store.js";
 import { teamsStatusSchema, teamsCheckSchema, teamsSendSchema, teamsAccountsSchema, teamsControlSchema, type TeamsCheck } from "./protocol/teams-protocol.js";
 import { connectionDeliverySchema, type ConnectionDelivery } from "./protocol/connection-delivery.js";
@@ -159,10 +160,14 @@ export class AbrClient {
     let endpoint: string;
     if ("options" in query) {
       endpoint = query.operation === "history" ? "events" : query.operation;
-      for (const [key, value] of Object.entries(query.options)) if (value !== undefined) params.set(key, String(value));
+      for (const [key, value] of Object.entries(query.options)) {
+        if (query.operation === "sync" && query.options.tail && (key === "after" || key === "usersAfter")) continue;
+        if (value !== undefined) params.set(key, String(value));
+      }
     } else if (query.operation === "event") {
       endpoint = `events/${encodeURIComponent(query.eventId)}`;
       if (query.sequence !== undefined) params.set("sequence", String(query.sequence));
+      if (query.offset !== undefined) params.set("offset", String(query.offset));
     } else if (query.operation === "tool-details") {
       endpoint = `tool-calls/${encodeURIComponent(query.toolCallId)}`;
       if (query.agentId !== undefined) params.set("agentId", query.agentId);
@@ -241,9 +246,9 @@ export class AbrClient {
   }
 
   async send(session: Session, text: string, mode?: InputMode): Promise<CommandResult> {
-    if (text.trimStart().startsWith("/")) return this.slash(session, text);
+    if (inputSyntax(session.adapter, text) === "slash") return this.slash(session, text);
     return this.submit({
-      id: randomUUID(), sessionId: session.id, generation: session.generation, kind: "prompt", text,
+      id: randomUUID(), sessionId: session.id, generation: session.generation, kind: "prompt", ...promptInput(session.adapter, text),
       ...(mode === undefined ? {} : { mode }),
     });
   }

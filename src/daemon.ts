@@ -8,12 +8,15 @@ import { RuntimeStore } from "./storage/runtime-store.js";
 import { createHttpService } from "./http/http.js";
 import { InteractionProxy, InspectionProxy, type InspectionRead } from "./sessions/session-read-rpc.js";
 import type { InteractionReadRequest } from "./protocol/interaction-protocol.js";
-import { commandReceiptTimeout, commandResult, existingCommandAsync as existingCommand, validateTarget } from "./sessions/commands.js";
+import { receiptDeadline, scheduleReceiptTimeout, commandResult, existingCommandAsync as existingCommand, validateTarget } from "./sessions/commands.js";
 import { loadExtensionSettings, requirePrivate } from "./shared/config.js";
 import { PersistenceError } from "./storage/store-persistence.js";
 import { NativeHistoryReader } from "./history/native-history.js";
 import { enrichNativeTodos } from "./history/native-todos.js";
-import { registeredProcessState } from "./sessions/session-visibility.js";
+import { isNativeAdapter, registeredProcessState } from "./sessions/session-visibility.js";
+import type { NativeAdapter, NativeHost } from "./sessions/native-adapter.js";
+import { startClaude } from "./claude/index.js";
+import { startCodex } from "./codex/index.js";
 import { responseAfterEvent } from "./sessions/session-response.js";
 import { MachineWorkspace } from "./workspace/machine-workspace.js";
 import { HistorySourceError, historyBinding, historyFailure, historySession, type HistoryRead } from "./history/history-source.js";
@@ -21,7 +24,7 @@ import { BoundedHistoryReader } from "./history/history-rpc.js";
 import { authorized, parseWire, sendWire, websocketUrl } from "./shared/transport.js";
 import { HttpError, closeServer, heartbeatSockets, listen, validateListen, type RunningService, type ServiceOptions } from "./shared/service.js";
 import {
-  activitySchema, errorMessage, sessionKey, type BridgeEvent, type Command, type CommandResult,
+  activitySchema, errorMessage, resultSchema, sessionKey, sessionSchema, type BridgeEvent, type Command, type CommandResult,
   type HistoryReadRequest, type Session, type TerminalReadRequest,
 } from "./protocol.js";
 
@@ -29,6 +32,7 @@ export interface DaemonOptions extends ServiceOptions {
   machineId: string;
   upstream?: { url: string; token: string };
   workspaceRoot?: string;
+  claude?: boolean;
 }
 
 function eventActivity(type: string): Session["activity"] | undefined {
@@ -80,9 +84,30 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
   const update = new RuntimeUpdate("daemon", options);
   let preparedFor: WebSocket | undefined;
   const deliveryTimers = new Set<NodeJS.Timeout>();
+  const adapters = new Map<Session["adapter"], NativeAdapter>();
+  function adapterHost(adapter: "claude" | "codex"): NativeHost {
+    return {
+      machineId: options.machineId,
+      publish(value) {
+        if (stopping) return;
+        const session = sessionSchema.parse(value);
+        if (session.adapter !== adapter || session.machineId !== options.machineId ||
+            session.id !== sessionKey(options.machineId, adapter, session.nativeSessionId)) throw new Error("Invalid native binding");
+        if (!session.connected && store.getSession(session.id)?.generation !== session.generation) return;
+        publishSession(session);
+      },
+      changed(id, generation) {
+        const session = store.getSession(id);
+        if (session?.adapter === adapter && session.generation === generation) notifyHistoryChanged(id);
+      },
+    };
+  }
+  const secrets = [options.token, options.upstream?.token, process.env.ERGA_SERVER_TOKEN, process.env.ABR_SERVER_TOKEN]
+    .filter((value): value is string => Boolean(value));
+  const canReadToolDetails = async () => (await loadExtensionSettings(options.home)).captureToolDetails;
   const nativeHistory = new NativeHistoryReader({
-    secrets: [options.token, options.upstream?.token, process.env.ERGA_SERVER_TOKEN, process.env.ABR_SERVER_TOKEN],
-    canReadToolDetails: async () => (await loadExtensionSettings(options.home)).captureToolDetails,
+    secrets,
+    canReadToolDetails,
     onChange: (nativeSessionId) => {
       if (!stopping) {
         const session = store.getSession(sessionKey(options.machineId, "extension", nativeSessionId));
@@ -90,7 +115,12 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
       }
     },
   });
-  const boundedHistory = new BoundedHistoryReader(options.historyRead ?? ((session, query) => nativeHistory.read(session, query)), options.historyTimeoutMs);
+  const boundedHistory = new BoundedHistoryReader(options.historyRead ?? (async (session, query) => {
+    if (session.adapter === "extension") return nativeHistory.read(session, query);
+    const adapter = adapters.get(session.adapter);
+    if (!adapter) throw new HistorySourceError("Native adapter is offline", 409);
+    return adapter.read(session, query);
+  }), options.historyTimeoutMs);
   let upstream: WebSocket | undefined;
   const receiptAcks = new WeakMap<WebSocket, Set<string>>();
   const replayJobs = new WeakMap<WebSocket, { again: boolean; promise: Promise<void> }>();
@@ -108,6 +138,15 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
   });
   const interactionProxy = new InteractionProxy(id => store.getSession(id), session => extensions.get(session.id));
   const inspectionProxy = new InspectionProxy(id => store.getSession(id), session => extensions.get(session.id));
+  async function readInteractions(session: Session) {
+    if (session.adapter === "extension") return interactionProxy.read(session);
+    const adapter = adapters.get(session.adapter);
+    if (!adapter || !session.connected || !session.capabilities.interactions) throw new HttpError(409, "Adapter is unavailable");
+    const result = await adapter.interactions(session);
+    const current = store.getSession(session.id);
+    if (!current?.connected || historyBinding(current) !== historyBinding(session)) throw new HttpError(409, "Interaction binding changed");
+    return result;
+  }
   const readInspection: InspectionRead = async (session, query) => {
     if (typeof query !== "string" && !(await loadExtensionSettings(options.home)).captureToolDetails) {
       return { kind: "tasks", rows: [], total: 0, truncated: false, detail: { ...query.shell, disabled: true } };
@@ -116,8 +155,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     return query === "todos" && snapshot.kind === "todos" ? enrichNativeTodos(session.nativeSessionId, snapshot) : snapshot;
   };
   const server = createHttpService({
-    token: options.token, store, submit, historyRead: readHistory,
-    interactionRead: interactionProxy.read, inspectionRead: readInspection, name: "erga-daemon",
+    token: options.token, store, submit: command => submit(command), historyRead: readHistory,
+    interactionRead: readInteractions, inspectionRead: readInspection, name: "erga-daemon",
   });
   const inspectionRequests = new Set<string>();
   const interactionRequests = new Set<string>();
@@ -144,7 +183,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
         const snapshot = await readInspection(session, request.shell ? { kind: "tasks", shell: request.shell } : request.kind);
         if (!stopping && socket === upstream) sendWire(socket, { ...request, type: "session-inspection-result", status: "ok", snapshot });
       } else {
-        const snapshot = await interactionProxy.read(session);
+        const snapshot = await readInteractions(session);
         if (!stopping && socket === upstream) sendWire(socket, { ...request, type: "interaction-read-result", status: "ok", snapshot });
       }
     }).catch((error: unknown) => {
@@ -162,7 +201,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     if (stopping) throw new HistorySourceError("Daemon is shutting down", 409);
     const current = historySession(store.getSession(session.id));
     if (current.machineId !== options.machineId ||
-        current.id !== sessionKey(options.machineId, "extension", current.nativeSessionId)) {
+        current.id !== sessionKey(options.machineId, current.adapter, current.nativeSessionId)) {
       throw new HistorySourceError("Session is not owned by this daemon", 403);
     }
     if (historyBinding(current) !== historyBinding(session)) throw new HistorySourceError("History binding changed", 409, "history_changed");
@@ -175,7 +214,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
   function publishSession(session: Session): void {
     const previous = store.getSession(session.id);
     store.putSession(session);
-    if (session.connected && (!previous?.connected || previous.title !== session.title)) {
+    if (session.adapter === "extension" && session.connected && (!previous?.connected || previous.title !== session.title)) {
       void launcher?.syncTitle(session.nativeSessionId, session.title);
     }
     if (upstream) sendWire(upstream, { type: "session", session });
@@ -308,32 +347,55 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     } while (true);
   }
 
-  async function submit(command: Command): Promise<CommandResult> {
+  async function submit(command: Command, stopDeadline?: number): Promise<CommandResult> {
     const duplicate = await existingCommand(store, command);
     if (duplicate) return duplicate;
     const session = validateTarget(store, command);
     const extension = extensions.get(session.id);
-    if (!extension || extension.readyState !== WebSocket.OPEN) throw new HttpError(409, "Extension is offline");
+    const adapter = adapters.get(session.adapter);
+    if (!adapter && extension?.readyState !== WebSocket.OPEN) throw new HttpError(409, "Session adapter is offline");
     const result = commandResult(command, "queued");
     const claim = await store.claimCommand(command, result);
     if (!claim.created) return claim.result;
     try {
-      validateTarget(store, command);
-      if (extensions.get(session.id) !== extension || extension.readyState !== WebSocket.OPEN) throw new HttpError(409, "Extension binding changed before dispatch; nothing was sent.");
+      const current = validateTarget(store, command);
+      if (stopping || historyBinding(current) !== historyBinding(session) || (adapter ? adapters.get(session.adapter) !== adapter :
+          extensions.get(session.id) !== extension || extension?.readyState !== WebSocket.OPEN)) {
+        throw new HttpError(409, "Session binding changed before dispatch; nothing was sent.");
+      }
     } catch (error) {
       const rejected = commandResult(command, "rejected", errorMessage(error));
       await publishResult(rejected); return rejected;
     }
-    const timer = setTimeout(() => {
-      deliveryTimers.delete(timer);
+    const deadline = receiptDeadline(command, session.adapter, stopDeadline);
+    if (deadline !== undefined && deadline <= Date.now()) {
+      const rejected = commandResult(command, "rejected", "Stop expired before dispatch; nothing was sent.");
+      await publishResult(rejected);
+      return rejected;
+    }
+    const timer = scheduleReceiptTimeout(deadline, deliveryTimers, () => {
       void (async () => {
         if ((await store.commandReceipt(command.id))?.result.status === "queued") {
           await publishResult(commandResult(command, "delivery_unknown", "No delivery receipt arrived before the deadline; command was not retried"));
         }
       })().catch(error => console.error(`[erga-daemon] receipt timeout: ${errorMessage(error)}`));
-    }, commandReceiptTimeout(command));
-    deliveryTimers.add(timer);
-    if (!sendWire(extension, { type: "command", command })) {
+    });
+    if (adapter) {
+      void (async () => {
+        try {
+          const receipt = resultSchema.parse(await adapter.dispatch(command, deadline));
+          if (receipt.commandId !== command.id || receipt.sessionId !== session.id ||
+              receipt.generation !== command.generation || receipt.status === "queued") throw new Error("Invalid adapter receipt");
+          return receipt;
+        } catch { return commandResult(command, "delivery_unknown", "Native delivery was not confirmed; command was not retried"); }
+      })().then(async receipt => {
+        if (timer) {
+          clearTimeout(timer);
+          deliveryTimers.delete(timer);
+        }
+        if (!stopping) await publishResult(receipt);
+      }).catch(() => console.error("[erga-daemon] native receipt was not durably confirmed"));
+    } else if (!extension || !sendWire(extension, { type: "command", command })) {
       const rejected = commandResult(command, "rejected", "Extension disconnected before submission");
       await publishResult(rejected);
       return rejected;
@@ -484,7 +546,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     socket.on("open", () => {
       retryDelay = 500;
       const allSessions = store.sessions()
-        .filter(session => session.adapter === "extension")
+        .filter(session => isNativeAdapter(session.adapter))
         .sort((a, b) => Number(b.connected) - Number(a.connected));
       const base = {
         type: "snapshot" as const, machineId: options.machineId, hostname: hostname(), receiptAcknowledgements: true as const,
@@ -516,7 +578,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
           for (const id of message.commandIds) pending.delete(id);
           receiptAcks.set(socket, pending);
         } else if (message.type === "command") {
-          void submit(message.command).then((result) => sendWire(socket, { type: "result", result }))
+          void submit(message.command, message.stopDeadline).then((result) => sendWire(socket, { type: "result", result }))
             .catch((error: unknown) => {
               const result = commandResult(message.command, error instanceof PersistenceError ? "delivery_unknown" : "rejected", errorMessage(error));
               sendWire(socket, { type: "result", result });
@@ -595,7 +657,13 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     await listen(server, options.host, options.port);
     store.offline();
     await store.flush();
+    if (options.claude ?? process.env.ERGA_CLAUDE === "1") {
+      adapters.set("claude", await startClaude(adapterHost("claude"), options.home, secrets, canReadToolDetails, store));
+    }
+    if (process.env.ERGA_CODEX_SOCKET) adapters.set("codex", startCodex(adapterHost("codex"), secrets, canReadToolDetails));
   } catch (error) {
+    stopping = true;
+    for (const adapter of adapters.values()) await adapter.close();
     clearInterval(heartbeat);
     workspace?.close();
     boundedHistory.close();
@@ -615,6 +683,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     server, store,
     async close() {
       stopping = true;
+      for (const adapter of adapters.values()) await adapter.close();
       workspace?.close();
       clearInterval(inventoryPoll);
       if (inventoryCheck) clearTimeout(inventoryCheck);
