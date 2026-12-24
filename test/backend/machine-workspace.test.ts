@@ -418,9 +418,10 @@ test("authenticated machine requests route to the owning daemon, not Copilot ses
   socket.send(JSON.stringify({ type: "input", sequence: 1, data: "printf '\\nbridge-stream-%s\\n' ok\n" }));
   for (let count = 0; count < 100 && !output.includes("bridge-stream-ok"); count++) await delay(20);
   assert.match(output, /bridge-stream-ok/);
+  // Pending terminal output can trigger the auth check before logout returns.
+  const closed = once(socket, "close", { signal: AbortSignal.timeout(10000) });
   await fetch(`${url}/api/auth/logout`, { method: "POST", headers: { cookie, origin: url } });
-  const closed = once(socket, "close");
-  socket.send(JSON.stringify({ type: "resize", cols: 90, rows: 24 }));
+  if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "resize", cols: 90, rows: 24 }));
   assert.equal((await closed)[0], 4401);
   await request({ operation: "terminal-close", id: terminalId });
 });
