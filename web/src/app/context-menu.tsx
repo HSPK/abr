@@ -12,6 +12,7 @@ import { createTouchDoubleTap } from "../shared/touch-double-tap.ts";
 import { favoriteKey, projectKey } from "../../../src/protocol/favorites.ts";
 import { folderColors } from "../../../src/protocol/project-colors.ts";
 import { projectAppearance } from "../features/sessions/project-colors.ts";
+import { notificationsEnabled } from "../features/sessions/notifications.ts";
 import { isMessagePinned } from "../features/timeline/message-pins.ts";
 
 const nativeControls = ".xterm,.cm-editor,input,textarea,select,a[href],[contenteditable]:not([contenteditable=false]),[role=combobox],[role=listbox],[aria-haspopup=listbox]";
@@ -231,10 +232,13 @@ export function ContextSurface(props: ContextSurfaceProps) {
           <ContextMenu.Item class="context-item" onSelect={() => run("open")}><Icon name="messages" />Open session</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!cwd()} onSelect={() => run("files")}><Icon name="folder" />Files</ContextMenu.Item>
           <ContextMenu.Item class="context-item" onSelect={() => run("info")}><Icon name="info" />Info</ContextMenu.Item>
-          <Show when={sessionContext()}>{session =>
+          <Show when={sessionContext()}>{session => <>
             <ContextMenu.Item class="context-item" disabled={view.favoriteBusy.includes(favoriteKey({ kind: "session", sessionId: session().id }))}
               onSelect={() => run(session().starred ? "unstar" : "star")}><Icon name="star" />{session().starred ? "Unstar" : "Star"}</ContextMenu.Item>
-          }</Show>
+            <ContextMenu.Item class="context-item" onSelect={() => run(notificationsEnabled(session().id) ? "mute" : "notify")}>
+              <Icon name="bell" />{notificationsEnabled(session().id) ? "Mute notifications" : "Enable notifications"}
+            </ContextMenu.Item>
+          </>}</Show>
           <ContextMenu.Item class="context-item" disabled={!sessionContext()?.fork} onSelect={() => run("fork")}><Icon name="fork" />Fork session</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!sessionContext()?.restart} onSelect={() => run("restart")}><Icon name="refresh" />Restart session</ContextMenu.Item>
           <ContextMenu.Item class="context-item" disabled={!sessionContext()?.close} onSelect={() => run("close")}><Icon name="logout" />Close session</ContextMenu.Item>

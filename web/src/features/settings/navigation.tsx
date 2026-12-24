@@ -11,7 +11,7 @@ const agentKeywords = "agents machine default model api key base url sign in log
 const groups: { label: string; items: Item[] }[] = [
   { label: "Preferences", items: [
     { id: "general", label: "General", icon: "sliders", keywords: "appearance theme light dark search result time zone confirm closing session" },
-    { id: "sessions", label: "Sessions", icon: "messages", keywords: "launch machine default launcher tmux herdr copilot model context effort" },
+    { id: "sessions", label: "Sessions", icon: "messages", keywords: "completion notifications notify launch machine default launcher tmux herdr copilot model context effort" },
   ] },
   { label: "Agents", items: [
     { id: "copilot", label: agentNames.copilot, icon: "agents", keywords: agentKeywords },

@@ -1,14 +1,13 @@
 import type { Project, ProjectPlan } from "../../../../src/protocol/projects.ts";
-import type { ProjectRequest } from "./client.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 
 export interface PlanningProps {
-  request: ProjectRequest;
+  request: ApplicationActions["projectRequest"];
   project: Project;
   plan: ProjectPlan;
   disabled: boolean;
   saving: boolean;
-  save(plan: ProjectPlan): Promise<boolean>;
+  save(plan: ProjectPlan, operation?: "edit" | "create"): Promise<boolean>;
   milestoneId?: string | undefined;
   filterMilestone(id?: string): void;
   editingMilestone?: string | undefined;

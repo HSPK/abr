@@ -12,7 +12,6 @@ import { sessionChoice } from "../sessions/session-choice.tsx";
 import { sameOrder } from "../../shared/inventory-reorder.ts";
 import { failureMessage, RequestFailure } from "../../shared/request.ts";
 import { resolveId } from "../../shared/short-id.ts";
-import type { ProjectRequest } from "./client.ts";
 import { issueChoice, IssueDescription, IssueLabelChips, IssueLabelInput, IssueMenus, IssueMilestone, parentChoices, readIssueTitle } from "./issues-fields.tsx";
 import { IssueMore, type IssueDraft } from "./issue-more.tsx";
 import { issueIndex, recordActivity } from "./issues-model.ts";
@@ -42,7 +41,7 @@ export function CreateIssue(props: {
   initial: Partial<ProjectIssue>;
   originRoute?: string;
   planning?: PlanningProps;
-  request: ProjectRequest;
+  request: PlanningProps["request"];
   notify?(message: string): void;
   current?(): boolean;
   inline?(canLeave: () => boolean): void;
@@ -166,7 +165,8 @@ export function CreateIssue(props: {
     if (missingSession()) return "The linked session is no longer in this project.";
     return error();
   });
-  const canCreate = createMemo(() => project() && !saving() && !preparing() && !local()?.disabled && !local()?.saving &&
+  const editor = () => local() ?? props.request.planFor(destination());
+  const canCreate = createMemo(() => project() && !saving() && !preparing() && !editor()?.disabled && !editor()?.saving &&
     !problem() && !!draft.title.trim() && draft.description.length <= 32768);
   function dirty() {
     if (preparing() || labelText().trim()) return true;
@@ -203,10 +203,9 @@ export function CreateIssue(props: {
       edit({ parentId: undefined, milestoneId: undefined, relations: [], sessionIds: [] });
     });
   }
-  async function create() {
-    const target = project();
-    if (!target || !canCreate() || discard()) return;
-    const id = plan().nextIssue;
+  function appendIssue(target: Project) {
+    const base = target.plan ?? empty;
+    const id = base.nextIssue;
     // "Blocks" is the inverse of the stored dependency; commit both sides in one plan revision.
     const blocked = new Set<number>();
     const relations: ProjectIssue["relations"] = [];
@@ -214,7 +213,7 @@ export function CreateIssue(props: {
       if (type === "Blocks") blocked.add(issueId);
       else relations.push({ type, issueId });
     }
-    const issues = [...plan().issues];
+    const issues = [...base.issues];
     for (let i = 0; blocked.size && i < issues.length; i++) {
       const item = issues[i];
       if (!blocked.delete(item.id)) continue;
@@ -226,39 +225,67 @@ export function CreateIssue(props: {
     const issue = recordActivity({ ...unwrap(draft), id, title: draft.title.trim(), labels: labels(), relations },
       props.current ? "Created from a session message" : "Created issue");
     issues.push(issue);
-    const next = projectPlanSchema.safeParse({ ...plan(), nextIssue: id + 1, issues });
+    const next = projectPlanSchema.safeParse({ ...base, nextIssue: id + 1, issues });
     if (!next.success) { setError(next.error.issues[0]!.message); return; }
-    const owner = local();
+    return { issue, plan: next.data };
+  }
+  async function submit(target: Project, retry = true): Promise<{ issue: ProjectIssue; saved: Project } | undefined> {
+    const owner = editor();
+    const base = owner?.project ?? target;
+    const next = appendIssue(base);
+    if (!next) return;
+    try {
+      if (owner) {
+        if (!await owner.save(next.plan, "create")) return;
+        return { issue: next.issue, saved: owner.project };
+      }
+      const saved = await props.request(base, { ...base, plan: next.plan });
+      return { issue: next.issue, saved };
+    } catch (reason) {
+      // Only an explicit rejection is safe to retry. Rebuild both dependency
+      // directions with the latest issue number, never replay the old plan.
+      if (!retry || disposed || !(reason instanceof RequestFailure && reason.status === 409)) throw reason;
+      const fresh = owner ? owner.project : await props.request(base);
+      if (disposed || fresh.revision <= base.revision || !sourceCurrent() || missingSession()) throw reason;
+      if (!local()) setLoaded(fresh);
+      return submit(fresh, false);
+    }
+  }
+  async function create() {
+    const target = project();
+    if (!target || !canCreate() || discard()) return;
     const finish = !repeat();
     const background = finish && !inline;
     const source = view.selectedId;
+    const { page, projectId, projectRoute } = view;
     batch(() => {
       setSaving(true);
       // Hide the modal but retain its draft until the write is confirmed.
       if (background) closeDialog(dialog);
     });
     try {
-      if (owner) {
-        if (!await owner.save(next.data)) {
-          if (background && !disposed) openDialog(dialog);
-          return;
-        }
-      } else {
-        const saved = await props.request(target, { ...target, plan: next.data });
-        if (disposed) return;
-        if (!finish) setLoaded(saved);
-      }
+      const result = await submit(target);
       if (disposed) return;
-      if (finish) { props.close(); return; }
+      if (!result) {
+        if (background) openDialog(dialog);
+        return;
+      }
+      const { issue, saved } = result;
+      const open = background && view.page === page && view.projectId === projectId && view.projectRoute === projectRoute &&
+        view.selectedId === source && sourceCurrent();
+      if (finish) props.close();
+      props.request.issueCreated(saved, issue.id, open);
+      if (finish) return;
       initial = { ...issue, title: "", description: "", images: undefined, sessionIds: [], relations: [], activity: [] };
       batch(() => {
+        if (!local()) setLoaded(saved);
         setDraft(initial);
         setLabelText("");
       });
       queueMicrotask(() => title.focus());
     } catch (reason) {
       const message = reason instanceof RequestFailure && reason.status === 409
-        ? "Project changed elsewhere. Reload its properties before creating." : failureMessage(reason);
+        ? "Issue not created. Check the selected project, links and session, then try again." : failureMessage(reason);
       if (disposed || background && props.current && (view.selectedId !== source || !props.current())) {
         if (view.signedIn && !(reason instanceof RequestFailure && reason.kind === "cancelled")) props.notify?.(`Issue not saved. ${message}`);
         if (!disposed) props.close();

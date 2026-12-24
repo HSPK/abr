@@ -431,6 +431,38 @@ test("a lagging contiguous tail keeps newer displayed messages but an older repl
   assert.deepEqual(retainReadingWindow(t, incoming, "old").events.map(entry => entry.sequence), [20, 40, 50]);
 });
 
+test("a tail beginning inside a cached disclosure keeps only the wider span and the refreshed answer", context => {
+  const { t } = fixture(context);
+  const summary = event(20, "first");
+  summary.event.type = "assistant.activity";
+  summary.event.data = { activity: { through: 90, answerId: "answer" } };
+  const answer = event(120, "answer");
+  t.window.replace([event(5, "prompt"), summary, answer]);
+  const refreshed = event(120, "answer", "Refreshed");
+  const partial = { sequence: 50, event: { ...summary.event, id: "later" } };
+  const incoming = page([partial, refreshed, event(140, "next")], { historyEpoch: "old" });
+  const retained = retainReadingWindow(t, incoming, "old", true);
+  assert.deepEqual(retained.events, [t.window.entries[0], summary, refreshed, incoming.events[2]]);
+  assert.equal(retained.cursor, 140);
+  assert.equal(incoming.events[0], partial);
+});
+
+test("forward reads resume past all events in a summary at a cached jump or trimmed window boundary", context => {
+  const { t } = fixture(context);
+  const entries = Array.from({ length: 81 }, (_, i) => event(i * 10 + 1, `id-${i}`));
+  entries[79].event.type = "assistant.activity";
+  entries[79].event.data = { activity: { through: 799, answerId: "id-80" } };
+  t.live.replace(entries);
+  const jump = cachedHistory.call(t, "jump", 1);
+  assert.equal(jump.cursor, 799);
+  assert.equal(jump.hasMore, true);
+  t.window.replace(jump.events);
+  t.historyAfter = { newest: 791, cursor: 791 };
+  assert.match(historyPath.call(t, "newer"), /after=799&/);
+  t.historyAfter = { newest: 791, cursor: 800 };
+  assert.match(historyPath.call(t, "newer"), /after=800&/);
+});
+
 for (const interruption of ["timeout", "epoch", "generation", "reading"]) test(`reply backfill preserves the committed window after ${interruption} changes`, async context => {
   const { t, paints } = fixture(context);
   const errors = [];

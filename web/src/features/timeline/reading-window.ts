@@ -20,6 +20,15 @@ export function sequenceIndex(entries: readonly TimelineEntry[], sequence: numbe
   return entries[index]?.sequence === sequence ? index : -1;
 }
 
+// An activity summary is keyed by its first native event, but occupies the
+// whole range through the last hidden event, exclusive of the answer.
+export function coveredThrough(entry: TimelineEntry | undefined) {
+  if (!entry) return 0;
+  const { event, sequence } = entry;
+  const through = event.type === "assistant.activity" ? event.data.activity?.through : undefined;
+  return through !== undefined && Number.isSafeInteger(through) && through >= sequence ? through : sequence;
+}
+
 function overlaps(entries: readonly TimelineEntry[], index: number, incoming: readonly TimelineEntry[]) {
   for (const entry of incoming) {
     while (index < entries.length && entries[index].sequence < entry.sequence) index++;
@@ -35,17 +44,21 @@ export function retainReadingWindow(t: TimelineController, page: TimelinePage, e
   const entries = t.window.entries;
   const first = page.events[0].sequence;
   const prefixEnd = sequenceStart(entries, first);
+  const through = coveredThrough(entries[prefixEnd - 1]);
   if (prefixEnd === entries.length) {
-    if ((page.scanBefore ?? first) > t.window.newest + 1) return null;
+    if ((page.scanBefore ?? first) > through + 1) return null;
   } else if (!overlaps(entries, prefixEnd, page.events)) return null;
-  const suffixStart = retainNewer ? sequenceStart(entries, page.events.at(-1)!.sequence + 1) : entries.length;
+  const suffixStart = retainNewer ? sequenceStart(entries, coveredThrough(page.events.at(-1)) + 1) : entries.length;
   if (!prefixEnd && suffixStart === entries.length) return page;
+  // A new tail can start halfway through a retained summary, with either
+  // individual events or a narrower summary for the same answer.
+  const incoming = through >= first ? page.events.slice(sequenceStart(page.events, through + 1)) : page.events;
   // Copy each retained range once, without spreading an unbounded page into arguments.
-  const events = page.events.length <= 1024 && typeof entries.toSpliced === "function"
-    ? entries.toSpliced(prefixEnd, suffixStart - prefixEnd, ...page.events)
-    : entries.slice(0, prefixEnd).concat(page.events, entries.slice(suffixStart));
+  const events = incoming.length <= 1024 && typeof entries.toSpliced === "function"
+    ? entries.toSpliced(prefixEnd, suffixStart - prefixEnd, ...incoming)
+    : entries.slice(0, prefixEnd).concat(incoming, entries.slice(suffixStart));
   return { ...page, events,
-    cursor: Math.max(page.cursor, suffixStart < entries.length ? t.window.newest : 0),
+    cursor: Math.max(page.cursor, coveredThrough(events.at(-1))),
     oldestCursor: prefixEnd ? entries[0].sequence : page.oldestCursor,
     hasEarlier: prefixEnd ? t.hasEarlier : page.hasEarlier,
     scanBefore: prefixEnd ? t.historyBefore?.oldest === t.window.oldest ? t.historyBefore.cursor : undefined : page.scanBefore };

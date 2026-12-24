@@ -1,7 +1,7 @@
 import { batch, createEffect, createMemo, on, onCleanup } from "solid-js";
 import { createStore, produce, reconcile, unwrap } from "solid-js/store";
 import { promptSyntaxError } from "../../../../extensions/copilot/input.mjs";
-import { imageInputError } from "../../../../extensions/copilot/image-input.mjs";
+import { imageInputError, MAX_IMAGES } from "../../../../extensions/copilot/image-input.mjs";
 import { sessionKey, type AgentMode } from "../../../../src/protocol.ts";
 import { projectKey } from "../../../../src/protocol/favorites.ts";
 import { launchLabel, launchProject, pendingSessionTitle } from "../../../../src/protocol/session-names.ts";
@@ -158,7 +158,10 @@ export class ConversationDrafts {
       }).catch(() => { if (this.prepared === prepared) this.prepared = undefined; });
     }));
     createEffect(on(() => view.signedIn, signedIn => { if (!signedIn) clear(); }));
-    const starting = createMemo(() => activeDraft()?.busy ? activeDraft() : undefined);
+    const starting = createMemo(() => {
+      const draft = activeDraft();
+      return draft?.busy && draft.launchSessionId ? draft : undefined;
+    });
     createEffect(on(starting, draft => {
       const { timeline, images } = context;
       context.updateReaders();
@@ -202,7 +205,7 @@ export class ConversationDrafts {
     if (!state.authenticated || state.signingOut || view.page !== "project" ||
         projectKey(machineId, cwd) !== view.projectId || view.projectRoute !== `/i/${issueId}`) return;
     // New sends the saved issue, never private edits left in a closed composer.
-    const imageError = target.images?.length && imageInputError(target.images);
+    const imageError = target.images && target.images.length > MAX_IMAGES && imageInputError(target.images);
     if (imageError) action = "edit";
     const existing = issueLaunchDraft(target, issueId, action === "edit");
     if (!existing && Object.keys(drafts).length >= MAX_PENDING_COMMANDS) return this.context.notify("Finish an existing draft first.");
@@ -226,7 +229,7 @@ export class ConversationDrafts {
       issueAgent.open(issueId, id, "");
       if (existing?.busy) setView("issueAgent", "status", "starting");
       this.select(id);
-      if (imageError && !existing) notice("action-error", `${imageError} Remove or resize images in this draft. Issue originals are unchanged.`);
+      if (imageError && !existing) notice("action-error", `${imageError} Remove extra images in this draft. Issue originals are unchanged.`);
     });
   }
 
@@ -272,15 +275,17 @@ export class ConversationDrafts {
   async submit() {
     const draft = activeDraft();
     if (!draft || !inWorkspace(draft) || !this.context.state.canSend || draft.busy || draft.uncertain) return;
-    const attachments = this.context.images.attachments(draft);
-    const error = attachments?.length && imageInputError(attachments);
-    if (error) return notice("action-error", `${error} Remove or resize images before sending.`);
     return this.launch(draft);
   }
 
   private async launch(draft: ConversationDraft) {
-    const { state, machineRequest, aliases } = this.context;
+    const { state, machineRequest, aliases, images } = this.context;
     const { id, machineId } = draft;
+    const attachments = images.attachments(draft);
+    const imageError = attachments?.length && imageInputError(attachments);
+    if (imageError && !draft.issue) return notice("action-error", `${imageError} Remove or resize images before sending.`);
+    if (imageError && attachments.length > MAX_IMAGES)
+      return notice("action-error", `${imageError} Remove extra images before sending.`);
     const nativeId = commandId(), sessionId = sessionKey(machineId, "extension", nativeId);
     const issueId = draft.issue?.issueId;
     const current = () => drafts[id] === draft && state.authenticated;
@@ -299,7 +304,7 @@ export class ConversationDrafts {
     };
     let requested = false;
     batch(() => {
-      setDrafts(id, { busy: true, launchSessionId: sessionId, error: "" });
+      setDrafts(id, { busy: true, launchSessionId: imageError ? undefined : sessionId, error: "" });
       if (activeDraft() !== draft) return;
       setView("composerPanel", "");
       if (draft.issue) setView("issueAgent", "status", "starting");
@@ -308,9 +313,18 @@ export class ConversationDrafts {
       this.context.refresh();
     });
     try {
-      const caps = await preflight({ operation: "session-capabilities" });
+      const [caps, copies] = await Promise.all([
+        preflight({ operation: "session-capabilities" }),
+        imageError ? images.prepareIssueCopies(draft) : undefined,
+      ]);
       if (caps.operation !== "session-capabilities") throw new RequestFailure("protocol");
       if (!current()) return;
+      // The outgoing preview uses the same attachment limits as the first command.
+      if (copies) batch(() => {
+        images.take(draft);
+        images.restore(draft, copies);
+        setDrafts(id, "launchSessionId", sessionId);
+      });
       rememberLaunchModel(machineId, caps.settings);
       setDrafts(id, { inherited: defaults.get(machineId) });
       const preferred = draft.launcher ?? caps.settings?.defaultLauncher ?? "tmux";

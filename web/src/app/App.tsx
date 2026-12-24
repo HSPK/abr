@@ -160,7 +160,9 @@ export function App() {
     </>;
   }
   const owner = getOwner();
-  onMount(() => queueMicrotask(() => runWithOwner(owner, () => { actions = startApplication(sessionViewport, documents.confirmSignOut); })));
+  onMount(() => queueMicrotask(() => runWithOwner(owner, () => {
+    actions = startApplication(sessionViewport, documents.confirmSignOut, issues.created);
+  })));
   const callbacks: Pick<ApplicationActions, "aliases" | "setSessionFilter" | "toggleFavorite" | "selectSession" | "openProject" | "browseMachine" | "setMachineStatus" | "machineRequest" | "copy" | "notify" | "contextFor" | "contextAction"> = {
     get aliases() { return actions.aliases; },
     openProject: id => {

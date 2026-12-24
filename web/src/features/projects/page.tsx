@@ -338,7 +338,7 @@ function ProjectInfo(props: {
         !latest.documents.some(row => row.id === editor.value().id))) editor.receive(latest);
   });
 
-  async function save(next: Project, planning = false): Promise<boolean> {
+  async function save(next: Project, planning?: "edit" | "create"): Promise<boolean> {
     if (stale()) return false;
     const base = current();
     if (next.revision !== base?.revision) {
@@ -365,7 +365,7 @@ function ProjectInfo(props: {
     // Each edit builds on the optimistic snapshot but must wait for its confirmed revision.
     const previous = writing;
     const write = previous ? previous.then(saved => props.request(saved, { ...parsed.data, revision: saved.revision }))
-      : props.request(project()!, parsed.data);
+      : props.request(project()!, parsed.data, undefined, selection());
     writing = write;
     const optimistic = { ...parsed.data, revision: next.revision + 1 };
     if (optimistic.plan && next.plan) {
@@ -386,14 +386,15 @@ function ProjectInfo(props: {
     } catch (reason) {
       if (writing !== write) return false;
       if (disposed) { if (view.signedIn) props.notify("Project changes were not saved."); return false; }
-      if (!draft() && (next.summary !== project()?.summary || next.description !== project()?.description)) {
+      if (planning !== "create" && !draft() && (next.summary !== project()?.summary || next.description !== project()?.description)) {
         setDraft({ summary: next.summary ?? "", description: next.description ?? "", revision: next.revision });
       }
       if (reason instanceof RequestFailure && reason.status === 409) {
         // A queued draft's predicted revision can coincide with another browser's write.
         setConflict(!planning || Boolean(draft()));
-        if (planning) props.notify("Project changed elsewhere. Check your edits before saving again.");
+        if (planning === "edit") props.notify("Project changed elsewhere. Check your edits before saving again.");
         await load();
+        if (planning === "create") throw reason;
       } else if (planning) props.notify(failureMessage(reason));
       else setError(failureMessage(reason));
       return false;
@@ -511,7 +512,7 @@ function ProjectInfo(props: {
     },
     get editingMilestone() { return editingMilestone(); },
     editMilestone: id => setView("projectRoute", id ? milestoneRoute(id) : ""),
-    save: plan => planning.disabled ? Promise.resolve(false) : save({ ...current()!, plan }, true),
+    save: (plan, operation = "edit") => planning.disabled ? Promise.resolve(false) : save({ ...current()!, plan }, operation),
     agent: props.agent,
     startSession: props.startSession,
   };

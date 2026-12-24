@@ -8,8 +8,17 @@ import { BoundedCache, estimatedBytes } from "../timeline/state.ts";
 import type { PlanningProps } from "./plan.ts";
 
 type Focus = Pick<ProjectView, "issue" | "document">;
+type LoadedDetails = Focus & { created?: number };
 export type ProjectRequest = (target: ProjectTarget | Project, update?: Project, signal?: AbortSignal, focus?: Focus) => Promise<Project>;
 type PlanEditor = Pick<PlanningProps, "project" | "disabled" | "saving" | "save">;
+
+function releaseIssueDetails(project: Project, previous: LoadedDetails | undefined, focus: Focus) {
+  if (!project.plan || !previous) return;
+  const { issue, created } = previous;
+  if ((!issue || issue === focus.issue) && (!created || created === focus.issue)) return;
+  project.plan = { ...project.plan, issues: project.plan.issues.map(row =>
+    row.id !== focus.issue && (row.id === issue || row.id === created) ? issueSummary(row) : row) };
+}
 
 function projectWeight({ plan, documents, ...header }: Project) {
   let bytes = estimatedBytes(header);
@@ -26,16 +35,19 @@ function projectWeight({ plan, documents, ...header }: Project) {
   return bytes;
 }
 
-export function createProjectRequest(request: Request, disconnect: (message: string) => void) {
+export type IssueCreated = (project: Project, id: number, open: boolean) => void;
+
+export function createProjectRequest(request: Request, disconnect: (message: string) => void, issueCreated: IssueCreated) {
   const cache = new BoundedCache<string, Project>(24, { maxWeight: 4 * 1024 * 1024, weigh: projectWeight });
   const [editor, setEditor] = createSignal<{ id: string; planning: PlanEditor }>();
   let prepared: { id: string; controller: AbortController; result: Promise<Project>; timer: ReturnType<typeof setTimeout> } | undefined;
   let refreshing: { id: string; revision: number; result: Promise<Project | undefined> } | undefined;
   let epoch = 0;
-  const details = new WeakMap<Project, Focus>();
+  const details = new WeakMap<Project, LoadedDetails>();
   function hasDetail(project: Project | undefined, focus: Focus) {
     const loaded = project && details.get(project);
-    return (!focus.issue || loaded?.issue === focus.issue) && (!focus.document || loaded?.document === focus.document);
+    return (!focus.issue || loaded?.issue === focus.issue || loaded?.created === focus.issue) &&
+      (!focus.document || loaded?.document === focus.document);
   }
   const send: ProjectRequest = async (target, update, signal, focus = {}) => {
     const { machineId, cwd } = target;
@@ -51,7 +63,16 @@ export function createProjectRequest(request: Request, disconnect: (message: str
         if (!saved.success || saved.data.revision !== update.revision + 1 ||
             projectKey(saved.data.machineId, saved.data.cwd) !== id) throw new RequestFailure("protocol");
         result = { ...update, revision: saved.data.revision };
-        details.set(result, change.patch.documents?.length ? { document: change.patch.documents[0]!.id } : details.get(target) ?? {});
+        const loaded = details.get(target);
+        const created = target.plan?.nextIssue ?? 1;
+        if (change.patch.documents?.length) details.set(result, { document: change.patch.documents[0]!.id });
+        else if (change.patch.issues?.some(row => row.id === created)) {
+          // The new issue is complete. Keep the active editor's detail too,
+          // including when adding a child to a parent we just created.
+          const current = hasDetail(target, focus) ? focus : loaded ?? {};
+          releaseIssueDetails(result, loaded, current);
+          details.set(result, { ...current, created });
+        } else details.set(result, loaded ?? {});
       } else {
         // A large open document or issue can exceed the cross-project cache.
         // Its mounted editor still owns a confirmed base for incremental reads.
@@ -66,9 +87,7 @@ export function createProjectRequest(request: Request, disconnect: (message: str
         if (!sync.success || projectKey(sync.data.machineId, sync.data.cwd) !== id || sync.data.revision < base.revision)
           throw new RequestFailure("protocol");
         result = mergeProject(base, sync.data);
-        if (previous?.issue && previous.issue !== focus.issue && result.plan) {
-          result.plan.issues = result.plan.issues.map(row => row.id === previous.issue ? issueSummary(row) : row);
-        }
+        releaseIssueDetails(result, previous, focus);
         if (previous?.document && previous.document !== focus.document) {
           result.documents = result.documents.map(doc => doc.id === previous.document ? { ...doc, markdown: "" } : doc);
         }
@@ -113,7 +132,7 @@ export function createProjectRequest(request: Request, disconnect: (message: str
     return read.result.finally(() => signal.removeEventListener("abort", cancel));
   }
   return Object.assign(send, {
-    prepare, open, hasDetail, cancelPreparation,
+    prepare, open, hasDetail, cancelPreparation, issueCreated,
     async linkIssueSession(link: IssueSessionLink) {
       const version = epoch;
       try {

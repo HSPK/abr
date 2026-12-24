@@ -8,7 +8,7 @@ import { commandResult } from "../sessions/commands.js";
 import type { NativeAdapter, NativeHost } from "../sessions/native-adapter.js";
 import { approvalInventory, Approvals } from "./approvals.js";
 import { CodexHistory } from "./history.js";
-import { codexInput } from "./items.js";
+import { codexInput, itemKey } from "./items.js";
 import { CodexRejected, CodexRpc, fields, identifier, rpcId, type Fields, type RpcId } from "./rpc.js";
 
 const historyNotifications = new Set(["turn/started", "turn/completed", "thread/compacted", "thread/reverted",
@@ -139,12 +139,15 @@ class Thread {
         this.turnVersion++;
         this.turn = turn.id;
         this.state = "running";
+        this.session = { ...this.session, lastResponse: undefined };
       } else if (method === "turn/completed" && identifier(turn.id)) {
         this.turnVersion++;
         this.approvals.finish(turn.id, this.session.nativeSessionId);
         if (this.turn === turn.id || !this.turn) {
           this.turn = undefined;
           this.state = "idle";
+          const lastResponse = turn.status === "completed" ? { id: itemKey(turn.id, ""), completed: true } : undefined;
+          this.session = { ...this.session, lastResponse };
         }
       } else if (identifier(params.turnId) && this.turn && params.turnId !== this.turn) return;
       if (method === "item/started" || method === "item/fileChange/patchUpdated") this.approvals.observeFiles(params);
@@ -189,7 +192,7 @@ class Thread {
         if (!this.turn && this.turnVersion === version && turn.status === "inProgress" && this.session.connected) {
           this.turn = turn.id;
           this.state = "running";
-          this.publish();
+          this.publish({ lastResponse: undefined });
         }
       }
       return { ...commandResult(command, "accepted"), messageId: command.id };

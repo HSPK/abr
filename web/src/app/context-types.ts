@@ -10,5 +10,5 @@ export type ContextTarget = ContextBase & (
 );
 export type ContextAction = "search-group" | "filter-machines" | "reload-connections" | "create-issue" | "copy-link" | "pin-message" | "unpin-message" |
   { folderColor: import("../../../src/protocol/project-colors.ts").FolderColor } | `copy-formula-${import("../features/timeline/math-syntax.ts").FormulaFormat}` | "edit-message" | "withdraw-message" | "copy-message" | "copy-tool" | "copy-code" | "copy-selection" |
-  "copy-id" | "copy-path" | "rename" | "tags" | "open" | "info" | "files" | "star" | "unstar" |
+  "copy-id" | "copy-path" | "rename" | "tags" | "open" | "info" | "files" | "star" | "unstar" | "notify" | "mute" |
   "tool-details" | "mark-read" | "mark-unread" | "restart" | "close" | "fork" | "teams" | "session-move-up" | "session-move-down" | "project-alias" | "project-move-up" | "project-move-down" | "machine-alias";

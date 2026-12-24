@@ -38,15 +38,16 @@ import { createGlobalSearchActions } from "../features/global-search/actions.ts"
 import { RichInput, dropImageDraftMarkers } from "../features/composer/rich-input.ts";
 import { RegistryRenderer } from "./registry.ts";
 import { createFavorites } from "../features/sessions/favorites.ts";
+import { createSessionNotifications } from "../features/sessions/notifications.ts";
 import { BrowserPwa } from "../features/pwa/platform.ts";
 import { InventoryAliases } from "../features/sessions/inventory-aliases.tsx";
 import { createProjectColors } from "../features/sessions/project-colors.ts";
 import { createInspectorController } from "./inspector.ts";
-import { createProjectRequest } from "../features/projects/client.ts";
+import { createProjectRequest, type IssueCreated } from "../features/projects/client.ts";
 import { createUpdateRequest } from "../features/settings/updates.ts";
 import { createLocalFileLinks } from "./local-file-links.ts";
 export type { ApplicationActions } from "./contracts.ts";
-export function startApplication(sessionViewport: HTMLElement, confirmSignOut: () => boolean): ApplicationActions {
+export function startApplication(sessionViewport: HTMLElement, confirmSignOut: () => boolean, issueCreated: IssueCreated): ApplicationActions {
   const RETRY_MS = 2000;
   const machineContactTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
   const ui = new Proxy({} as UIElements, { get: (_target, id) => typeof id === "string" ? document.getElementById(id) : undefined });
@@ -64,7 +65,8 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   const favorites = createFavorites({ state, request, notify, disconnect, refresh: () => { rebuildInventory(); renderSessions(); } });
   const projectColors = createProjectColors({ state, request, notify, disconnect });
   const messagePins = createMessagePins({ state, request, notify, disconnect, refresh: () => requestSync({ sessions: true }, 0) });
-  const projectRequest = createProjectRequest(request, disconnect);
+  const projectRequest = createProjectRequest(request, disconnect, issueCreated);
+  const notifications = createSessionNotifications(state, projectRequest, notify);
   const readMarkers = createReadMarkers({ state, request, disconnect, sync: () => requestSync({ sessions: true }, 0),
     render: session => registry.readStatus(session) });
   const aliases = new InventoryAliases({ state, request, disconnect, refresh: () => { rebuildInventory(); renderSessions(); renderMachines(); renderTarget(); } });
@@ -610,7 +612,9 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
           state.nativeSessions = sessions.filter(session => isNativeAdapter(session.adapter));
           state.machineRegistry = data.machines;
           state.annotations = parsedAnnotations;
+          const previous = state.sessions;
           rebuildInventory();
+          if (!firstConnection) notifications.receive(previous);
           if (firstConnection && pageState) messagePins.importLocal(pageState.legacyMessagePins);
           teamsConnection.receive(data.teams, data.teamsConnections);
           if (firstConnection && mobile.matches && !pageState?.hasSaved) setSidebar(true);
@@ -680,6 +684,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   }
 
   function disconnect(message = "", preservePage = false) {
+    if (!preservePage && state.authenticated) void notifications.clear();
     registry.clear();
     inventoryRequest.clear();
     historyReader.clear();

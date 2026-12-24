@@ -660,9 +660,7 @@ test("explicitly linking a message issue navigates both ways without losing the 
     await expect(composer).toBeEditable();
   } finally { held.resolve(); }
   await expect.poll(read).toMatchObject({ plan: { issues: [{ title: "Check retries", sessionIds: [PAYMENTS], leadSessionId: PAYMENTS }] } });
-  await page.locator("#session-actions-toggle").click();
-  await page.getByRole("menuitem", { name: "Info", exact: true }).click();
-  await page.locator("#inspector-dialog").getByRole("button", { name: "PAYMENTS-1 Check retries" }).click();
+  await expect(page).toHaveURL(/\/i\/1$/);
   const issue = page.locator("#project-issue-dialog");
   await expect(issue.getByLabel("Issue title")).toHaveValue("Check retries");
   await expect(issue.locator(".issue-description h2")).toHaveText("Retry strategy");
@@ -673,6 +671,10 @@ test("explicitly linking a message issue navigates both ways without losing the 
   await expect(linked.getByText("Payments API")).not.toHaveAttribute("title");
   await linked.click();
   await expect(composer).toHaveValue("Preserve this draft");
+  await page.locator("#session-actions-toggle").click();
+  await page.getByRole("menuitem", { name: "Info", exact: true }).click();
+  await page.locator("#inspector-dialog").getByRole("button", { name: "PAYMENTS-1 Check retries" }).click();
+  await expect(issue.getByLabel("Issue title")).toHaveValue("Check retries");
   expect((await (await request.post(`${CONTROL_URL}/commands`, { headers })).json()).commands).toEqual([]);
 });
 
@@ -769,7 +771,7 @@ test("issue composer can change project, link a session and create more without 
   await title.fill("Docs follow-up");
   await repeat.uncheck();
   await dialog.getByRole("button", { name: "Create issue" }).click();
-  await expect(dialog).toBeHidden();
+  await expect(page.locator("#issue-detail #issue-title")).toHaveValue("Docs follow-up");
   expect((await (await request.get(projectUrl, { headers })).json()).plan).toBeUndefined();
   const other = `/api/project?${new URLSearchParams({ machineId: MACHINE, cwd: "/workspace/docs" })}`;
   await expect.poll(async () => (await (await request.get(other, { headers })).json()).plan.issues).toMatchObject([
@@ -984,13 +986,14 @@ test("issue edits preserve concurrent work, links, comments and dependencies thr
   const read = async () => (await request.get(projectUrl, { headers })).json();
   const saved = () => expect(project.locator(".project-details")).toHaveAttribute("aria-busy", "false");
   for (const title of ["Design", "Build"]) {
-    await button("New issue").click();
+    await project.getByRole("button", { name: "New issue", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "New issue" });
     await dialog.getByLabel("Issue title").fill(title);
     await dialog.getByRole("button", { name: "Create issue" }).click();
     await saved();
+    await expect(issue.locator("#issue-title")).toHaveValue(title);
+    if (title === "Design") await issueAction(page, "Back to issues");
   }
-  await button("Open issue Build").click();
   await expect(issue.locator(".issue-content-tools button")).toHaveCount(1);
   await issueAction(page, "Link issue");
   await issue.locator("#issue-relation").fill("Design");
@@ -1363,8 +1366,8 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await page.screenshot({ path: info.outputPath("priority.png"), fullPage: true, animations: "disabled" });
     await activate(option("Medium"));
     await activate(dialog.getByRole("button", { name: "Create issue" }));
-    await expect(project.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
-    await activate(project.getByRole("tab", { name: "Issues" }));
+    await expect(page.locator("#issue-detail #issue-title")).toHaveValue("Polish the release");
+    await activate(project.locator("#project-issue-dialog-title button"));
     expect(await create.boundingBox()).toEqual(position);
     await expect(project.locator(".issue-list")).toBeVisible();
     await expect(project.locator("#issue-priority-1 [data-priority='Medium']")).toBeVisible();
@@ -2408,7 +2411,7 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await input.press("Enter");
     await expect(dialog.getByLabel("Remove label New label")).toBeVisible();
     await activate(dialog.getByRole("button", { name: "Create issue", exact: true }));
-    await activate(project.getByLabel("Open issue Check labels"));
+    await expect(dialog.locator("#issue-detail #issue-title")).toHaveValue("Check labels");
     await activate(input);
     await expect(options).toHaveText(["Backend"]);
     await input.fill("ba");
@@ -2488,13 +2491,22 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await activate(dialog.locator("#issue-parent"));
     await activate(dialog.getByRole("option", { name: "None", exact: true }));
     await expect(parent).toHaveText("Parent issue");
+    await page.route("**/api/project", async route => {
+      const concurrent = await (await request.get(projectUrl, { headers })).json();
+      concurrent.plan.issues.push({ ...concurrent.plan.issues[0], id: concurrent.plan.nextIssue++, title: "Concurrent" });
+      expect((await request.put("/api/project", { headers, data: concurrent })).ok()).toBe(true);
+      await route.continue();
+    }, { times: 1 });
     await activate(button("Create issue"));
-    await expect(dialog).toBeHidden();
+    await expect(page).toHaveURL(/\/i\/5$/);
+    await expect(page.locator("#issue-detail #issue-title")).toHaveValue("Build");
+    await expect(page.getByText(/project changed elsewhere/i)).toHaveCount(0);
     await expect(project.locator(".project-details")).toHaveAttribute("aria-busy", "false");
     const { plan } = await (await request.get(projectUrl, { headers })).json();
-    expect(plan.issues[3]).toMatchObject({ title: "Build", milestoneId: milestone.id, relations: [{ type: "Blocked by", issueId: 1 }] });
-    expect(plan.issues[3].parentId).toBeUndefined();
-    expect(plan.issues[1].relations).toEqual([{ type: "Blocked by", issueId: 4 }]);
+    expect(plan.issues[3].title).toBe("Concurrent");
+    expect(plan.issues[4]).toMatchObject({ title: "Build", milestoneId: milestone.id, relations: [{ type: "Blocked by", issueId: 1 }] });
+    expect(plan.issues[4].parentId).toBeUndefined();
+    expect(plan.issues[1].relations).toEqual([{ type: "Blocked by", issueId: 5 }]);
   });
 
   test("creation dialogs keep the overview in place and protect unfinished edits", async ({ page }, info) => {
@@ -2737,7 +2749,7 @@ test("planning retains failed edits, counts inherited work once and generates an
   await dialog.getByLabel("Issue title").fill("Rollout");
   await dialog.getByLabel("Issue labels").fill("release, api");
   await dialog.getByRole("button", { name: "Create issue" }).click();
-  await button("Open issue Rollout").click();
+  await expect(dialog.locator("#issue-detail #issue-title")).toHaveValue("Rollout");
   await expect(dialog.getByLabel("Remove label release")).toBeVisible();
   await dialog.getByLabel("Issue comment").fill("Unposted parent comment");
   await button("Add sub-issue").click();
@@ -3745,11 +3757,11 @@ test.describe("project phone", () => {
     await page.screenshot({ path: info.outputPath("phone-create.png"), animations: "disabled", fullPage: true });
     const button = await create.boundingBox();
     await page.touchscreen.tap(button.x + button.width / 2, button.y - 4);
-    await expect(project.locator(".issue-row")).toHaveCount(1);
+    await expect(dialog.locator("#issue-detail #issue-title")).toHaveValue(title);
     await expect(project.locator(".project-details")).toHaveAttribute("aria-busy", "false");
+    await expect(page).toHaveURL(/\/i\/1$/);
     await page.reload();
-    await project.getByRole("tab", { name: "Issues" }).tap();
-    await tap(`Open issue ${title}`);
+    await expect(dialog.locator("#issue-detail #issue-title")).toHaveValue(title);
     await expectWorkspaceEditor(page);
     await expect(dialog.locator(".issue-description strong")).toHaveText("this");
     await expect(dialog.locator(".issue-description img[src]")).toHaveCount(1);

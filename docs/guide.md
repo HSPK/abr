@@ -47,7 +47,7 @@ Use **Description** in **Overview** for formatted project notes, separate from t
 
 In an issue’s **Activity**, type or paste Markdown into a comment to see the formatting as you write, just like in project, milestone and issue descriptions. Click the send arrow or press **Ctrl+Enter** (**Cmd+Enter** on Mac) to post up to 4,096 Markdown characters.
 
-Issue images keep their original PNG or JPEG data. Other supported image formats are converted to PNG. If the agent cannot accept all the images in one message, **New** opens an editable draft instead of starting a session. Remove or resize attachments in the draft before sending; the saved issue stays intact.
+Issue images keep their original PNG or JPEG data. Other supported image formats are converted to PNG. **New** and **Edit before sending** automatically compress oversized copies for the first message, just like chat. The saved issue stays intact. If there are more than 10 images, **New** opens an editable draft so you can choose which images to send.
 
 Under **Agent** on an issue or sub-issue, the first linked session is the lead. Open the chevron to add **Collaborators**. **Assign session** opens an existing project session without sending anything. **New** starts a session and sends the saved issue automatically. For a collaborator it requests an independent review by default; use **Edit before sending** for a specific task. Click a session pill to open its conversation.
 
@@ -178,15 +178,24 @@ separately affects only erga launches.
 Copilot requires extension support. The Claude Code and Codex integrations
 use Unix sockets on Linux or macOS. A standalone erga server needs no agent CLI.
 
-**macOS:** Use the same build and foreground commands below. Install the Xcode
-Command Line Tools if native dependencies need compiling. For updates, pull the
-new version, run `npm ci && npm run build`, then restart the foreground processes.
+**macOS:** Use the same npm and foreground commands below. Install the Xcode
+Command Line Tools if native dependencies need compiling.
 The service commands and automatic installer require Linux user systemd.
 
 ### 1. Install and initialize
 
-For the automatic Claude Code and Codex integrations, use **v0.1.18 or newer**.
-Download [erga-runtime.tar.gz](https://github.com/HSPK/erga/releases/latest/download/erga-runtime.tar.gz)
+Install [erga-cli](https://www.npmjs.com/package/erga-cli) with npm:
+
+```sh
+npm install -g erga-cli
+erga init
+```
+
+To update an npm installation, run `npm install -g erga-cli@latest` and restart
+the server and daemon. Close independent erga terminals before restarting the
+daemon. You don't need to run `erga init` again.
+
+Alternatively, download [erga-runtime.tar.gz](https://github.com/HSPK/erga/releases/latest/download/erga-runtime.tar.gz)
 from the latest GitHub release. In the download directory, extract it into a
 new folder and link the CLI. Keep that folder in place while using the link.
 
@@ -197,9 +206,6 @@ tar -xzf ../erga-runtime.tar.gz &&
 npm ci --omit=dev &&
 npm link && erga init
 ```
-
-If you installed the [npm package](https://www.npmjs.com/package/erga-cli),
-check `erga --version` before continuing. GitHub Releases may be ahead of npm.
 
 Or build from source:
 
@@ -307,6 +313,13 @@ reduced motion). Other states retain screen-reader announcements and a compact-l
 **Close session** exits the CLI process and all sessions it hosts. To skip its
 confirmation on this browser, choose **Don't ask again** when confirming. Restore it
 in **Settings → General → Confirm before closing a session**.
+
+**Settings → Sessions → Session completion notifications** sets the default for
+this browser (off initially). In a session’s menu, choose **Enable notifications**
+or **Mute notifications** to override it. Allow browser notifications and keep
+erga open, even in a background tab. A completed reply shows the linked issue’s
+title and description preview, or the session title if there’s no linked issue.
+These details may appear on your lock screen.
 
 ## Multi-Machine & Remote Setup
 

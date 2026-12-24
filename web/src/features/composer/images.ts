@@ -1,7 +1,7 @@
 import { createStore, reconcile } from "solid-js/store";
 import { batch } from "solid-js";
 import type { Session } from "../../../../src/protocol.ts";
-import { binaryBytes, imageCountLimit, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_IMAGE_EDGE, type ImageAttachment } from "../../../../extensions/copilot/image-input.mjs";
+import { binaryBytes, imageCountLimit, imageInputError, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_IMAGE_EDGE, type ImageAttachment } from "../../../../extensions/copilot/image-input.mjs";
 import { draftKey, type SessionTarget } from "../../app/runtime-state.ts";
 import { commandId } from "../../shared/command-id.ts";
 import { transferImages } from "../../shared/image-transfer.ts";
@@ -211,6 +211,28 @@ export class ImageDrafts {
       const at = text.indexOf(imageToken(image.name ?? ""));
       return { image, position: at < 0 ? Infinity : at };
     }).sort((a, b) => a.position - b.position).map(item => item.image);
+  }
+  async prepareIssueCopies(target: SessionTarget) {
+    const key = draftKey(target), items = this.drafts.get(key);
+    if (!items) throw new Error("The image draft changed.");
+    const copies: ImageAttachment[] = [];
+    for (const { attachment } of items) {
+      if (!imageInputError([attachment])) {
+        copies.push(attachment);
+        continue;
+      }
+      const file = new File([previewBlobs(attachment).full], attachment.name ?? "image", { type: attachment.mimeType });
+      const copy = await prepareImage(file).catch(() => {
+        throw new Error(`Could not compress ${file.name}. Replace or remove it in the draft. Issue originals are unchanged.`);
+      });
+      if (this.drafts.get(key) !== items) throw new Error("The image draft changed.");
+      // Inline references use the original name even when compression changes the format.
+      copy.name = attachment.name;
+      copies.push(copy);
+    }
+    const error = imageInputError(copies);
+    if (error) throw new Error(error);
+    return copies;
   }
   storageText(target: SessionTarget, text: string) {
     for (const image of this.drafts.get(draftKey(target)) ?? []) text = text.split(imageToken(image.attachment.name ?? "")).join("");

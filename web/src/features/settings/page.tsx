@@ -7,6 +7,7 @@ import { bindSearchTimeZone, searchTimeZone, searchTimeZones } from "./search-ti
 import { view, type ModelOption } from "../../app/state.ts";
 import { pwaView } from "../pwa/platform.ts";
 import { closePreferenceError, confirmSessionClose, setConfirmSessionClose } from "../sessions/close-confirmation.tsx";
+import { notificationsEnabled, setNotifications } from "../sessions/notifications.ts";
 import { SessionLaunchSettingsPanel } from "../sessions/launch-settings.tsx";
 import { activeDraft } from "../sessions/conversation-drafts.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
@@ -26,6 +27,15 @@ function SettingsSection(props: { id: string; title: string; hidden?: boolean; j
 }
 
 function LauncherSettings(props: { actions: ApplicationActions; active: Destination }) {
+  const [notificationError, setNotificationError] = createSignal("");
+  const [requesting, setRequesting] = createSignal(false);
+  async function changeNotifications(input: HTMLInputElement) {
+    const enabled = input.checked;
+    input.checked = notificationsEnabled();
+    setRequesting(true);
+    setNotificationError(await setNotifications(enabled) ?? "");
+    setRequesting(false);
+  }
   const [selected, setSelected] = createSignal(activeDraft()?.machineId ?? view.target.machineId ?? view.selectedMachine ??
     view.machine.all.find(machine => machine.connected)?.id);
   const machine = () => view.machine.all.find(item => item.id === selected());
@@ -57,6 +67,15 @@ function LauncherSettings(props: { actions: ApplicationActions; active: Destinat
   });
   return <SettingsSection id="settings-sessions-heading" title={agent() ? agentNames[agent()!] : "Sessions"} joined={props.active === "general"}
     hidden={!agent() && props.active !== "general" && props.active !== "sessions"}>
+    <Show when={!agent()}>
+      <label class="preference-row">
+        <span class="preference-copy"><span class="preference-label">Session completion notifications</span>
+          <Show when={notificationError()}><span class="field-help" role="alert">{notificationError()}</span></Show>
+        </span>
+        <input type="checkbox" role="switch" checked={notificationsEnabled()} aria-label="Session completion notifications"
+          disabled={requesting()} onChange={event => void changeNotifications(event.currentTarget)} />
+      </label>
+    </Show>
     <Show when={view.machine.all.length} fallback={<p class="field-help">No machines available.</p>}>
       <PreferenceRow label={agent() ? "Machine" : "Launch machine"} for="settings-launch-machine">
         <SelectControl id="settings-launch-machine" label="Launch machine" value={selected()} onChange={setSelected} contentClass="form-select-menu"

@@ -1,4 +1,5 @@
-import { For, Show, createEffect, createMemo, createSelector, createSignal, mapArray, on, onCleanup, untrack, type JSX } from "solid-js";
+import { For, Show, batch, createEffect, createMemo, createSelector, createSignal, mapArray, on, onCleanup, untrack, type JSX } from "solid-js";
+import { projectKey } from "../../../../src/protocol/favorites.ts";
 import { issueKey, issueLead, issuePriorities, type Project, type ProjectIssue, type ProjectTarget } from "../../../../src/protocol/projects.ts";
 import { view, setView } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
@@ -19,6 +20,14 @@ import "./issue-inventory.css";
 type IssueRow = Pick<ProjectIssue, "id" | "parentId" | "title" | "priority" | "labels" | "status"> & { assigned: string | undefined };
 const priorityOrder = [...issuePriorities.slice(1), "None"] as const;
 const pageSize = 24;
+
+function matchesStatus(row: IssueRow, status: typeof view.issueSidebar.status) {
+  return status === "Open" ? row.status !== "Done" && row.status !== "Canceled" : status === "All" || row.status === status;
+}
+
+function matchesSearch(row: IssueRow, target: ProjectTarget, name: string, search: string) {
+  return !search || `${name} ${issueKey(target, row.id)} ${row.title}`.toLowerCase().includes(search);
+}
 
 export function issueScopes() {
   const { status, priority, machine, label } = view.issueSidebar;
@@ -55,6 +64,7 @@ export function createIssueInventory(actions: () => ApplicationActions) {
   onCleanup(() => document.removeEventListener("visibilitychange", visibility));
   const [limit, setLimit] = createSignal(pageSize);
   const [rows, setRows] = createSignal(new Map<string, IssueRow[]>());
+  const [reveal, setReveal] = createSignal<{ key: string; id: number }>();
   const [writes, setWrites] = createSignal<{
     key: string; id: number; status: ProjectIssue["status"]; write: Promise<void>;
   }[]>([]);
@@ -65,12 +75,44 @@ export function createIssueInventory(actions: () => ApplicationActions) {
   const groups = createMemo(() => groupSessionProjects(active() ? view.inventorySessions.filter(s => s.cwd && s.cwd.length <= 4096) : [], view.projectOrder));
   const projects = createMemo(() => [...groups().keys()].filter(key =>
     view.issueSidebar.machine === "all" || groups().get(key)!.machineId === view.issueSidebar.machine), [], { equals: sameOrder });
-  const targets = createMemo(() => projects().slice(0, limit()), [], { equals: sameOrder });
+  const targets = createMemo(() => {
+    const keys = projects().slice(0, limit());
+    const key = reveal()?.key;
+    if (key && !keys.includes(key) && projects().includes(key)) keys.push(key);
+    return keys;
+  }, [], { equals: sameOrder });
   function receive(key: string, project: Project) {
     const current = rows();
     const prior = current.get(key);
     const next = projectRows(project, prior);
     if (next !== prior) setRows(new Map(current).set(key, next));
+  }
+  function created(project: Project, id: number, open: boolean) {
+    const key = projectKey(project.machineId, project.cwd);
+    batch(() => {
+      if (targets().includes(key)) receive(key, project);
+      if (!open) return;
+      actions().openProject(key, id);
+      if (view.page !== "project" || view.projectId !== key || view.projectRoute !== `/i/${id}`) return;
+      const settings = view.issueSidebar;
+      setView("issueSidebar", "active", true);
+      setView("sidebarGroups", "sessions", true);
+      if (settings.machine !== "all" && settings.machine !== project.machineId) setView("issueSidebar", "machine", "all");
+      if (!rows().has(key)) receive(key, project);
+      const group = groups().get(key);
+      const byId = new Map(rows().get(key)?.map(row => [row.id, row]));
+      const issue = byId.get(id);
+      if (!group || !issue) return;
+      const parents = new Set<string>();
+      for (let parent = issue.parentId; parent; parent = byId.get(parent)?.parentId) parents.add(`${key}:${parent}`);
+      if (!matchesSearch(issue, project, group.label, settings.query.trim().toLowerCase())) setView("issueSidebar", "query", "");
+      if (!matchesStatus(issue, settings.status)) setView("issueSidebar", "status", matchesStatus(issue, "Open") ? "Open" : "All");
+      if (settings.priority !== "All" && settings.priority !== issue.priority) setView("issueSidebar", "priority", "All");
+      if (settings.label && !issue.labels.includes(settings.label)) setView("issueSidebar", "label", "");
+      setView("issueSidebar", "collapsed", keys => keys.filter(item => item !== key));
+      setView("issueSidebar", "expandedIssues", keys => [...keys.filter(item => !parents.has(item)), ...parents].slice(-1000));
+      setReveal({ key, id });
+    });
   }
   function rowsFor(key: string) {
     const confirmed = createMemo(() => rows().get(key));
@@ -140,6 +182,11 @@ export function createIssueInventory(actions: () => ApplicationActions) {
   }
   createEffect(() => {
     if (!view.signedIn) setWrites([]);
+    const target = reveal();
+    if (target && (!active() || view.page !== "project" || view.projectId !== target.key ||
+        view.projectRoute !== `/i/${target.id}`)) setReveal(undefined);
+  });
+  createEffect(() => {
     if (!active()) { refreshed.clear(); setRows(new Map()); setLimit(pageSize); setFailed(false); }
   });
   createEffect(on([targets, active, visible, () => view.sidebarExpanded && view.sidebarGroups.sessions, () => view.projectRefresh],
@@ -200,7 +247,8 @@ export function createIssueInventory(actions: () => ApplicationActions) {
     for (const list of rows().values()) for (const item of list) for (const label of item.labels) names.add(label);
     return [...names].sort();
   });
-  return { groups, targets, rowsFor, labels, loading, failed, changeStatus, more: () => projects().length > limit(), next: () => setLimit(n => n + pageSize) };
+  return { groups, targets, rowsFor, labels, loading, failed, changeStatus, created, reveal,
+    more: () => projects().length > limit(), next: () => setLimit(n => n + pageSize) };
 }
 
 export function IssueInventory(props: {
@@ -221,16 +269,16 @@ export function IssueInventory(props: {
     const tree = createMemo(() => {
       const { status, priority, label, sort } = settings;
       const search = query();
-      const name = search && groupLabel();
+      const name = search ? groupLabel() ?? "" : "";
       const items = rows();
       const byId = new Map<number, IssueRow>();
       const children = new Map<number, { total: number; done: number; matches: IssueRow[] }>();
       const matching = new Set<number>();
       for (const row of items) {
         byId.set(row.id, row);
-        const match = (status === "Open" ? row.status !== "Done" && row.status !== "Canceled" : status === "All" || row.status === status) &&
+        const match = matchesStatus(row, status) &&
           (priority === "All" || row.priority === priority) && (!label || row.labels.includes(label)) &&
-          (!search || `${name} ${issueKey(target, row.id)} ${row.title}`.toLowerCase().includes(search));
+          matchesSearch(row, target, name, search);
         if (match) matching.add(row.id);
         if (!row.parentId) continue;
         const branch = children.get(row.parentId) ?? { total: 0, done: 0, matches: [] };
@@ -266,6 +314,17 @@ export function IssueInventory(props: {
   });
   createEffect(on(() => [settings.query, settings.priority, settings.status, settings.label, settings.machine, settings.sort],
     () => { viewport.scrollTop = 0; }, { defer: true }));
+  let revealed: ReturnType<typeof inventory.reveal>;
+  createEffect(() => {
+    const target = inventory.reveal();
+    if (!target || revealed === target || !view.sidebarExpanded || !view.sidebarGroups.sessions) return;
+    restore = false;
+    const frame = requestAnimationFrame(() => {
+      viewport.querySelector('[data-issue-key][aria-pressed="true"]')?.scrollIntoView({ block: "nearest" });
+      revealed = target;
+    });
+    onCleanup(() => cancelAnimationFrame(frame));
+  });
 
   return <>
     <ActiveFilterChips label="Active issue filters" hidden={!scopes().length}>
@@ -289,21 +348,32 @@ export function IssueInventory(props: {
           const [count, setCount] = createSignal(100);
           const page = createMemo(() => {
             const roots: number[] = [], children = new Map<number, number[]>();
+            const reveal = inventory.reveal();
+            const path = new Set<number>();
+            if (reveal?.key === key) {
+              for (let id: number | undefined = reveal.id; id; id = tree().byId.get(id)?.parentId) path.add(id);
+            }
             let remaining = count();
-            function visit(items: IssueRow[], ids: number[]): boolean {
+            let more = false;
+            function visit(items: IssueRow[], ids: number[]) {
               for (const { id } of items) {
-                if (!remaining) return true;
+                if (remaining <= 0 && !path.has(id)) {
+                  more = true;
+                  if (!path.size) return;
+                  continue;
+                }
+                path.delete(id);
                 ids.push(id);
                 remaining--;
                 const branch = tree().children.get(id);
                 if (!branch?.matches.length || !isOpen(id)) continue;
                 const nested: number[] = [];
                 children.set(id, nested);
-                if (visit(branch.matches, nested)) return true;
+                visit(branch.matches, nested);
               }
-              return false;
             }
-            return { roots, children, more: visit(tree().roots, roots) };
+            visit(tree().roots, roots);
+            return { roots, children, more };
           });
           let body!: HTMLDivElement;
           function Row(id: number, action?: () => JSX.Element) {

@@ -22,6 +22,62 @@ async function login(page) {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
+for (const width of [1440, 390]) test.describe(`folded reply cache at ${width}px`, () => {
+  test.use({ viewport: { width, height: 960 }, hasTouch: width === 390, isMobile: width === 390 });
+  test("a refreshed tail starting inside a folded reply keeps its activity hidden", refreshedActivity);
+});
+
+async function refreshedActivity({ page, request }, info) {
+  const append = (type, data, seconds, count = 1) => control(request, "events", {
+    id: DOCS, type, data, count, timestamp: new Date(Date.UTC(2026, 11, 24, 14, 46, seconds)).toISOString(),
+  });
+  await append("user.message", { content: "Compare the two strategies." }, 0);
+  const start = i => append("tool.execution_start", { toolCallId: `call-${i}`, toolName: i % 2 ? "bash" : "view" }, i + 1);
+  const finish = i => append("tool.execution_complete", { toolCallId: `call-${i}`, success: true }, i + 2);
+  await start(0);
+  await start(1);
+  await finish(0);
+  await finish(1);
+  for (let i = 2; i < 10; i++) {
+    if (i === 7) await append("assistant.message", { phase: "commentary", content: "Comparing both strategies." }, 8);
+    await start(i);
+    await finish(i);
+  }
+  await append("assistant.message", { phase: "final_answer", content: "Final comparison." }, 139);
+  await login(page);
+  await select(page, DOCS);
+  const events = page.locator("#events");
+  const summary = events.getByRole("button", { name: "Thought for 2m 19s" });
+  await expect(summary).toHaveAttribute("aria-expanded", "false");
+  await select(page, PAYMENTS);
+  await expect(events).toContainText("Retry strategy");
+  // Move the 80-event bootstrap boundary between the two parallel starts.
+  await append("session.title_changed", { title: "Updated" }, 140, 57);
+  await append("user.message", { content: "Next question" }, 141);
+  await append("assistant.message", { phase: "final_answer", content: "Next answer." }, 142);
+  const source = await (await request.get(`/api/sessions/${encodeURIComponent(DOCS)}/bootstrap?limit=80`, { headers })).json();
+  expect(source.events.events[0].event.data.toolCallId).toBe("call-1");
+  const id = source.events.events.at(-1).event.id;
+  const updated = page.waitForResponse(async res => new URL(res.url()).pathname === "/api/sessions" && res.ok() &&
+    (await res.json()).sessions.some(s => s.id === DOCS && s.lastResponse?.id === id));
+  await control(request, "session", { id: DOCS, patch: { lastResponse: { id, completed: true } } });
+  await updated;
+  await select(page, DOCS);
+  await expect(events).toContainText("Next answer.");
+  await expect(summary).toHaveAttribute("aria-expanded", "false");
+  await expect(events.locator(".tool-toggle")).toHaveCount(1);
+  await expect(events).not.toContainText("Comparing both strategies.");
+  await expect(events).toContainText("Final comparison.");
+  const toggle = () => page.viewportSize().width === 390 ? summary.tap() : summary.click();
+  await page.screenshot({ path: info.outputPath("refreshed-activity.png"), fullPage: true, animations: "disabled" });
+  await toggle();
+  await expect(events).toContainText("Comparing both strategies.");
+  await expect(events.getByRole("button", { name: /7 tool calls/ })).toHaveCount(1);
+  await expect(events.getByRole("button", { name: /3 tool calls/ })).toHaveCount(1);
+  await toggle();
+  await expect(events.locator(".tool-toggle")).toHaveCount(1);
+}
+
 for (const width of [1440, 390]) test(`restoring a working session includes progress in its first frame at ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   await login(page);

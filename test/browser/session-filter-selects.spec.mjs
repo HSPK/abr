@@ -355,7 +355,7 @@ for (const width of [1440, 390]) test.describe(`issue sidebar at ${width}px`, ()
     const url = `/api/project?${new URLSearchParams({ machineId: MACHINE, cwd: "/workspace/services/payments-api" })}`;
     const read = async () => (await (await request.get(url, { headers: { authorization: `Bearer ${TEST_TOKEN}` } })).json()).plan?.issues[0];
     await expect.poll(read).toMatchObject({ title: expected, labels: ["API 错误"], description: expect.stringContaining("`ModelConnectionError`") });
-    await activate(page.locator('#sidebar-issues [data-issue-key="PAYMENTS-1"]'));
+    await expect(page).toHaveURL(/\/i\/1$/);
     const edit = page.locator("#issue-detail #issue-title");
     await edit.press("Control+Home");
     await paste(edit, "API\t");
@@ -364,26 +364,52 @@ for (const width of [1440, 390]) test.describe(`issue sidebar at ${width}px`, ()
     await expect.poll(read).toMatchObject({ title: `API 错误 ${expected}` });
   });
 
-  test("sidebar compose creates an unlinked issue in the current project and preserves the session draft", async ({ page, request }) => {
+  test("sidebar compose opens the confirmed issue without waiting for refresh and preserves the session draft", async ({ page, request }, info) => {
     await login(page);
     const add = page.locator("#session-add"), popup = page.locator("#registry-options");
     await expect(add).toHaveAccessibleName("New session");
     await page.locator("#filter-toggle").click();
     await popup.getByRole("button", { name: "Issues", exact: true }).click();
     await expect(add).toHaveAccessibleName("New issue");
+    if (await page.locator("#filter-toggle").getAttribute("aria-expanded") === "true") await page.locator("#filter-toggle").click();
+    await page.locator("#session-search").fill("Concurrent");
     await add.click();
     const dialog = page.locator("#message-issue-dialog");
     await expect(dialog.getByLabel("Issue title")).toBeFocused();
     await expect(dialog.locator("#issue-project")).toContainText("payments-api");
     await expect(dialog.getByLabel("Link session")).toBeEnabled();
     await dialog.getByLabel("Issue title").fill("From sidebar");
-    await dialog.getByRole("button", { name: "Create issue" }).click();
-    const row = page.locator('#sidebar-issues [data-issue-key="PAYMENTS-1"]');
-    await expect(row).toHaveText("From sidebar");
-    await expect(row.locator(".session-indicator")).toHaveCount(0);
-    await expect(page.locator("#message")).toHaveValue("Keep this draft while filtering");
-    await row.click();
-    await openSidebar(page);
+    const headers = { authorization: `Bearer ${TEST_TOKEN}` };
+    const url = `/api/project?${new URLSearchParams({ machineId: MACHINE, cwd: "/workspace/services/payments-api" })}`;
+    const data = await (await request.get(url, { headers })).json();
+    const other = { id: 1, title: "Concurrent issue", status: "Todo", priority: "High", description: "",
+      labels: [], sessionIds: [], relations: [], activity: [] };
+    const issues = Array.from({ length: 100 }, (_, index) => ({ ...other, id: index + 1 }));
+    data.plan = { nextIssue: 101, issues, milestones: [], resources: [], updates: [] };
+    expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+    const held = Promise.withResolvers();
+    let writes = 0;
+    await page.route("**/api/project**", async route => {
+      if (route.request().method() === "PUT") writes++;
+      else if (writes === 2) await held.promise;
+      await route.continue();
+    });
+    try {
+      await dialog.getByRole("button", { name: "Create issue" }).click();
+      await expect(page).toHaveURL(/\/i\/101$/);
+      await expect(page.locator("#issue-detail #issue-title")).toHaveValue("From sidebar");
+      await expect(page.locator("#message")).toHaveValue("Keep this draft while filtering");
+      await page.screenshot({ path: info.outputPath("created-issue.png"), fullPage: true, animations: "disabled" });
+      await openSidebar(page);
+      const row = page.locator('#sidebar-issues [data-issue-key="PAYMENTS-101"]');
+      await expect(row).toHaveText("From sidebar");
+      await expect(row).toHaveAttribute("aria-pressed", "true");
+      await expect(row).toBeInViewport();
+      await expect(row.locator(".session-indicator")).toHaveCount(0);
+      await expect(page.getByText(/project changed elsewhere/i)).toHaveCount(0);
+      expect(writes).toBe(2);
+      expect((await (await request.get(url, { headers })).json()).plan.issues).toMatchObject([...issues, { title: "From sidebar", sessionIds: [] }]);
+    } finally { held.resolve(); }
     await add.click();
     await expect(dialog.getByLabel("Issue title")).toBeFocused();
     await expect(dialog.getByLabel("Issue title")).toHaveValue("");
@@ -449,14 +475,15 @@ for (const width of [1440, 390]) test.describe(`issue sidebar at ${width}px`, ()
       title: "Second smoke test", parentId: 2,
     });
 
+    await expect(page).toHaveURL(/\/i\/3$/);
+    await expect(page.locator("#issue-detail #issue-title")).toHaveValue("Second smoke test");
     await openSidebar(page);
-    await activate(rows.getByRole("button", { name: "Expand sub-issues of Smoke test" }));
-    await expect(rows.getByRole("button", { name: "Second smoke test", exact: true })).toBeVisible();
+    await expect(rows.getByRole("button", { name: "Second smoke test", exact: true })).toHaveAttribute("aria-pressed", "true");
     await page.locator("#session-search").fill("Second smoke");
     await expect(rows.locator("[data-issue-key]")).toHaveText(["Checkout", "Smoke test", "Second smoke test"]);
     await page.locator("#session-search").fill("");
     await open();
-    await expect(parentField).toHaveText("Smoke test");
+    await expect(parentField).toHaveText("Second smoke test");
     await activate(dialog.getByRole("button", { name: "Issue project" }));
     await activate(dialog.getByRole("option", { name: /^docs$/i }));
     await expect(parentField).toHaveText("Parent issue");

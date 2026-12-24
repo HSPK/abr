@@ -17,6 +17,19 @@ async function fixture(fetchResponse = async () => { throw new TypeError("Offlin
   return { handlers, worker };
 }
 
+test("completion clicks focus the matching session or open its route, never an arbitrary target", async () => {
+  const { handlers, worker } = await fixture();
+  const actions = [];
+  worker.clients.matchAll = async () => [{ url: "https://abr.example/s/abcde123", focus: () => actions.push("focus") }];
+  worker.clients.openWindow = path => actions.push(path);
+  for (const token of ["abcde123", "abcde456", "../other"]) {
+    let job;
+    handlers.notificationclick({ notification: { data: { token }, close() {} }, waitUntil(value) { job = value; } });
+    await job;
+  }
+  assert.deepEqual(actions, ["focus", "/s/abcde456"]);
+});
+
 function memoryCaches() {
   const stores = new Map();
   const key = request => typeof request === "string" ? request : request.url;

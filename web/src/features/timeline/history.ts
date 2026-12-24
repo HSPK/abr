@@ -6,7 +6,7 @@ import type { SyncPage, TimelinePage } from "./types.ts";
 import { pageCursor } from "./state.ts";
 import type { ReadingAnchor } from "./virtual-list.ts";
 import { HISTORY_PAGE, JUMP_PAGE, messageJumpAnchor } from "./reading-view.ts";
-import { retainReadingWindow, sequenceIndex } from "./reading-window.ts";
+import { coveredThrough, retainReadingWindow, sequenceIndex } from "./reading-window.ts";
 import { cancelled } from "./history-validation.ts";
 import { canFillHistory, historyEdgeDistance, needsHistoryHeadroom } from "./history-viewport.ts";
 import { bootstrap, rebind } from "./source-handoff.ts";
@@ -115,7 +115,8 @@ export async function sync(this: TimelineController, session: Session, externalS
 export function historyPath(this: TimelineController, direction: Direction | null, sequence?: number) {
   const boundary = sequence !== undefined ? `after=${Math.max(0, sequence - 1)}`
     : direction === "older" ? `before=${this.historyBefore?.oldest === this.window.oldest ? this.historyBefore.cursor : this.window.oldest}`
-      : `after=${this.historyAfter?.newest === this.window.newest ? this.historyAfter.cursor : this.window.newest}`;
+      : `after=${Math.max(coveredThrough(this.window.entries.at(-1)),
+        this.historyAfter?.newest === this.window.newest ? this.historyAfter.cursor : this.window.newest)}`;
   const defer = direction === "older" && sequence === undefined ? "&deferActivity=true" : "";
   return this.path(`events?${boundary}&compact=true&visible=true&excludeSubagents=true&limit=${sequence === undefined ? pageSize(this) : JUMP_PAGE}${defer}${this.scope()}`);
 }
@@ -271,7 +272,7 @@ export function cachedHistory(this: TimelineController, path: string, sequence?:
     // At the live end, fill the rest of the jump page with preceding context.
     const start = page.hasMore ? index : Math.max(0, Math.min(index, page.events.length - JUMP_PAGE));
     const events = page.events.slice(start, start + JUMP_PAGE);
-    return { ...page, events, oldestCursor: events[0].sequence, cursor: events.at(-1)!.sequence,
+    return { ...page, events, oldestCursor: events[0].sequence, cursor: coveredThrough(events.at(-1)),
       hasEarlier: page.hasEarlier || start > 0, hasMore: page.hasMore || start + events.length < page.events.length };
   };
   const live = fromTarget({ events: this.live.entries, highWatermark: this.liveCursor,

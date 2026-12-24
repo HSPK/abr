@@ -15,6 +15,7 @@ import { validAnnotations, validSession } from "./api.ts";
 import { openContextMenu } from "../shared/menu-trigger.ts";
 import { shouldFocusMenuInput } from "../shared/menu-pointer.ts";
 import { SessionRestart } from "../features/sessions/restart.ts";
+import { setNotifications } from "../features/sessions/notifications.ts";
 import { SessionCreations } from "../features/sessions/creating.ts";
 import { TeamsConnection } from "../features/sessions/teams.tsx";
 import { openForkDialog } from "../features/sessions/create.tsx";
@@ -422,6 +423,11 @@ export function createSessionActions(context: SessionActionsContext) {
     else if (action === "teams" && context.kind === "session") teamsConnection.open(context);
     else if ((action === "star" || action === "unstar") && context.kind === "session") {
       void setStarred({ kind: "session", sessionId: context.id }, action === "star");
+    }
+    else if ((action === "notify" || action === "mute") && context.kind === "session") {
+      void setNotifications(action === "notify", context.id).then(error => {
+        if (error && state.epoch === context.epoch) notify(error);
+      });
     }
     else if (action === "mark-read" && context.kind === "session") markSessionRead(context);
     else if (action === "mark-unread" && context.kind === "session") markSessionUnread(context);

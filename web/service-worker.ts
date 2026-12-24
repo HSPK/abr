@@ -2,6 +2,16 @@ import { isWorkspacePath } from "../src/shared/workspace-path.js";
 declare const self: ServiceWorkerGlobalScope;
 const worker = self;
 const STATIC_CACHE = "abr-static-v1";
+worker.addEventListener("notificationclick", event => {
+  event.notification.close();
+  const token = event.notification.data?.token;
+  if (typeof token !== "string" || !/^[\w-]{8}$/.test(token)) return;
+  const path = `/s/${token}`;
+  event.waitUntil(worker.clients.matchAll({ type: "window" }).then(clients => {
+    const client = clients.find(item => new URL(item.url).pathname === path);
+    return client ? client.focus() : worker.clients.openWindow(path);
+  }));
+});
 worker.addEventListener("install", event => event.waitUntil(worker.skipWaiting()));
 worker.addEventListener("activate", event => event.waitUntil(Promise.all([
   worker.clients.claim(),

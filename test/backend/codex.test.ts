@@ -163,6 +163,23 @@ async function fixture(t: TestContext, options: {
     disconnect: () => peer.terminate(), connections: () => connections, release: () => release?.() };
 }
 
+test("Codex only marks a successfully completed current turn as a response", async t => {
+  const { notify, sessions } = await fixture(t);
+  const turn = (id: string, status: string) => notify(status === "inProgress" ? "turn/started" : "turn/completed", { turn: { id, status } });
+  turn("first", "inProgress");
+  turn("older", "completed");
+  turn("first", "completed");
+  await until(() => sessions.at(-1)?.lastResponse?.completed, "Missing completed turn");
+  assert.equal(sessions.filter(session => session.lastResponse?.completed).length, 1);
+  const count = sessions.length;
+  turn("second", "inProgress");
+  turn("second", "interrupted");
+  turn("third", "inProgress");
+  turn("third", "failed");
+  await until(() => sessions.length >= count + 4, "Missing interrupted or failed turns");
+  assert.ok(sessions.slice(count).every(session => !session.lastResponse?.completed));
+});
+
 test("Codex joins only loaded threads and uses native start, steer, enqueue and exact interrupt", async t => {
   const { adapter, session, calls, target } = await fixture(t);
   assert.equal(session.id, `machine:codex:${threadId}`);

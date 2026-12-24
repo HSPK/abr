@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { imageInfo, imageInputError, MAX_IMAGE_BYTES, MAX_IMAGE_EDGE } from "../../extensions/copilot/image-input.mjs";
 import { CONTROL_URL, DOCS, MACHINE, PAYMENTS, TEST_TOKEN } from "./fixtures.mjs";
 import { expectDisclosure, openSidebar, openWorkspaceControls } from "./panels.mjs";
 
@@ -1031,6 +1032,76 @@ test("an issue changed while starting does not replace the submitted message", a
 
 const attachment = { name: "issue.png", mimeType: "image/png",
   data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" };
+
+async function oversizedImage(page, wide) {
+  const data = await page.evaluate(wide => {
+    const canvas = document.createElement("canvas");
+    canvas.width = wide ? 3200 : 512;
+    canvas.height = wide ? 320 : 512;
+    const context = canvas.getContext("2d");
+    if (wide) context.fillRect(0, 0, canvas.width, canvas.height);
+    else {
+      const pixels = context.createImageData(canvas.width, canvas.height);
+      for (let i = 0; i < pixels.data.length; i += 65536)
+        crypto.getRandomValues(pixels.data.subarray(i, i + 65536));
+      context.putImageData(pixels, 0, 0);
+    }
+    return canvas.toDataURL().split(",")[1];
+  }, wide);
+  const image = { ...attachment, name: "Large screenshot.png", data };
+  expect(Boolean(imageInputError([image]))).toBe(true);
+  return image;
+}
+
+for (const direct of [true, false]) test.describe(direct ? "New" : "Edit before sending", () => {
+  test.use(direct ? { hasTouch: true, viewport: { width: 390, height: 844 } } : {});
+  test("issue launch compresses only oversized copies and keeps inline references", async ({ page, request }, info) => {
+    const original = await oversizedImage(page, !direct);
+    if (direct) expect(Buffer.byteLength(original.data, "base64")).toBeGreaterThan(MAX_IMAGE_BYTES);
+    const images = [attachment, original];
+    const description = "Before ![large](abr-image:2) after ![small](abr-image:1)";
+    const plan = { nextIssue: 2, issues: [{ ...issue, images, description }], milestones: [], updates: [], resources: [] };
+    const text = `${draftHeader}\n\nBefore [Image](abr-image:Large%20screenshot.png) after [Image](abr-image:issue.png)`;
+    const starts = await start(page, request, { plan, openOnly: direct, expectedDraft: text });
+    if (direct) {
+      await page.getByRole("button", { name: "Start session", exact: true }).tap();
+      await expect(page.locator("#sessions-page")).toBeHidden();
+    } else {
+      await page.getByRole("button", { name: "Send message" }).click();
+      await expect(page.locator("#events .message-picture img")).toHaveCount(2);
+    }
+    await expect.poll(() => starts.length).toBe(1);
+    expect(await commands(request)).toEqual([]);
+    await page.screenshot({ path: info.outputPath("compressed-launch.png"), fullPage: true, animations: "disabled" });
+    await register(request, starts[0]);
+    await expect.poll(async () => (await commands(request)).length).toBe(1);
+    const [command] = await commands(request);
+    expect(command).toMatchObject({ sessionId: sessionId(starts[0]), kind: "prompt", text });
+    expect(command.attachments).toHaveLength(2);
+    const [copy, small] = command.attachments;
+    expect(copy.name).toBe(original.name);
+    expect(small).toEqual(attachment);
+    expect(imageInputError(command.attachments)).toBeUndefined();
+    const bytes = Buffer.from(copy.data, "base64");
+    expect(bytes.length).toBeLessThanOrEqual(MAX_IMAGE_BYTES);
+    if (!direct) expect(imageInfo(bytes).width).toBe(MAX_IMAGE_EDGE);
+    const saved = (await project(request)).plan.issues[0];
+    expect(saved.description).toBe(description);
+    expect(saved.images).toEqual(images);
+  });
+});
+
+test("failed issue image compression preserves the editable draft without starting a session", async ({ page, request }) => {
+  const image = await oversizedImage(page, true);
+  const starts = await start(page, request, { images: [image], expectedDraft: `${initialDraft}\n\n[Image](abr-image:Large%20screenshot.png)` });
+  await page.evaluate(() => { HTMLCanvasElement.prototype.toBlob = callback => callback(null); });
+  await page.getByRole("button", { name: "Send message" }).click();
+  await expect(page.locator("#sessions-page").getByRole("alert")).toContainText("Could not compress Large screenshot.png");
+  await expect(page.locator("#message-rich img")).toBeVisible();
+  expect(starts).toEqual([]);
+  expect(await commands(request)).toEqual([]);
+  expect((await project(request)).plan.issues[0].images).toEqual([image]);
+});
 
 test("an issue above the agent image budget opens an editable draft without starting a session", async ({ page, request }) => {
   const images = Array.from({ length: 11 }, (_, i) => ({ ...attachment, name: `diagram-${i}.png` }));
