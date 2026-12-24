@@ -104,10 +104,18 @@ preparation. Settings lists them for manual update. Other failures still block
 the rollout.
 
 For each formal deployment, run `npm run release:version` once (patch by default),
-include both package files in the reviewed commit, and push to `main`. From
-that clean checkout run `ERGA_RELEASE_NOTES="…" npm run release`. This checks
-and builds the release, packages the runtime, and publishes an exact-commit
-tag with both full and compact packages via `gh`. Ordinary development pushes do not publish releases.
+include both package files in the reviewed commit, and push to `main`. Ordinary
+pushes and pull requests run CI without publishing. To ship that version, open
+**Actions → Publish erga → Run workflow** on `main`, enable **Create a new
+GitHub release**, and enter release notes. Alternatively, from the clean checkout
+run `ERGA_RELEASE_NOTES="…" npm run release` with your authenticated `gh` CLI.
+
+Both paths publish the full and compact packages on GitHub. `publish.yml` then
+verifies the latest stable release against its tag and packages the same runtime
+for npm using trusted publishing (OIDC). To retry npm alone, run **Publish erga**
+on `main` with **Create a new GitHub release** unchecked. An existing npm version
+is skipped. The npm trusted publisher is `HSPK/erga`, workflow `publish.yml`,
+environment `erga github`, with direct `npm publish` enabled.
 
 ## Agents & Roadmap
 

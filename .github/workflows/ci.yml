@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+      - run: npm run build:test
+      - name: Unit and service tests
+        run: |
+          node --experimental-strip-types --test --test-timeout=90000 --test-concurrency=3 \
+            dist/test/{agent-settings,auto-agents,config,updates,services,project-cli,storage-maintenance,web-auth,image-input}.test.js \
+            test/unit/*.test.mjs
+      - name: Check release packaging
+        run: |
+          npm run release:pack
+          npm pack --dry-run --ignore-scripts --silent
+      - name: Desktop and touch smoke tests
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:browser -- test/browser/native-adapters.spec.mjs test/browser/settings.spec.mjs \
+            --grep 'native session|Settings updates connected machines|a lost install response'

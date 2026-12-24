@@ -1,0 +1,110 @@
+name: Publish erga
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: Create a new GitHub release from versioned main first (leave off to sync npm only)
+        type: boolean
+        default: false
+      notes:
+        description: Release notes for a new GitHub release (optional)
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: erga-publish
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.repository == 'HSPK/erga' && github.ref == 'refs/heads/main' && inputs.create_release
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ERGA_RELEASE_NOTES: ${{ inputs.notes }}
+
+  # Releases created with GITHUB_TOKEN do not trigger another release workflow.
+  npm:
+    needs: release
+    if: >-
+      !cancelled() && github.repository == 'HSPK/erga' &&
+      ((github.event_name == 'release' && !github.event.release.prerelease && !github.event.release.draft) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+        (!inputs.create_release || needs.release.result == 'success')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: erga github
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Verify the latest stable release and prepare its exact runtime
+        id: package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          EXPECTED_SHA: ${{ (github.event_name == 'release' || inputs.create_release) && github.sha || '' }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$RUNNER_TEMP/release.json"
+          tag=$(jq -er '.tag_name' "$RUNNER_TEMP/release.json")
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ -z "$RELEASE_TAG" || "$RELEASE_TAG" == "$tag" ]]
+          commit=$(git rev-parse "refs/tags/$tag^{commit}")
+          git merge-base --is-ancestor "$commit" origin/main
+          [[ -z "$EXPECTED_SHA" || "$EXPECTED_SHA" == "$commit" ]]
+          digest=$(jq -er '.assets[] | select(.name == "erga-runtime.tar.gz") | .digest' "$RUNNER_TEMP/release.json")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          gh release download "$tag" --pattern erga-runtime.tar.gz --dir "$RUNNER_TEMP"
+          echo "${digest#sha256:}  $RUNNER_TEMP/erga-runtime.tar.gz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/runtime"
+          tar -xzf "$RUNNER_TEMP/erga-runtime.tar.gz" -C "$RUNNER_TEMP/runtime"
+          git show "$commit:package.json" | cmp - "$RUNNER_TEMP/runtime/package.json"
+          git show "$commit:package-lock.json" | cmp - "$RUNNER_TEMP/runtime/package-lock.json"
+          git show "$commit:README.md" > "$RUNNER_TEMP/runtime/README.md"
+          cd "$RUNNER_TEMP/runtime"
+          version=${tag#v}
+          jq -e --arg v "$version" '.name == "erga-cli" and .version == $v' package.json
+          npm pack --ignore-scripts --silent --pack-destination "$RUNNER_TEMP"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Publish to npm with OIDC
+        env:
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          curl -fsS https://registry.npmjs.org/erga-cli > "$RUNNER_TEMP/npm.json"
+          if jq -e --arg v "$VERSION" '.versions | has($v)' "$RUNNER_TEMP/npm.json"; then
+            echo "erga-cli@$VERSION is already published."
+            exit 0
+          fi
+          npm publish "$RUNNER_TEMP/erga-cli-$VERSION.tgz" --ignore-scripts --access public --registry=https://registry.npmjs.org
