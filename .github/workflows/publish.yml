@@ -54,7 +54,7 @@ jobs:
        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
         (!inputs.create_release || needs.release.result == 'success')))
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
       id-token: write
@@ -101,12 +101,28 @@ jobs:
           VERSION: ${{ steps.package.outputs.version }}
         run: |
           set -euo pipefail
-          curl -fsS https://registry.npmjs.org/erga-cli > "$RUNNER_TEMP/npm.json"
-          if jq -e --arg v "$VERSION" '.versions | has($v)' "$RUNNER_TEMP/npm.json"; then
-            echo "erga-cli@$VERSION is already published."
-            exit 0
+          package="$RUNNER_TEMP/erga-cli-$VERSION.tgz"
+          integrity="sha512-$(openssl dgst -sha512 -binary "$package" | openssl base64 -A)"
+          registry=https://registry.npmjs.org
+          published() {
+            curl -fsS --max-time 15 "$registry/erga-cli" |
+              jq -er --arg v "$VERSION" 'if .versions[$v] then .versions[$v].dist.integrity else "missing" end'
+          }
+
+          remote=$(published)
+          if [[ "$remote" == missing ]]; then
+            # A successful PUT can outlive its response. Never repeat it automatically.
+            timeout 10m npm publish "$package" --ignore-scripts --access public \
+              --registry="$registry/" --fetch-retries=0 --loglevel=verbose 2>&1 |
+              grep --line-buffered -E '^(\+ |npm (error|verbose oidc|http fetch POST [0-9]+ https://registry.npmjs.org/))' ||
+              echo "::warning::Checking the registry before concluding that publication failed."
+            for delay in 0 3 6 12 24; do
+              sleep "$delay"
+              remote=$(published) && [[ "$remote" != missing ]] && break
+            done
           fi
-          # npm reports registry trust mismatches only at verbose level.
-          npm publish "$RUNNER_TEMP/erga-cli-$VERSION.tgz" --ignore-scripts --access public \
-            --registry=https://registry.npmjs.org/ --loglevel=verbose 2>&1 |
-            grep -E '^(\+ |npm (error|verbose oidc|http fetch POST [0-9]+ https://registry.npmjs.org/))'
+          if [[ "$remote" != "$integrity" ]]; then
+            echo "::error::erga-cli@$VERSION is missing or its integrity differs from the release."
+            exit 1
+          fi
+          echo "Verified erga-cli@$VERSION on npm."
