@@ -66,6 +66,28 @@ for (const width of [1440, 390]) {
     try {
       await open(page, request, { denseTools: 2000, toolTail: true });
       const viewport = page.locator("#events");
+      const dots = page.locator("#conversation-view .history-edge-loading");
+      const layout = () => page.locator(".conversation-heading, #events, #message-form").evaluateAll(elements =>
+        elements.map(el => el.getBoundingClientRect().toJSON()));
+      await expect(dots).toBeHidden();
+      const before = await layout();
+      // Expanding the group can reach the boundary before the first wheel event.
+      await page.evaluate(() => {
+        const loader = document.querySelector(".history-edge-loading");
+        const status = document.querySelector("#history-loading");
+        window.historyDotDelay = new Promise(resolve => {
+          const observer = new MutationObserver(() => {
+            if (status.hidden || status.dataset.edge !== "older") return;
+            observer.disconnect();
+            const start = document.timeline.currentTime;
+            requestAnimationFrame(function sample(time) {
+              if (Number(getComputedStyle(loader).opacity) > 0) resolve(time - start);
+              else requestAnimationFrame(sample);
+            });
+          });
+          observer.observe(status, { attributes: true });
+        });
+      });
       await viewport.locator(".tool-toggle").click();
       await viewport.evaluate((element) => {
         element.dispatchEvent(new WheelEvent("wheel", { deltaY: -1000 }));
@@ -73,30 +95,39 @@ for (const width of [1440, 390]) {
       });
       await expect.poll(() => releases.length).toBeGreaterThan(0);
       await expect(page.locator("#history-loading")).toHaveAttribute("data-edge", "older");
-      await expect(page.locator("#history-loading")).toBeVisible();
+      await expect(page.locator("#history-loading")).toHaveJSProperty("hidden", false);
       await expect(page.locator("#history-loading")).toHaveText("Loading earlier messages…");
-      await expect(page.locator("#history-loading span")).toHaveCSS("clip-path", "inset(50%)");
-      await expect(page.locator("#history-loading span")).toHaveCSS("width", "1px");
-      const spinner = await page.locator("#history-loading").evaluate(element => {
-        const style = getComputedStyle(element, "::before");
-        return { width: style.width, height: style.height, animation: style.animationName };
-      });
-      expect(spinner).toEqual({ width: "10px", height: "10px", animation: "running-orbit" });
+      await expect(page.locator("#history-loading")).toHaveCSS("clip-path", "inset(50%)");
       await page.evaluate(async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); });
       const waiting = await viewport.evaluate((element) => {
         const tool = element.querySelector(".tool-call"), badge = tool.querySelector(".tool-badge");
         const top = element.getBoundingClientRect().top;
         return { id: tool.dataset.toolCallId, offset: badge.getBoundingClientRect().top - top,
-          loaderOffset: document.querySelector("#history-loading span").getBoundingClientRect().top - top,
           composerTop: document.querySelector("#message-form").getBoundingClientRect().top,
           oldest: Number(element.dataset.oldestSequence) };
       });
-      expect(waiting.loaderOffset).toBeLessThan(0);
-      await expect(page.locator(".conversation-heading #history-loading")).toBeVisible();
-      await page.screenshot({ path: info.outputPath("upper-boundary-loading.png") });
+      await expect(page.locator(".conversation-heading #history-loading")).toHaveCount(0);
+      await expect(dots).toHaveCSS("opacity", "1");
+      expect(await page.evaluate(() => window.historyDotDelay)).toBeGreaterThanOrEqual(240);
+      await expect(dots.locator("span")).toHaveCount(3);
+      await expect(dots.locator("span").first()).toHaveCSS("animation-name", "navigation-dot-pulse");
+      await expect(dots).toHaveCSS("pointer-events", "none");
+      const area = await viewport.boundingBox(), center = await dots.locator("span").nth(1).boundingBox();
+      expect(center.y - area.y).toBeCloseTo(12, 0);
+      expect(center.x + center.width / 2).toBeCloseTo(area.x + area.width / 2, 0);
+      expect(await layout()).toEqual(before);
+      const target = page.locator(`.tool-call[data-tool-call-id="${waiting.id}"] .tool-badge`);
+      expect((await target.boundingBox()).y - area.y).toBeCloseTo(waiting.offset, 0);
+      await page.screenshot({ path: info.outputPath("upper-boundary-loading.png"), fullPage: true });
+      if (width === 390) {
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await expect(dots.locator("span").first()).toHaveCSS("animation-name", "none");
+        await expect(dots).toBeVisible();
+      }
       releases[0]();
       await expect.poll(async () => Number(await viewport.getAttribute("data-oldest-sequence"))).toBeLessThan(waiting.oldest);
-      const target = page.locator(`.tool-call[data-tool-call-id="${waiting.id}"] .tool-badge`);
+      await expect(dots).toBeHidden();
+      expect(await layout()).toEqual(before);
       await expect(target).toBeVisible();
       const offset = await target.evaluate((element) => element.getBoundingClientRect().top - document.querySelector("#events").getBoundingClientRect().top);
       expect(Math.abs(offset - waiting.offset)).toBeLessThan(1);

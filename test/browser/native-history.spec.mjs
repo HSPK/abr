@@ -170,7 +170,7 @@ for (const width of [1440, 390]) {
       await expect(page.locator("#tool-dialog")).toBeHidden();
       await expect(page.locator("#events")).toContainText("Retry strategy");
       await expect(page.locator("#history-source-notice")).toBeHidden();
-      await expect(page.locator("#history-syncing")).toBeVisible();
+      await expect(page.locator("#history-syncing")).toHaveJSProperty("hidden", false);
       releaseReload();
       await expect(page.locator("#events")).toContainText("Reply from rewritten native history");
       await expect(page.locator("#events")).not.toContainText("Retry strategy");

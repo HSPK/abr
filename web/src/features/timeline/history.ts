@@ -55,7 +55,8 @@ export function resolveSourceErrorCode(t: TimelineController, error: Record<stri
 }
 
 export function updateLoading(this: TimelineController) {
-  const waiting = this.cached || this.loading || (this.filling && this.historyDirection === "older" && this.list.scrollTop < 48);
+  const waiting = this.cached || this.loading ||
+    (this.filling && this.historyDirection === "older" && !this.list.following && this.list.scrollTop < 48);
   const status = this.ui["history-loading"];
   const syncing = Boolean(this.session && this.visible &&
     (this.busy || this.syncPending || this.reconnecting || this.publication.active || this.reading.pending || this.messageRecovery.pending));

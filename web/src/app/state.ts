@@ -78,6 +78,7 @@ export interface ControlsView {
   agentMode?: AgentMode;
   model?: string;
   modelId?: string;
+  modelWait?: string;
   nextModel?: { id: string; name: string; effort?: string | null; tier?: "default" | "long_context" };
   reasoningEffort?: string;
   contextTier?: "default" | "long_context";

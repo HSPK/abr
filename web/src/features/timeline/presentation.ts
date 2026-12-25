@@ -33,7 +33,9 @@ export function animateCompletedActivity(list: VirtualList<TimelineItem>, rows: 
     last.replyTo && list.positions.has(last.replyTo) && !list.positions.has(group.key);
   const tools = last.toolGroup && !last.toolGroup.running && previous.toolGroupMember &&
     !list.positions.has(last.key) && last.sequences?.includes(previous.sequence);
-  if (reply || tools) return prepareRowDisclosure(list.rows, false);
+  // A newly arriving answer owns its entrance. Folding it with the outgoing
+  // activity would clip and translate the entire answer, even across screens.
+  if (tools || reply && list.positions.has(last.key)) return prepareRowDisclosure(list.rows, false);
 }
 
 // Hydration can republish the same projection without changing the directory or launch tools.
@@ -280,7 +282,8 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
   this.runningTurnBinding = runningKey ? runBinding : null;
   this.render.setRunningEntry(runningKey);
   this.messageArrival.prepare(items, this.windowReady || !this.session,
-    follow && !this.loading && !this.cached && !this.restoringView && !this.sourcePending && !this.sourceUnavailable, replacements);
+    (follow || !this.list.items.length) && !this.loading && !this.cached && !this.restoringView && !this.sourcePending && !this.sourceUnavailable,
+    replacements, this.list.items.findLast(item => !item.speakerHeader));
   const data = this.ui.events.dataset;
   const users = String(items.reduce((count, item) => count + (item.isUserMessage ? 1 : 0), 0));
   // Keep this diagnostic in native events, independent of the number of wire rows.

@@ -226,6 +226,7 @@ test("slow history is prefetched before the edge without shifting the visible me
     expect(requestedTop).toBeGreaterThan(240);
     await expect(page.locator("#history-footer")).toBeHidden();
     await page.waitForTimeout(350);
+    await expect(page.locator(".history-edge-loading")).toBeHidden();
     await page.evaluate(() => {
       const viewport = document.querySelector("#events");
       const top = viewport.getBoundingClientRect().top;
@@ -275,6 +276,7 @@ test("a delayed earlier page stays scrollable without lifting the finger at the 
       return { key: line.closest(".event").dataset.entryKey, y: line.getBoundingClientRect().top - top };
     });
     const before = await snapshot();
+    await expect(page.locator(".history-edge-loading")).toHaveCSS("opacity", "1");
     gate.resolve();
     await expect.poll(() => viewport.evaluate(el => el.scrollHeight - el.clientHeight + el.scrollTop)).toBeGreaterThan(64);
     const after = await snapshot();
@@ -506,7 +508,7 @@ test("user-index navigation supersedes a pending older history page", async ({ p
 });
 
 for (const width of [1440, 390]) {
-  test(`initial loading is centered and jumps report progress outside the timeline at ${width}px`, async ({ page, request }, info) => {
+  test(`initial loading is centered and jumps keep the header clear at ${width}px`, async ({ page, request }, info) => {
     await seed(request, { navigation: true });
     await page.setViewportSize({ width, height: 900 });
     let releaseTail, releaseJump, jumpLimit;
@@ -564,10 +566,8 @@ for (const width of [1440, 390]) {
       expect(clicked.loading).toBe(true);
       await expect.poll(() => typeof releaseJump).toBe("function");
       expect(jumpLimit).toBe(80);
-      await expect(page.locator(".conversation-heading #history-loading")).toBeVisible();
-      const loading = await page.locator("#history-loading").boundingBox();
-      const timeline = await page.locator("#events").boundingBox();
-      expect(loading.y + loading.height).toBeLessThanOrEqual(timeline.y);
+      await expect(page.locator(".conversation-heading #history-loading")).toHaveCount(0);
+      await expect(page.locator("#history-loading")).toHaveCSS("clip-path", "inset(50%)");
       expect(await page.locator("#message-form").boundingBox()).toEqual(before);
       await page.screenshot({ path: info.outputPath("centered-message-jump.png") });
       releaseJump();
@@ -576,7 +576,7 @@ for (const width of [1440, 390]) {
       const offset = await page.locator(".user-anchor-active").evaluate((element) =>
         element.getBoundingClientRect().top - document.querySelector("#events").getBoundingClientRect().top);
       expect(Math.abs(offset - 12)).toBeLessThan(1);
-      await writeFile(info.outputPath("navigation-response.json"), JSON.stringify({ width, feedbackMs: clicked.elapsed, jumpPageSize: jumpLimit, initialCenter: initial, jumpCenter: loading, targetOffset: offset }, null, 2));
+      await writeFile(info.outputPath("navigation-response.json"), JSON.stringify({ width, feedbackMs: clicked.elapsed, jumpPageSize: jumpLimit, initialCenter: initial, targetOffset: offset }, null, 2));
     } finally { releaseTail?.(); releaseJump?.(); }
   });
 }
@@ -601,7 +601,7 @@ test("a second message jump supersedes pending feedback and ignores the first re
     await expect.poll(() => releases.length).toBe(2);
     await expect(page.locator('.message-marker[aria-current="location"]')).toHaveAttribute("aria-label", /User request 2/);
     releases[0]();
-    await expect(page.locator("#history-loading")).toBeVisible();
+    await expect(page.locator("#history-loading")).toHaveJSProperty("hidden", false);
     releases[1]();
     await expect(page.locator(".user-anchor-active")).toContainText("User request 2");
     await expect(page.locator("#history-loading")).toBeHidden();

@@ -20,6 +20,35 @@ async function login(page) {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset", { deferCommands: true }); });
 
+test("a small live append does not restyle the entire mounted history", async ({ page, request, browserName }) => {
+  test.skip(browserName !== "chromium", "Requires Chromium style invalidation metrics");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await login(page);
+  await page.evaluate(() => document.fonts.ready);
+  const mounted = await page.locator("#events .virtual-rows *").count();
+  const cdp = await page.context().newCDPSession(page);
+  const complete = Promise.withResolvers();
+  let largest = 0;
+  cdp.on("Tracing.dataCollected", ({ value }) => {
+    for (const event of value) {
+      if (event.name === "UpdateLayoutTree") largest = Math.max(largest, event.args.elementCount ?? 0);
+    }
+  });
+  cdp.once("Tracing.tracingComplete", complete.resolve);
+  await cdp.send("Tracing.start", { categories: "devtools.timeline" });
+  try {
+    await control(request, "events", { prefix: "Small live append" });
+    await expect(page.locator("#events")).toContainText("Small live append");
+    await expect(page.locator("#history-syncing")).toBeHidden();
+  } finally {
+    await cdp.send("Tracing.end");
+    await complete.promise;
+    await cdp.detach();
+  }
+  expect(largest).toBeGreaterThan(0);
+  expect(largest).toBeLessThan(mounted);
+});
+
 test("notifications received during a slow sync are drained once without losing or duplicating messages", async ({ page, request }) => {
   await login(page);
   let release, active = 0, maximum = 0;

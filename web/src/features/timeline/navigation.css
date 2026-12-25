@@ -49,16 +49,40 @@
 .navigation-busy { flex: 0 0 12px; width: 12px; height: 12px; border: 1px solid var(--line); border-top-color: var(--muted); border-radius: 50%; animation: running-orbit .9s linear infinite; }
 .navigation-error { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 10px 6px; color: var(--muted); font-size: var(--text-meta); }
 .user-index-list { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.navigation-edge-loading { position: absolute; left: 0; right: 0; z-index: 1; display: flex; justify-content: center; align-items: center; gap: 5px; height: 18px; pointer-events: none; }
+:is(.navigation-edge-loading, .history-edge-loading) {
+  position: absolute; inset-inline: 0; z-index: 1; display: flex; justify-content: center; align-items: center;
+  gap: 5px; height: 18px; pointer-events: none;
+}
 .navigation-edge-loading[data-direction="older"] { top: 0; background: linear-gradient(to bottom, var(--panel), transparent); }
 .navigation-edge-loading[data-direction="newer"] { bottom: 0; background: linear-gradient(to top, var(--panel), transparent); }
-.navigation-edge-loading > span { width: 4px; height: 4px; border-radius: 50%; background: var(--muted); opacity: .7; }
-@media (prefers-reduced-motion: no-preference) {
-  .navigation-edge-loading > span { animation: navigation-dot-pulse .9s ease-in-out infinite backwards; }
-  .navigation-edge-loading > span:nth-child(2) { animation-delay: .12s; }
-  .navigation-edge-loading > span:nth-child(3) { animation-delay: .24s; }
+.history-edge-loading {
+  --dot-size: 3px;
+  --dot-lift: none;
+  --dot-pulse: none;
+  top: 12px; height: var(--dot-size); gap: 4px;
+  visibility: hidden; opacity: 0;
+  transition: opacity var(--motion-exit) var(--ease-in), visibility 0s var(--motion-exit);
 }
-@keyframes navigation-dot-pulse { 0%, 70%, 100% { opacity: .4; transform: translateY(0); } 35% { opacity: 1; transform: translateY(-2px); } }
+#history-loading[data-edge="older"]:not([hidden]) + .history-edge-loading {
+  --dot-pulse: navigation-dot-pulse;
+  visibility: visible; opacity: 1;
+  transition-delay: 250ms;
+  transition-timing-function: var(--ease-out);
+}
+:is(.navigation-edge-loading, .history-edge-loading) > span {
+  width: var(--dot-size, 4px); height: var(--dot-size, 4px); border-radius: 50%; background: var(--muted); opacity: .7;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.navigation-edge-loading, .history-edge-loading) > span {
+    animation: var(--dot-pulse, navigation-dot-pulse) .9s ease-in-out infinite backwards;
+    &:nth-child(2) { animation-delay: .12s; }
+    &:nth-child(3) { animation-delay: .24s; }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .history-edge-loading { transition-duration: 0s; }
+}
+@keyframes navigation-dot-pulse { 0%, 70%, 100% { opacity: .4; } 35% { opacity: 1; transform: var(--dot-lift, translateY(-2px)); } }
 .user-message-markers { position: relative; flex: 1; min-height: 0; width: 100%; overflow-y: auto; overscroll-behavior: none; overflow-anchor: none; }
 .user-message-markers:focus-visible { background: var(--surface); outline: none; }
 .user-message-markers .virtual-item { padding: 0; }

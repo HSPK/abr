@@ -198,13 +198,15 @@ test("a deferred model change surfaces the native queue instead of implying succ
   await expect.poll(async () => (await control(request, "commands")).commands.length).toBe(1);
   const [command] = (await control(request, "commands")).commands;
   await control(request, "command-result", { commandId: command.id, status: "accepted", output: "Model change queued; active model unchanged." });
-  await expect(page.locator("#command-feedback")).toContainText("Waiting for the current turn to finish");
+  const picker = page.locator("#model-settings");
+  await expect(picker).toHaveAccessibleDescription(/Waiting for the current turn to finish/);
+  await expect(page.locator("#composer-feedback")).toBeHidden();
   await expect(page.locator("#composer-model")).toHaveText("Fixture model");
   await control(request, "session", { id: PAYMENTS, patch: { activity: "idle" } });
-  await expect(page.locator("#command-feedback")).toBeVisible();
+  await expect(picker.locator(".icon-clock")).toBeVisible();
   await control(request, "session", { id: PAYMENTS, patch: { model: "other-model", modelName: "Other model", reasoningEffort: "high" } });
   await expect(page.locator("#composer-model")).toHaveText("Other model");
-  await expect(page.locator("#command-feedback")).toBeHidden();
+  await expect(picker.locator(".icon-chevron")).toBeVisible();
 });
 
 test("a successful model change updates the model label without a success panel", async ({ page, request }) => {
@@ -226,6 +228,48 @@ test("a successful model change updates the model label without a success panel"
   await expect(page.locator("#message")).toHaveValue("Keep this draft");
 });
 
+for (const touch of [false, true]) test.describe(`model wait on ${touch ? "phone" : "desktop"}`, () => {
+  test.use({ viewport: { width: touch ? 390 : 1440, height: 844 }, hasTouch: touch, isMobile: touch });
+  test("only differing settings show a clock, without resizing the conversation", async ({ page, request }, info) => {
+    await setup(page, request, true, true);
+    const { capabilities } = (await control(request, "commands")).sessions.find(session => session.id === PAYMENTS);
+    await control(request, "session", { id: PAYMENTS, patch: {
+      capabilities: { ...capabilities, input: { ...capabilities.input, promptModel: true } },
+      model: "other-model", modelName: "Other model", reasoningEffort: "low", contextTier: "default",
+    } });
+    await expect(page.locator("#composer-model")).toHaveText("Other model");
+    await choose(page);
+    await page.getByRole("radio", { name: "1M", exact: true }).check();
+    await page.getByRole("button", { name: "Use model" }).click();
+    const picker = page.locator("#model-settings");
+    const layout = () => page.locator("#events, #message-form, #model-settings").evaluateAll(elements =>
+      elements.map(el => el.getBoundingClientRect().toJSON()));
+    const send = async text => {
+      await page.locator("#message").fill(text);
+      const button = page.locator("#send");
+      if (touch) await button.tap();
+      else await button.click();
+      await expect(page.locator(".local-message-status").last()).toHaveText("Pending");
+    };
+    await page.evaluate(() => document.fonts.ready);
+    const before = await layout();
+    await send("Change settings");
+    await expect(picker.locator(".icon-clock")).toBeVisible();
+    await expect(page.locator("#composer-feedback")).toBeHidden();
+    expect(await layout()).toEqual(before);
+    await page.screenshot({ path: info.outputPath("model-wait.png"), fullPage: true });
+    await control(request, "session", { id: PAYMENTS, patch: { reasoningEffort: "high", contextTier: "long_context" } });
+    await expect(picker.locator(".icon-chevron")).toBeVisible();
+    await send("Keep settings");
+    await page.waitForTimeout(550);
+    await expect(picker.locator(".icon-chevron")).toBeVisible();
+    await expect(page.locator("#composer-feedback")).toBeHidden();
+    expect(await layout()).toEqual(before);
+    const { commands } = await control(request, "commands");
+    expect(commands.map(command => command.model)).toEqual(Array(2).fill({ id: "other-model", effort: "high", tier: "long_context" }));
+  });
+});
+
 test("choosing a model only affects future sends and each queued message keeps its own choice", async ({ page, request }) => {
   await setup(page, request, true);
   const { capabilities } = (await control(request, "commands")).sessions.find(session => session.id === PAYMENTS);
@@ -239,7 +283,8 @@ test("choosing a model only affects future sends and each queued message keeps i
   expect((await control(request, "commands")).commands).toHaveLength(0);
   await page.locator("#input-mode").click();
   await page.locator("#send").click();
-  await expect(page.locator("#command-feedback")).toContainText("Waiting to send with the selected model");
+  await expect(page.locator("#model-settings")).toHaveAccessibleDescription(/Waiting to send with the selected model/);
+  await expect(page.locator("#composer-feedback")).toBeHidden();
   await page.locator("#model-settings").click();
   await page.getByRole("button", { name: "Fixture model", exact: true }).click();
   await page.getByRole("button", { name: "Use model", exact: true }).click();

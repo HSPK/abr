@@ -11,9 +11,13 @@ function fixture(context) {
     removeEventListener(_type, listener) { if (this.change === listener) this.change = undefined; } };
   globalThis.matchMedia = () => media;
   globalThis.document = { documentElement: {} };
-  globalThis.getComputedStyle = () => ({ getPropertyValue: name => ({ "--motion-panel": "180ms", "--ease-out": "cubic-bezier(.2,.8,.2,1)" })[name] ?? "" });
-  const arrival = new MessageArrival(), played = [];
-  const list = { visible: true, following: true, interacting: false, mounted: new Set(), cache: new Map() };
+  globalThis.getComputedStyle = () => ({ getPropertyValue: name => name === "--motion-message" ? "280ms" : "200ms" });
+  const arrival = new MessageArrival(), played = [], windows = [];
+  const list = { visible: true, following: true, interacting: false, mounted: new Set(), cache: new Map(),
+    rows: { animate(frames, options) {
+      windows.push({ frames, options });
+      return { finished: Promise.resolve(), cancel() {} };
+    } } };
   const update = (items, { enabled = true, ready = true, replacements = new Set() } = {}) => {
     arrival.prepare(items, ready, enabled, replacements);
     list.mounted = new Set(items.map(item => item.key));
@@ -32,13 +36,14 @@ function fixture(context) {
       else globalThis[key] = value;
     }
   });
-  return { arrival, list, media, played, update };
+  return { arrival, list, media, played, windows, update };
 }
 
-test("only appended messages enter; bootstrap, hydration, prepends and repeated paints do not replay", context => {
+test("history fades as a single window, then only appended messages enter", context => {
   const f = fixture(context), old = message(10), fresh = message(11);
   f.update([], { ready: false });
   f.update([old]);
+  assert.equal(f.windows.length, 1);
   assert.equal(f.played.length, 0);
   f.update([old, fresh]);
   assert.deepEqual(f.played.map(item => item.key), [fresh.key]);
@@ -47,6 +52,9 @@ test("only appended messages enter; bootstrap, hydration, prepends and repeated 
   f.update([fresh]);
   f.update([old, fresh]);
   assert.equal(f.played.length, 1);
+  assert.equal(f.windows.length, 1);
+  assert.ok(f.windows[0].frames[0].opacity > f.played[0].frames[0].opacity);
+  assert.ok(f.played[0].frames[0].opacity > .5);
 });
 
 test("local messages enter once, exact native handoffs do not, and replies still enter after local sequence numbers", context => {
@@ -58,6 +66,8 @@ test("local messages enter once, exact native handoffs do not, and replies still
   f.update([old, native], { replacements: new Set([native.event.id]) });
   f.update([old, native, reply]);
   assert.deepEqual(f.played.map(item => item.key), [outgoing.key, reply.key]);
+  assert.deepEqual(f.played[0].frames, f.played[1].frames);
+  assert.deepEqual(f.played[0].options, f.played[1].options);
 });
 
 test("historical reading, view restoration and a new session suppress entrance effects", context => {
@@ -92,6 +102,7 @@ test("reduced motion skips new effects and immediately cancels active ones", con
 test("tool updates and large bursts cannot create unbounded entrance animations", context => {
   const f = fixture(context);
   f.update([message(1)]);
+  f.arrival.stop();
   f.update([message(1), message(2, "tool", { tool: {} })]);
   assert.equal(f.played.length, 0);
   f.update(Array.from({ length: 60 }, (_, index) => message(index + 3)));

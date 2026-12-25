@@ -94,6 +94,17 @@ function OverviewSlider(props: { actions: () => UserNavigationActions }) {
     onKeyDown={event => props.actions().keyDown(event)} />;
 }
 
+function LoadingDots() {
+  return <><span aria-hidden="true" /><span aria-hidden="true" /><span aria-hidden="true" /></>;
+}
+
+export function HistoryLoading() {
+  return <>
+    <div id="history-loading" class="visually-hidden" role="status" hidden><span>Loading conversation…</span></div>
+    <div class="history-edge-loading" aria-hidden="true"><LoadingDots /></div>
+  </>;
+}
+
 export function UserNavigation(props: { actions: () => UserNavigationActions; hidden: boolean }) {
   const range = () => nav.query.trim()
     ? `${nav.matched ?? "…"} ${nav.matched === 1 ? "result" : "results"}`
@@ -126,7 +137,7 @@ export function UserNavigation(props: { actions: () => UserNavigationActions; hi
         <For each={["older", "newer"] as const}>{direction =>
           <div class="navigation-edge-loading" data-direction={direction} hidden={nav.loadingDirection !== direction}
             role="status" aria-label={direction === "older" ? "Loading earlier messages" : "Loading later messages"}>
-            <span aria-hidden="true" /><span aria-hidden="true" /><span aria-hidden="true" />
+            <LoadingDots />
           </div>
         }</For>
       </div>

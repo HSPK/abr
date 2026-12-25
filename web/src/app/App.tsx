@@ -38,7 +38,7 @@ import { CameraCapture, ImagePicker } from "../features/composer/images.tsx";
 import { imageView } from "../features/composer/images.ts";
 import { InteractionPanel } from "../features/interactions/panel.tsx";
 import { GlobalSearch } from "../features/global-search/panel.tsx";
-import { UserNavigation } from "../features/timeline/navigation-panel.tsx";
+import { HistoryLoading, UserNavigation } from "../features/timeline/navigation-panel.tsx";
 import { PinnedMessages } from "../features/timeline/pinned-messages.tsx";
 import { ScrollToBottom } from "../features/timeline/scroll-to-bottom.tsx";
 import "../styles/typography.css";
@@ -328,10 +328,6 @@ export function App() {
                         {id => <SessionTitle id={id} actions={() => actions} />}
                       </Show>
                     </SessionPanelHeading>
-                    <div class="history-status-slot">
-                      <div id="history-loading" class="history-loading" role="status" hidden><span class="visually-hidden">Loading conversation…</span></div>
-                      <span id="history-syncing" class="history-syncing" role="status" aria-live="off" aria-label="Syncing messages" title="Syncing messages" hidden />
-                    </div>
                     <Show when={mobileMergedHeader() && (!view.connection.connected || view.connection.degraded)}>
                       <button type="button" class={`connection-dot header-connection-dot${view.connection.reconnecting ? " reconnecting" : ""}${view.connection.degraded ? " degraded" : ""}`}
                         aria-description="Reconnect to the server"
@@ -347,6 +343,7 @@ export function App() {
                     {id => <PinnedMessages sessionId={id} unpin={pin => actions.setMessagePinned(pin, false)} />}
                   </Show>
                   <h2 id="history-heading" class="visually-hidden">Session timeline</h2>
+                  <span id="history-syncing" class="visually-hidden" role="status" aria-live="off" aria-label="Syncing messages" hidden />
                   <Notice id="session-title-error" class="notice danger" alert />
                   <section id="history-state" class="history-state" aria-label="Conversation status">
                     <div class="history-first-message" role="status"><Icon name="messages" /><p>{activeDraft() ? "What can I help with?" : "Send a message to start"}</p></div>
@@ -361,6 +358,7 @@ export function App() {
                     <div id="events" class="events" role="log" aria-live="off" aria-label="Session event history" tabIndex="0"><div id="history-empty" class="empty-copy" role="status">Loading conversation…</div></div>
                     <UserNavigation actions={() => actions.userNavigation} hidden={!view.controls.userNavigation} />
                     <ScrollToBottom />
+                    <HistoryLoading />
                   </div>
                   <div id="history-footer" class="history-footer" hidden><span id="history-progress" class="field-help" hidden /></div>
                   <p id="event-announcement" class="visually-hidden" role="status" aria-live="polite" />

@@ -35,6 +35,14 @@ export function ComposerMetadata(props: { actions: () => ApplicationActions }) {
   const canPick = () => view.controls.modelEnabled && view.controls.canChangeModel;
   const usage = () => view.composerPanel === "usage";
   const pickerOpen = () => view.composerPanel === "model" || usage();
+  const [modelWait, setModelWait] = createSignal<string>();
+  createEffect(() => {
+    const message = view.controls.modelWait;
+    setModelWait(undefined);
+    if (!message) return;
+    const timer = setTimeout(() => setModelWait(message), 400);
+    onCleanup(() => clearTimeout(timer));
+  });
   // Direct Usage opens need no catalog. Keep an existing picker for Back, including its scroll position.
   const keepPicker = createMemo<boolean>(mounted => view.composerPanel === "model" || mounted && usage(), false);
   return <>
@@ -77,6 +85,7 @@ export function ComposerMetadata(props: { actions: () => ApplicationActions }) {
         </Popover.Portal>
       </Popover>
     </Show>
+    <span id="model-wait" class="visually-hidden" role="status">{modelWait()}</span>
     <Popover open={pickerOpen()} modal={false} preventScroll={false} placement="top-start" gutter={8}
       getAnchorRect={anchor => {
         // Reposition on page changes without waiting for the next resize observation.
@@ -88,9 +97,10 @@ export function ComposerMetadata(props: { actions: () => ApplicationActions }) {
         else if (pickerOpen()) props.actions().closeComposerPanel();
       }}>
       <PopoverTrigger id="model-settings" class="button composer-model-button" disabled={!view.selected && !canPick()}
-        aria-label={canPick() ? "Change model" : "Context and token usage"}>
+        aria-label={canPick() ? "Change model" : "Context and token usage"}
+        title={modelWait()} aria-describedby={modelWait() ? "model-wait" : undefined}>
         <span id="composer-model" class="composer-model" aria-label={view.controls.nextModel ? "Selected model" : "Current model"}>{view.controls.nextModel?.name || view.controls.model || "Model"}</span>
-        <Icon name="chevron" />
+        <Icon name={modelWait() ? "clock" : "chevron"} />
       </PopoverTrigger>
       <Popover.Portal>
         <Popover.Content id="composer-details" class={`composer-popover ${usage() ? "" : "model-popover"}`} aria-label={usage() ? "Context and usage" : "Model selection"}

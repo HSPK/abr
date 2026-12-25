@@ -516,7 +516,6 @@
 .with-issue-agent .conversation-heading { gap: 2px; }
 @media (max-width: 820px) {
   .with-issue-agent .session-page .panel-header > .icon-button { --panel-header-action-size: 36px; flex-basis: 36px; }
-  .with-issue-agent .history-status-slot:not(:has(> :not([hidden]))) { display: none; }
   .with-issue-agent .conversation-heading { gap: 0; }
   .with-issue-agent .conversation-status { margin-inline: 0; }
   .with-issue-agent:not(.agent-maximized) .composer {

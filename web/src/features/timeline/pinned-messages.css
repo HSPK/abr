@@ -1,7 +1,5 @@
-.history-panel:has(> .message-pins) {
-  --pin-height: 34px;
-  & #events { scroll-padding-top: var(--pin-height); }
-}
+.history-panel { --pin-height: 34px; }
+.message-pins ~ .timeline-scroll > #events { scroll-padding-top: var(--pin-height); }
 .message-pins {
   grid-area: 2 / 1;
   align-self: start;
@@ -40,6 +38,6 @@
   }
 }
 @media (any-pointer: coarse), (max-width: 820px) {
-  .history-panel:has(> .message-pins) { --pin-height: 44px; }
+  .history-panel { --pin-height: 44px; }
   .message-pin > .icon-button { height: 100%; width: 30px; }
 }

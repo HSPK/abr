@@ -21,12 +21,13 @@ for (const [adapter, width] of [["claude", 1440], ["codex", 390]]) {
       } });
       await control(request, "events", { id, type: "user.message", prefix: "Native history" });
       let preview = adapter === "claude";
+      let previewText = "Partial reply";
       if (preview) await page.route(/\/bootstrap\?|\/sync\?/, async route => {
         const response = await route.fetch();
         if (!preview || !response.ok() || !decodeURIComponent(route.request().url()).includes(id)) return route.fulfill({ response });
         const data = await response.json();
-        await route.fulfill({ response, json: { ...data, preview: { generation, revision: 1, timestamp: new Date().toISOString(),
-          id: "11111111-1111-4111-8111-111111111112", text: "Partial reply" } } });
+        await route.fulfill({ response, json: { ...data, preview: { generation, revision: previewText.length, timestamp: new Date().toISOString(),
+          id: "11111111-1111-4111-8111-111111111112", text: previewText } } });
       });
       await page.goto("/");
       await page.locator("#token").fill(TEST_TOKEN);
@@ -38,7 +39,24 @@ for (const [adapter, width] of [["claude", 1440], ["codex", 390]]) {
       const press = locator => width === 390 ? locator.tap() : locator.click();
       await press(page.locator(`.session-card[data-session-id="${id}"]`));
       await expect(page.locator("#events")).toContainText("Native history");
-      if (preview) await expect(page.locator("#events")).toContainText("Partial reply");
+      if (preview) {
+        const body = page.locator('#events [data-entry-key^="preview:"] .markdown');
+        await expect(body).toContainText(previewText);
+        await page.evaluate(() => {
+          window.streamFades = [];
+          const animate = Element.prototype.animate;
+          Element.prototype.animate = function(frames, options) {
+            if (options?.id === "message-arrival") window.streamFades.push(this.textContent);
+            return animate.call(this, frames, options);
+          };
+        });
+        previewText += " continues";
+        await control(request, "session", { id, patch: { title: "Preview extended" } });
+        await expect(body).toContainText(previewText);
+        await expect.poll(() => page.evaluate(() => window.streamFades)).toEqual([" continues"]);
+        await expect(body.locator("p > span")).toHaveCount(0);
+        await expect(body).toContainText(previewText);
+      }
       preview = false;
       await control(request, "events", { id, prefix: "Native append" });
       await expect(page.locator("#events")).toContainText("Native append");

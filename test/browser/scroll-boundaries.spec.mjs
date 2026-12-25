@@ -468,6 +468,30 @@ test("earlier history opens during touch while a hydrated reply waits for settle
   expect(result).toEqual({ held: "1", settled: "hydrated", first: "older" });
 });
 
+test("a live append cannot stall earlier pages while a finger stays down", async ({ page }) => {
+  await setup(page, "end", "end");
+  const result = await page.evaluate(() => {
+    const { list, items, touch, release } = window.scrollFixture;
+    list.scrollToSequence(50);
+    const anchor = list.cache.get("row-50").wrapper;
+    const top = anchor.getBoundingClientRect().top;
+    touch();
+    let next = [...items, { key: "newer", sequence: 101, revision: "1" }];
+    list.setItems(next);
+    const held = [];
+    for (const sequence of [0, -1]) {
+      next = [{ key: `older:${sequence}`, sequence, revision: "1" }, ...next];
+      list.setItems(next);
+      held.push([list.items[0].key, list.items.at(-1).key, anchor.getBoundingClientRect().top - top]);
+    }
+    release();
+    return { held, tail: list.items.at(-1).key, drift: anchor.getBoundingClientRect().top - top };
+  });
+  expect(result.held).toEqual([["older:0", "row-99", 0], ["older:-1", "row-99", 0]]);
+  expect(result.tail).toBe("newer");
+  expect(result.drift).toBe(0);
+});
+
 test("incoming rows and automatic reveals wait for touch scrolling, but explicit jumps remain available", async ({ page }) => {
   await setup(page);
   await page.evaluate(() => {

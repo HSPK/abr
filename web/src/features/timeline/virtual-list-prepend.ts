@@ -20,12 +20,15 @@ export function readingLine<T extends VirtualItem>(list: VirtualList<T>, top: nu
     ...(inset === undefined ? {} : { inset }) };
 }
 
-// Expose older rows immediately, but keep hydrated replies at their old heights
-// until the gesture settles. A changed key or order still defers the whole update.
+// New tail rows may have arrived while loading the older page. Publish only
+// the prefix during a gesture, leaving the tail and hydration for settlement.
 export function gesturePrepend<T extends VirtualItem>(previous: T[], next: T[]) {
-  const start = next.length - previous.length;
-  if (start <= 0) return;
-  let changed = false;
+  const latestStart = next.length - previous.length;
+  if (latestStart <= 0 || !previous.length) return;
+  let start = latestStart;
+  while (start > 0 && next[start].key !== previous[0].key) start--;
+  if (!start) return;
+  let changed = start !== latestStart;
   for (let index = 0; index < previous.length; index++) {
     const item = previous[index];
     const retained = next[start + index];

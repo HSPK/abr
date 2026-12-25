@@ -59,15 +59,24 @@ export function createCommands(context: CommandContext) {
   }
 
   let deferredModel: { commandId: string; modelId: string; effort?: string; tier?: string } | undefined;
-  function settleDeferredModel(session: NamedSession | null) {
-    if (!deferredModel) return;
-    if (state.feedbackCommandId !== deferredModel.commandId) deferredModel = undefined;
-    else if (session?.connected && session.activity === "idle" && session.model === deferredModel.modelId &&
-      (!deferredModel.effort || session.reasoningEffort === deferredModel.effort) &&
-      (!deferredModel.tier || session.contextTier === deferredModel.tier)) {
-      deferredModel = undefined;
-      notice("command-feedback");
+  function modelWaitMessage(session: NamedSession | null) {
+    const id = state.feedbackCommandId;
+    if (deferredModel?.commandId !== id) deferredModel = undefined;
+    if (!id || !session) return;
+    if (deferredModel) {
+      if (session.connected && session.activity === "idle" && session.model === deferredModel.modelId &&
+        (!deferredModel.effort || session.reasoningEffort === deferredModel.effort) &&
+        (!deferredModel.tier || session.contextTier === deferredModel.tier)) {
+        deferredModel = undefined;
+      } else return "Waiting for the current turn to finish before switching models.";
     }
+    const pending = state.pendingCommands.get(id);
+    if (pending?.status !== "queued" || pending.command.kind !== "prompt") return;
+    const { model, sessionId, generation } = pending.command;
+    if (!model || sessionId !== session.id || generation !== session.generation) return;
+    if (model.id !== session.model ||
+      (model.effort !== undefined && model.effort !== (session.reasoningEffort ?? null)) ||
+      (model.tier !== undefined && model.tier !== session.contextTier)) return "Waiting to send with the selected model.";
   }
 
   function updateCommand(record: PendingCommand, status: PendingCommand["status"], result: Partial<Result> = {}) {
@@ -107,8 +116,7 @@ export function createCommands(context: CommandContext) {
       }
       const message = status === "delivery_unknown" ? ""
         : status === "rejected" ? safe(result.error ?? "The instruction was rejected. No retry was sent.")
-        : status === "queued" && record.command.kind === "prompt" && record.command.model ? "Waiting to send with the selected model."
-        : modelApply ? status === "accepted" ? "Waiting for the current turn to finish before switching models." : ""
+        : modelApply || status === "queued" && record.command.kind === "prompt" && record.command.model ? ""
         : safe(result.output ?? "");
       notice("command-feedback", message);
       if (status === "delivery_unknown" && previousStatus !== status && record.command.kind !== "prompt") notify("Delivery unconfirmed");
@@ -356,6 +364,6 @@ export function createCommands(context: CommandContext) {
     }
   }
 
-  return { updateCommand, refreshCommands, dismissCommand, retryCommand, sendCommand, sendFirst, settleDeferredModel,
+  return { updateCommand, refreshCommands, dismissCommand, retryCommand, sendCommand, sendFirst, modelWaitMessage,
     submitModel: (text: string, target: SessionTarget) => sendCommand("slash", target, text) };
 }

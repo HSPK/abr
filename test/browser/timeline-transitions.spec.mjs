@@ -286,6 +286,7 @@ for (const width of [1440, 390]) test.describe(`coherent timeline handoff at ${w
       await select(page, PAYMENTS);
       await expect.poll(() => entered).toBe(true);
       await expect(page.locator("#events")).toHaveAttribute("data-navigating", "false");
+      await expect(page.locator("#events > .virtual-rows")).toHaveCSS("opacity", "1");
       expect((await frames(page)).every(sample => sample.visible > 0 && sample.opacity === "1")).toBe(true);
       release();
       await expect(page.locator("#events")).toContainText("Recovered worktree reply end.");

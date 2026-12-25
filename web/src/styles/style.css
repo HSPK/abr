@@ -223,20 +223,22 @@ code, kbd { font-family: var(--mono); font-size: .9em; }
 .history-panel > .timeline-scroll { grid-column: 1; grid-row: 2; }
 #session-title-error { grid-area: 2 / 1; align-self: start; z-index: 2; margin: 0 var(--message-edge); }
 .history-state { display: none; grid-column: 1; grid-row: 2; align-self: center; justify-self: center; z-index: 3; width: min(460px, calc(100% - 32px)); max-height: calc(100% - 24px); margin: 12px 0; overflow: auto; overscroll-behavior: none; gap: 12px; text-align: center; }
-.history-panel[data-has-history="false"]:has(#session-notice:not([hidden])) > .history-state,
-.history-panel[data-has-history="false"]:has(#history-source-notice:not([hidden])) > .history-state { display: grid; }
+/* Keep :has() off the history panel: every row and sync mutation can invalidate its entire subtree. */
+.history-panel[data-has-history="false"] > .history-state:has(> :is(#session-notice, #history-source-notice):not([hidden])) { display: grid; }
 .history-state p { margin: 0; line-height: var(--leading-prose); }
 .history-session-status { color: var(--muted); font-size: var(--text-caption); }
 .history-source-notice { display: flex; flex-direction: column; align-items: center; gap: 14px; font-size: var(--text-list); overflow-wrap: anywhere; }
 .history-source-notice .button { background: var(--surface); }
 .history-first-message { display: none; flex-direction: column; align-items: center; gap: 12px; color: var(--muted); font-size: var(--text-list); }
 .history-first-message .ui-icon { width: 32px; height: 32px; stroke-width: 1.4; }
-.history-panel:has(.events[data-first-message="true"]) > .history-state { display: grid; }
-.history-panel:has(.events[data-first-message="true"]) .history-first-message { display: flex; }
-.history-panel:has(.events[data-first-message="true"]) #history-source-notice,
-.history-panel:has(.events[data-first-message="true"]) #history-empty { display: none; }
-.history-panel[data-has-history="false"]:has(.history-state #session-notice:not([hidden])) #history-empty,
-.history-panel:has(#history-source-notice:not([hidden])) #history-empty { visibility: hidden; }
+.history-state:has(+ .timeline-scroll > .events[data-first-message="true"]) {
+  display: grid;
+  & > .history-first-message { display: flex; }
+  & > #history-source-notice { display: none; }
+}
+#events[data-first-message="true"] > #history-empty { display: none; }
+.history-panel[data-has-history="false"] > .history-state:has(> #session-notice:not([hidden])) + .timeline-scroll #history-empty,
+.history-state:has(> #history-source-notice:not([hidden])) + .timeline-scroll #history-empty { visibility: hidden; }
 .timeline-scroll { display: flex; position: relative; flex: 1; min-width: 0; min-height: 0; }
 .events, .interaction-slot { --message-edge: 24px; --message-inset-start: var(--message-edge); --message-inset-end: 46px; }
 .events { --message-avatar-size: 24px; --user-avatar-size: 20px; flex: 1; min-width: 0; min-height: 0; overflow: auto; padding: 0; background: var(--copilot-section); overscroll-behavior: none; scrollbar-gutter: auto; overflow-anchor: none; font-size: var(--prose-size); touch-action: manipulation; -webkit-touch-callout: default; }
@@ -244,10 +246,6 @@ code, kbd { font-family: var(--mono); font-size: .9em; }
 #events { container-type: inline-size; scrollbar-width: none; }
 #events::-webkit-scrollbar { display: none; }
 #history-empty { position: absolute; inset: 0; display: grid; place-content: center; padding: 24px; pointer-events: none; color: var(--muted); font-size: var(--text-caption); text-align: center; }
-.history-status-slot { flex: 0 0 18px; width: 18px; min-height: 18px; }
-.history-loading { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-height: 18px; color: var(--muted); font-size: var(--text-meta); white-space: nowrap; }
-.history-syncing { display: flex; align-items: center; justify-content: flex-end; min-height: 18px; color: var(--muted); }
-.history-loading::before, .history-syncing::before { content: ""; flex: 0 0 10px; width: 10px; height: 10px; border: 1px solid var(--line); border-top-color: var(--muted); border-radius: 50%; animation: running-orbit 1s linear infinite; }
 .events[data-navigating="true"] > .virtual-rows { opacity: .35; }
 .event.user, .event.assistant, .event.agent-message { border-radius: 0; background: transparent; }
 .event.user.user-anchor-active { --user-band: var(--selected-message); }

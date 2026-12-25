@@ -15,7 +15,7 @@ async function login(page) {
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
 
-for (const width of [1440, 390]) test(`header indicates initial and live message synchronization at ${width}px`, async ({ page, request }, info) => {
+for (const width of [1440, 390]) test(`initial and live sync leave the conversation header unchanged at ${width}px`, async ({ page, request }, info) => {
   await page.setViewportSize({ width, height: 900 });
   let releaseInitial, initialEntered = false, releaseSync, syncEntered = false;
   const initial = new Promise(resolve => { releaseInitial = resolve; }), sync = new Promise(resolve => { releaseSync = resolve; });
@@ -31,10 +31,12 @@ for (const width of [1440, 390]) test(`header indicates initial and live message
     await login(page);
     await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
     await expect.poll(() => initialEntered).toBe(true);
-    const indicator = page.locator(".conversation-heading #history-syncing");
-    await expect(indicator).toBeVisible();
+    const indicator = page.locator("#history-syncing");
+    const title = page.locator(".conversation-heading h1");
+    await expect(page.locator(".conversation-heading :is(#history-syncing, #history-loading, .history-status-slot)")).toHaveCount(0);
+    await expect(indicator).toHaveJSProperty("hidden", false);
     await expect(indicator).toHaveAttribute("aria-label", "Syncing messages");
-    expect(await indicator.evaluate(element => getComputedStyle(element, "::before").animationName)).toBe("running-orbit");
+    await expect(indicator).toHaveCSS("clip-path", "inset(50%)");
     await page.screenshot({ path: info.outputPath("initial-sync.png"), animations: "disabled" });
     releaseInitial();
     await expect(page.locator("#events")).toContainText("Retry strategy");
@@ -42,9 +44,11 @@ for (const width of [1440, 390]) test(`header indicates initial and live message
     await expect(page.getByRole("status", { name: "Session status", exact: true })).toHaveText("Working");
     await page.locator("#message").fill("Preserved during synchronization");
     const before = await page.locator(".history-panel").boundingBox();
+    const titleBefore = await title.boundingBox();
     syncEntered = true;
     await control(request, "events", { id: PAYMENTS, prefix: "Fresh sync result", count: 1 });
-    await expect(indicator).toBeVisible();
+    await expect(indicator).toHaveJSProperty("hidden", false);
+    expect(await title.boundingBox()).toEqual(titleBefore);
     await expect(page.locator("#events")).toContainText("Retry strategy");
     await expect(page.locator("#message")).toHaveValue("Preserved during synchronization");
     expect(await page.locator(".history-panel").boundingBox()).toEqual(before);
@@ -53,7 +57,7 @@ for (const width of [1440, 390]) test(`header indicates initial and live message
     await expect(indicator).toBeHidden();
     await openSidebar(page);
     await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
-    await expect(indicator).toBeVisible();
+    await expect(indicator).toHaveJSProperty("hidden", false);
     await expect(page.locator("#app")).not.toHaveClass(/sidebar-collapsed/);
     await page.screenshot({ path: info.outputPath("live-sync.png"), animations: "disabled" });
     releaseSync();
@@ -62,7 +66,7 @@ for (const width of [1440, 390]) test(`header indicates initial and live message
   } finally { releaseInitial(); releaseSync(); }
 });
 
-test("a previous session's response cannot clear the new session's sync indicator", async ({ page, request }) => {
+test("a previous session's response cannot clear the new session's sync status", async ({ page, request }) => {
   await login(page); await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#events")).toContainText("Retry strategy");
   await expect(page.locator("#history-syncing")).toBeHidden();
@@ -79,19 +83,19 @@ test("a previous session's response cannot clear the new session's sync indicato
   try {
     await control(request, "events", { prefix: "Old session update" });
     await expect.poll(() => oldEntered).toBe(true);
-    await expect(page.locator("#history-syncing")).toBeVisible();
+    await expect(page.locator("#history-syncing")).toHaveJSProperty("hidden", false);
     await page.locator(`.session-card[data-session-id="${DOCS}"]`).click();
     await expect.poll(() => newEntered).toBe(true);
     releaseOld(); await expect.poll(() => oldReleased).toBe(true);
     await expect(page.locator(".conversation-heading h1")).toHaveText("Documentation build");
-    await expect(page.locator("#history-syncing")).toBeVisible();
+    await expect(page.locator("#history-syncing")).toHaveJSProperty("hidden", false);
     releaseNew();
     await expect(page.locator("#events")).toContainText("Documentation build is complete");
     await expect(page.locator("#history-syncing")).toBeHidden();
   } finally { releaseOld(); releaseNew(); }
 });
 
-test("a failed message read keeps its sync indicator visible until the retry succeeds", async ({ page, request }) => {
+test("a failed message read keeps its sync status active until the retry succeeds", async ({ page, request }) => {
   await login(page); await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
   await expect(page.locator("#events")).toContainText("Retry strategy");
   await expect(page.locator("#history-syncing")).toBeHidden();
@@ -109,10 +113,10 @@ test("a failed message read keeps its sync indicator visible until the retry suc
   try {
     await control(request, "events", { prefix: "Read failure" });
     await expect.poll(() => entered).toBe(true);
-    await expect(page.locator("#history-syncing")).toBeVisible();
+    await expect(page.locator("#history-syncing")).toHaveJSProperty("hidden", false);
     release();
     await expect.poll(() => retryEntered).toBe(true);
-    await expect(page.locator("#history-syncing")).toBeVisible();
+    await expect(page.locator("#history-syncing")).toHaveJSProperty("hidden", false);
     await expect(page.locator("#events")).toContainText("Retry strategy");
     releaseRetry();
     await expect(page.locator("#events")).toContainText("Read failure");
@@ -161,7 +165,7 @@ test("inventory-only updates show pending message sync independently of a delaye
       page.waitForRequest(syncPath),
       control(request, "session", { id: PAYMENTS, patch: { title: "Updated payments title" } }),
     ]);
-    await expect(indicator).toBeVisible();
+    await expect(indicator).toHaveJSProperty("hidden", false);
     await expect(page.locator("#events")).toContainText("Retry strategy");
     history.resolve();
     await expect(indicator).toBeHidden();
@@ -191,7 +195,7 @@ test("slow interaction reads do not hold up new messages", async ({ page, reques
   } finally { release(); }
 });
 
-test("reconnection stays visible until missed messages have been fetched", async ({ page, request }) => {
+test("reconnection keeps sync active until missed messages have been fetched", async ({ page, request }) => {
   let transport, allow = true;
   const waiting = [];
   await page.routeWebSocket("**/bridge/browser", socket => {
@@ -213,12 +217,12 @@ test("reconnection stays visible until missed messages have been fetched", async
     allow = false;
     transport.close({ code: 1012, reason: "Delayed reconnect fixture" });
     await expect.poll(() => waiting.length).toBeGreaterThan(0);
-    await expect(indicator).toBeVisible();
+    await expect(indicator).toHaveJSProperty("hidden", false);
     await control(request, "events", { prefix: "Arrived during disconnect" });
     allow = true;
     for (const socket of waiting) socket.close({ code: 1012, reason: "Reconnect allowed" });
     await expect.poll(() => entered).toBe(true);
-    await expect(indicator).toBeVisible();
+    await expect(indicator).toHaveJSProperty("hidden", false);
     await expect(page.locator("#events")).toContainText("Retry strategy");
     release();
     await expect(page.locator("#events")).toContainText("Arrived during disconnect");
@@ -267,7 +271,7 @@ for (const width of [1440, 390]) test(`an idle reply resumes after receipt publi
     await expect(page.locator('.event.user[data-entry-key^="outgoing:"]')).toHaveCount(0);
     await expect(page.getByRole("status", { name: "Session status", exact: true })).toHaveText("Idle");
     await expect.poll(() => entered).toBe(true);
-    await expect(page.locator("#history-syncing")).toBeVisible();
+    await expect(page.locator("#history-syncing")).toHaveJSProperty("hidden", false);
     release();
     await expect(page.locator("#events")).toContainText("Recovered worktree reply end.");
     await expect(page.locator("#history-syncing")).toBeHidden();
@@ -294,12 +298,12 @@ test("an idle session indicates a delayed reply body and its automatic retry", a
     await control(request, "reply-recovery");
     await expect.poll(() => reads).toBe(1);
     await expect(page.getByRole("status", { name: "Session status", exact: true })).toHaveText("Idle");
-    await expect(page.locator("#history-syncing")).toBeVisible();
+    await expect(page.locator("#history-syncing")).toHaveJSProperty("hidden", false);
     releaseFirst();
     await expect(page.locator("#events")).toContainText("Retrying history only");
-    await expect(page.locator("#history-syncing")).toBeVisible();
+    await expect(page.locator("#history-syncing")).toHaveJSProperty("hidden", false);
     await expect.poll(() => reads).toBe(2);
-    await expect(page.locator("#history-syncing")).toBeVisible();
+    await expect(page.locator("#history-syncing")).toHaveJSProperty("hidden", false);
     releaseRetry();
     await expect(page.locator("#events")).toContainText("Recovered worktree reply end.");
     await expect(page.locator("#history-syncing")).toBeHidden();

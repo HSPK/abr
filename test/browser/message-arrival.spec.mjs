@@ -26,7 +26,7 @@ test.beforeEach(async ({ request, page }) => {
     const animate = Element.prototype.animate;
     Element.prototype.animate = function(frames, options) {
       const animation = animate.call(this, frames, options);
-      if (options?.id === "message-arrival") {
+      if (options?.id === "message-arrival" && this.classList.contains("virtual-item")) {
         window.__arrivals.push({ animation, key: this.dataset.virtualKey, text: this.textContent });
         if (window.__holdArrivals) { animation.pause(); animation.currentTime = 0; }
       }
@@ -37,6 +37,51 @@ test.beforeEach(async ({ request, page }) => {
 
 for (const width of [1440, 390]) test.describe(`new message entrance at ${width}px`, () => {
   test.use({ viewport: { width, height: 900 }, hasTouch: width === 390, isMobile: width === 390 });
+
+  test("reload, local send and live reply visibly fade over successive frames", async ({ page, request }, info) => {
+    await open(page);
+    await page.addInitScript(() => {
+      window.opacitySamples = { history: [], sent: [], reply: [] };
+      function sample(time) {
+        const rows = document.querySelector("#events > .virtual-rows");
+        for (const [key, text] of [["history", "Retry strategy"], ["sent", "Local fade check"], ["reply", "Reply fade check"]]) {
+          const frames = window.opacitySamples[key];
+          if (!rows || frames.at(-1)?.opacity === 1) continue;
+          const target = key === "history" ? rows : [...rows.children].find(el => el.textContent.includes(text));
+          if (!target?.textContent.includes(text)) continue;
+          const style = getComputedStyle(target);
+          frames.push({ time, opacity: Number(style.opacity), translate: style.translate, clip: style.clipPath });
+        }
+        if (window.opacitySamples.reply.at(-1)?.opacity !== 1) requestAnimationFrame(sample);
+      }
+      requestAnimationFrame(sample);
+    });
+    await page.reload();
+    async function expectFade(key) {
+      await expect.poll(() => page.evaluate(key => window.opacitySamples[key].at(-1)?.opacity, key)).toBe(1);
+      const frames = await page.evaluate(key => window.opacitySamples[key], key);
+      expect(frames[0].opacity).toBeGreaterThanOrEqual(key === "history" ? .75 : .55);
+      expect(frames[0].opacity).toBeLessThan(.95);
+      expect(frames.every((frame, i) => frame.opacity >= (frames[i - 1]?.opacity ?? 0) &&
+        frame.translate === "none" && frame.clip === "none")).toBe(true);
+      expect(frames.at(-1).time - frames[0].time).toBeGreaterThan(100);
+    }
+    await expectFade("history");
+    await page.locator("#message").fill("Local fade check");
+    if (width === 390) await page.locator("#send").tap();
+    else await page.locator("#message").press("Enter");
+    await expectFade("sent");
+    const [command] = (await control(request, "commands")).commands;
+    await control(request, "command-result", { commandId: command.id, status: "accepted", messageId: "fade-native" });
+    await control(request, "events", { type: "user.message", data: { content: "Local fade check", messageId: "fade-native" } });
+    await control(request, "events", { data: { content: "Checking progress", phase: "commentary" } });
+    await expect(page.locator("#events")).toContainText("Checking progress");
+    const content = "Reply fade check\n\n" + "A long response covering the viewport.\n\n".repeat(35);
+    await control(request, "events", { data: { content, phase: "final_answer" } });
+    await expectFade("reply");
+    await expect(page.locator("#events .tool-toggle").last()).toHaveAttribute("aria-expanded", "false");
+    await page.screenshot({ path: info.outputPath("after-arrival.png"), fullPage: true });
+  });
 
   test("a draft uses the same first message entrance and position through registration", async ({ page, request }, info) => {
     await control(request, "reset", { history: 1, deferCommands: true });
@@ -102,7 +147,7 @@ for (const width of [1440, 390]) test.describe(`new message entrance at ${width}
       const viewport = document.getElementById("events"), composer = document.getElementById("message-form");
       const samples = [];
       const duration = animation.effect.getComputedTiming().duration;
-      for (const time of [0, duration / 2, duration]) {
+      for (const time of [0, 100, duration]) {
         animation.currentTime = time;
         await new Promise(requestAnimationFrame);
         const style = getComputedStyle(wrapper);
@@ -114,10 +159,10 @@ for (const width of [1440, 390]) test.describe(`new message entrance at ${width}
       animation.currentTime = duration / 2;
       return samples;
     });
-    expect(samples[0].opacity).toBeCloseTo(.16, 2);
+    expect(samples[0].opacity).toBeCloseTo(.55, 2);
     expect(samples[0].top).toBeGreaterThan(before);
     expect(samples[1].opacity).toBeGreaterThan(samples[0].opacity);
-    expect(samples[1].opacity).toBeLessThan(1);
+    expect(samples[1].opacity).toBeLessThan(.75);
     expect(samples[2].opacity).toBe(1);
     expect(samples.map(sample => sample.transform)).toEqual(["none", "none", "none"]);
     expect(samples.map(({ opacity, transform, ...geometry }) => geometry)).toEqual(Array(3).fill({
@@ -135,6 +180,17 @@ for (const width of [1440, 390]) test.describe(`new message entrance at ${width}
     expect((await arrivals(page)).length).toBe(1);
     expect(await page.locator("#events").evaluate(element => Math.abs(element.scrollTop))).toBeLessThan(2);
   });
+});
+
+test("each incoming user message and batched reply fades once without a header spinner", async ({ page, request }) => {
+  await open(page);
+  await control(request, "events", { type: "user.message", data: { content: "Incoming question" } });
+  await expect.poll(async () => (await arrivals(page)).length).toBe(1);
+  await control(request, "events", { count: 3, prefix: "Batched answer" });
+  await expect.poll(async () => (await arrivals(page)).map(row => row.text)).toEqual([
+    expect.stringContaining("Incoming question"), ...[0, 1, 2].map(i => expect.stringContaining(`Batched answer ${i}`)),
+  ]);
+  await expect(page.locator(".conversation-heading :is(#history-loading, #history-syncing)")).toHaveCount(0);
 });
 
 test("sending animates once, not again when its receipt becomes native history", async ({ page, request }) => {
@@ -211,7 +267,7 @@ test("entrance motion skips invalid shared tokens without losing messages", asyn
   await open(page);
   const warnings = [];
   page.on("console", message => { if (message.type() === "warning") warnings.push(message.text()); });
-  await page.evaluate(() => document.documentElement.style.setProperty("--motion-panel", "invalid"));
+  await page.evaluate(() => document.documentElement.style.setProperty("--motion-message", "invalid"));
   await control(request, "events", { data: { content: "Motion is optional; this reply still arrives" } });
   await expect(page.locator("#events")).toContainText("Motion is optional; this reply still arrives");
   expect(await arrivals(page)).toEqual([]);

@@ -29,6 +29,7 @@ test.describe("adjacent replies on a phone", () => {
     async function checkOrder(stage) {
       await expect(last).toBeVisible();
       await settleDisclosure(events);
+      await expect(events.locator(":scope > .virtual-rows")).toHaveCSS("opacity", "1");
       await expect(events.locator(".fold-exit")).toHaveCount(0);
       const layout = await events.evaluate(root => {
         const entries = [...root.querySelectorAll(".event.user, .speaker-row, .tool-call-group, .event.assistant")].slice(-8);

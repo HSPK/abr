@@ -199,7 +199,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     },
     onExpired: () => disconnect("Your session expired. Sign in again."),
   });
-  const { updateCommand, refreshCommands, dismissCommand, retryCommand, sendCommand, sendFirst, submitModel, settleDeferredModel } = createCommands({
+  const { updateCommand, refreshCommands, dismissCommand, retryCommand, sendCommand, sendFirst, submitModel, modelWaitMessage } = createCommands({
     timeline, state, ui, input, images, layout, request, safe, notice, notify, confirmedTarget,
     controls, storeDraft, renderDraftIndicator, requestSync, disconnect, refreshBinding,
     onCommand: (record, result) => sessionRestart.command(record, result),
@@ -404,7 +404,6 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   function controls() {
     if (state.selection) renderDraftIndicator(state.selection.id);
     const session = currentSession(), target = confirmedTarget(session);
-    settleDeferredModel(target);
     const socketState = state.socketStatus.state;
     const interrupted = target && !target.connected && !target.restarting && target.processState !== "missing" &&
       target.nativeDirectory !== "missing" && (target.activity === "unknown" || target.activity === "running") &&
@@ -432,6 +431,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     draftControls(ui.message.value);
     notice("composer-target", state.pendingCommands.size >= MAX_PENDING_COMMANDS ? "Too many pending requests. Wait for confirmation." : "");
     setView("controls", {
+      modelWait: modelWaitMessage(target),
       sending: Boolean(state.sending), agentMode: session?.agentMode, model: safe(currentModelName(session)), modelId: session?.model, reasoningEffort: session?.reasoningEffort, contextTier: session?.contextTier, ready, running, nextModel: selectedModel ? { ...selectedModel.model, name: selectedModel.name } : undefined,
       runReconnecting, metadataLive: Boolean(session?.connected && state.online),
       readOnly: draft ? !writing : !target || !session?.capabilities.prompt || Boolean(session.restarting) || Boolean(state.sending && state.sending.clearedVersion === undefined),
