@@ -7,20 +7,23 @@ import type { ApplicationActions, GlobalSessionResult } from "../../app/contract
 import type { NavigationEntry } from "../../../../src/protocol/navigation-protocol.ts";
 import { filterMachines, sessionIndicator } from "../../domain/model.ts";
 import { nextTabIndex } from "../../shared/tab-navigation.ts";
+import { IssueStatusIcon } from "../projects/issues-fields.tsx";
+import type { createIssueInventory, IssueMatch } from "../sessions/issue-inventory.tsx";
 import { formatSearchTime } from "../settings/search-time-zone.ts";
 import { scheduleMessageSearch } from "../timeline/navigation-model.ts";
 import "./panel.css";
 
-const scopes = ["sessions", "messages", "machines", "connections"] as const;
+const scopes = ["sessions", "messages", "issues", "machines", "connections"] as const;
 type Scope = typeof scopes[number];
 type Result = { kind: "sessions"; session: GlobalSessionResult } |
+  (IssueMatch & { kind: "issues"; id: string }) |
   { kind: "machines" | "connections"; id: string; title: string; detail: string };
 
 function sameRows(previous: readonly unknown[], next: readonly unknown[]) {
   return previous.length === next.length && previous.every((row, index) => row === next[index]);
 }
 
-export function GlobalSearch(props: { actions: () => ApplicationActions }) {
+export function GlobalSearch(props: { actions: () => ApplicationActions; issues: ReturnType<typeof createIssueInventory> }) {
   const [scope, setScope] = createSignal<Scope>("sessions");
   const [query, setQuery] = createSignal("");
   const search = createMemo(() => query().trim());
@@ -35,7 +38,8 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
   let committed = false;
   const connections = () => view.signedIn && view.dialogs["global-search-dialog"] && scope() === "connections"
     ? props.actions().teamsConnection.panel : undefined;
-  const loading = () => connections()?.view.loading ?? messageLoading();
+  const loading = () => scope() === "issues" ? props.issues.loading() : connections()?.view.loading ?? messageLoading();
+  const issueFailure = () => scope() === "issues" && props.issues.failed();
   const error = () => connections()?.view.error || connections()?.view.accounts?.error || messageError();
   createEffect(on(() => view.page === "connections" || view.sidebarGroups.connections && view.sidebarExpanded ? undefined : connections(),
     panel => { if (panel) void panel.refresh(); }));
@@ -54,6 +58,12 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
         return { kind: "sessions", session };
       });
     }
+    if (scope() === "issues") return props.issues.search(filter()).map((issue): Result => {
+      const id = `${issue.project}:${issue.issue}`;
+      const row = visible.get(id);
+      return row?.kind === "issues" && row.title === issue.title && row.status === issue.status && row.detail === issue.detail
+        ? row : { kind: "issues", id, ...issue };
+    });
     function workspaceRow(kind: "machines" | "connections", id: string, title: string, detail: string): Result {
       const row = visible.get(id);
       return row?.kind === kind && row.title === title && row.detail === detail ? row : { kind, id, title, detail };
@@ -69,6 +79,7 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
       if (props.actions().openWorkspace("sessions")) props.actions().selectSession(result.session.id);
       return;
     }
+    if (result.kind === "issues") return props.actions().openProject(result.project, result.issue);
     if (result.kind === "machines") setView("selectedMachine", result.id);
     else setView("selectedAccount", result.id);
     props.actions().openWorkspace(result.kind);
@@ -129,10 +140,14 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
     });
     return null;
   }
-  createEffect(() => {
+  createRenderEffect(() => {
     const open = view.dialogs["global-search-dialog"] === true;
     if (!open) return;
-    setScope("sessions"); setQuery(""); setComposing(false); setMessages([]); setError(""); setActive(0);
+    setScope(untrack(() => view.issueSidebar.active) ? "issues" : "sessions");
+    setQuery(""); setComposing(false); setMessages([]); setError(""); setActive(0);
+  });
+  createEffect(() => {
+    setView("searchingIssues", view.signedIn && !!view.dialogs["global-search-dialog"] && scope() === "issues");
   });
   createEffect(() => {
     const open = view.dialogs["global-search-dialog"] === true;
@@ -235,6 +250,10 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
           }) : () => result.detail;
           return <SearchResultRow index={index()} kind={result.kind} detail={detail()} onOpen={() => openResult(result)}
             title={result.kind === "sessions" ? result.session.title || "Untitled session" : result.title}>
+            {result.kind === "issues" && <>
+              <IssueStatusIcon status={result.status} />
+              <span class="issue-key">{result.key}</span>
+            </>}
             <Show when={session && sessionIndicator(session)}>{indicator =>
               <SessionIndicator state={indicator().state} label={indicator().label} title={indicator().label} />
             }</Show>
@@ -242,11 +261,14 @@ export function GlobalSearch(props: { actions: () => ApplicationActions }) {
         }}</For>
         <Show when={scope() === "messages"}><MessageResults /></Show>
       </div>
-      <div hidden={!loading() || !!error()}>
+      <Show when={issueFailure()}>
+        <Button class="button text-button" onClick={() => setView("projectRefresh", n => n + 1)}>Could not load some projects. Retry</Button>
+      </Show>
+      <div hidden={!loading() || !!error() || scope() === "issues" && resultCount() > 0}>
         <LoadingPlaceholder variant="overlay" class="global-search-loading" label={`Searching ${scope()}`} />
       </div>
       <EmptyState layout="overlay" class="global-search-empty" role={error() ? "alert" : "status"}
-        hidden={!error() && (loading() || resultCount() > 0)}
+        hidden={!error() && (loading() || resultCount() > 0 || issueFailure())}
         title={error() || (scope() === "messages" && !view.selected ? "Select a session to search its messages." : search() ? "No results"
           : scope() === "messages" ? "Search this conversation" : `No ${scope()} available`)} />
     </div>

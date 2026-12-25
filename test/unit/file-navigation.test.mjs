@@ -20,6 +20,19 @@ test("file links resolve against the exact session directory and retain source p
   });
 });
 
+test("sandbox artifacts use the explicit absolute path and only sandbox ZIPs request download", () => {
+  assert.deepEqual(localFileTarget("owner", "/workspace", "sandbox:/mnt/data/r13-timelines.html"), {
+    machineId: "owner", folder: "/mnt/data", path: "/mnt/data/r13-timelines.html",
+  });
+  assert.deepEqual(localFileTarget("owner", "/workspace", "sandbox:/mnt/data/charts%201.ZIP?version=2"), {
+    machineId: "owner", folder: "/mnt/data", path: "/mnt/data/charts 1.ZIP", download: true,
+  });
+  assert.equal(localFileTarget("owner", "/workspace", "./charts.zip").download, undefined);
+  for (const href of ["sandbox:charts.zip", "sandbox://host/chart.png", "sandbox:/%2Fhost/a", "sandbox:/%5Chost/a", "sandbox:/%00.html"]) {
+    assert.equal(localFileTarget("owner", "/workspace", href), null, href);
+  }
+});
+
 test("file navigation rejects non-local links and unresolved relative session directories", () => {
   for (const href of ["https://example.com/report.html", "file://other/tmp/report.html", "javascript:alert(1)", "%bad.html"]) {
     assert.equal(localFileTarget("owner", "/workspace", href), null);

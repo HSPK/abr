@@ -8,6 +8,8 @@ import { RasterPreview } from "./raster-preview.tsx";
 import type { FileWorkspace, OpenFile } from "./file-workspace.ts";
 import type { PreviewFormat, PreviewProvider } from "./preview-format.ts";
 import { renderStaticPreview } from "./static-preview.ts";
+import { InteractivePreview } from "./interactive-preview.tsx";
+import { htmlPreview } from "../settings/html-preview.tsx";
 import { previewSource } from "./preview-bytes.ts";
 import { machineError, type MachineActions } from "./types.ts";
 import { TablePreview } from "./table-preview.tsx";
@@ -50,7 +52,9 @@ function StaticPreview(props: PreviewProps) {
 }
 
 const providers: Record<PreviewProvider, Component<PreviewProps>> = {
-  static: StaticPreview,
+  static: props => <Show when={props.format === "html" && htmlPreview().enabled} fallback={<StaticPreview {...props} />}>
+    <InteractivePreview {...props} />
+  </Show>,
   archive: ArchivePreview,
   document: DocumentPreview,
   raster: RasterPreview,

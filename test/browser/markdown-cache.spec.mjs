@@ -77,6 +77,22 @@ test("cached Markdown clones keep citations and local file links bound to each m
   expect(await page.evaluate(() => window.unsafe)).toBeUndefined();
 });
 
+test("artifact links require explicit local targets and never load Markdown images", async ({ page }) => {
+  await harness(page);
+  await page.evaluate(() => {
+    const { render, entry } = window.markdownFixture;
+    const content = "下载全部图表 ZIP · [Bad](sandbox://other/a.zip) · [Relative](sandbox:a.zip)\n\n" +
+      "![Remote](https://example.invalid/a.png) · [![Cover](sandbox:/mnt/data/cover.png)](sandbox:/mnt/data/chart.html)\n\n" +
+      "| Chart |\n| --- |\n| [查看](sandbox:/mnt/data/r13-swe.png) |";
+    document.body.append(render.event(entry(content)));
+  });
+  await expect(page.locator(".markdown img")).toHaveCount(0);
+  await expect(page.locator(".markdown a")).toHaveText(["Cover", "查看"]);
+  await expect(page.getByRole("link", { name: "Cover" })).toHaveAttribute("title", "/mnt/data/chart.html");
+  await page.getByRole("link", { name: "查看" }).click();
+  expect(await page.evaluate(() => window.openedFile)).toEqual({ id: "one", href: "sandbox:/mnt/data/r13-swe.png" });
+});
+
 test("hydrating a compact reply retains the reading range but replaces changed Markdown and controls", async ({ page }) => {
   await harness(page);
   const result = await page.evaluate(() => {

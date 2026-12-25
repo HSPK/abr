@@ -25,7 +25,7 @@ const files = run("git", "ls-files", "src", "extensions/copilot", "extensions/cl
   .map(path => path.replace(/^src\/(.*)\.ts$/, "dist/$1.js"));
 const common = ["LICENSE", "package.json", "package-lock.json", "docs/skills/erga/SKILL.md", "docs/session-context/AGENTS.md",
   "docs/claude-code.md", "docs/codex.md",
-  "web/manifest.webmanifest", "web/terminal-surface.html", "web/file-preview-surface.html", ...files];
+  "web/manifest.webmanifest", "web/terminal-surface.html", "web/file-preview-surface.html", "web/interactive-preview-surface.html", ...files];
 function pack(path, web) {
   run("tar", "-czf", path, ...common, ...web);
   const bytes = readFileSync(path);

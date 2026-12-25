@@ -161,7 +161,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
     if (!enabled || request?.binding !== props.binding) return;
     setSessionFileTarget(undefined);
     const target = request.target;
-    if (target.path) void open(target.path, target.line, target.column);
+    if (target.path) void open(target.path, target.line, target.column, target.download);
     else void changeFolder(target.folder);
   }));
   onCleanup(() => { disposed = true; openVersion++; uploader.dispose(); model.dispose(); });
@@ -170,14 +170,14 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
     setFiles(previous => previous.map(file => file.path === path ? { ...file, preview: false } : file));
     persist();
   }
-  async function open(path: string, line?: number, column?: number) {
+  async function open(path: string, line?: number, column?: number, download = false) {
     if (!active() || disposed) return;
     const alreadyOpen = files().find(file => file.path === path);
     const previousTab = alreadyOpen ?? files().find(file => file.path === activeFile() && file.preview);
     if (!previousTab && files().length >= 20) return;
     const file = { path, preview: alreadyOpen ? alreadyOpen.preview : true, ...(line ? { line, column } : {}) };
     const reusable = model.fileProblem()?.path !== path && git.status?.entries.find(entry => entry.path === path)?.status !== "D";
-    if (path === activeFile() && !line && reusable
+    if (!download && path === activeFile() && !line && reusable
       && (model.openingPath() === path || !model.opening() && model.document()?.path === path)) {
       model.setActivePath(path); setShowDocument(true); return;
     }
@@ -188,7 +188,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
     setActiveFile(path);
     setShowDocument(true);
     persist();
-    const hit = alreadyOpen && reusable ? model.restoreFile(path, line, column) : undefined;
+    const hit = !download && alreadyOpen && reusable ? model.restoreFile(path, line, column) : undefined;
     if (!hit && !await model.open(path, line, column)) return;
     if (disposed || requestVersion !== openVersion || !active()) return;
     const root = model.root().replace(/[\\/]+$/, "");
@@ -197,6 +197,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
       if (disposed || requestVersion !== openVersion || !active()) return;
       persist();
     }
+    if (download) return model.download(path);
     if (hit && (hit === "stale" || model.capabilities().fileRevisions)) {
       await model.refreshFile();
       if (disposed || requestVersion !== openVersion || !active()) return;

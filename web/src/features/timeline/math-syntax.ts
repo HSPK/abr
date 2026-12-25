@@ -42,7 +42,8 @@ export function inlineFormula(source: string) {
 export function mathExtension(placeholder: (formula: Formula) => string): MarkedExtension {
   const render = (value: Tokens.Generic) => placeholder(value.formula as Formula);
   return { extensions: [
-    { name: "abrMath", level: "block", start: source => source.search(/^(?:\$\$|\\\[|\[)/m),
+    // Marked skips the first character for start hints. Only a real newline starts another block, not the ! in ![alt].
+    { name: "abrMath", level: "block", start: source => source.search(/(?<=\n)(?:\$\$|\\\[|\[)/),
       tokenizer: blockFormula, renderer: render },
     { name: "abrMath", level: "inline", start: source => source.search(/\$|\\[([]/),
       tokenizer: inlineFormula, renderer: render },

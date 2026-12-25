@@ -5,6 +5,7 @@ export interface MachineFileTarget {
   machineId: string;
   folder: string;
   path?: string;
+  download?: boolean;
   line?: number;
   column?: number;
 }
@@ -20,5 +21,6 @@ export function localFileTarget(machineId: string, cwd: string, href: string): M
   const position = /^L?([1-9]\d*)(?:C([1-9]\d*))?(?:-L?\d+)?$/i.exec(reference.fragment);
   const line = position && Number(position[1]), column = position?.[2] ? Number(position[2]) : undefined;
   return { machineId, folder, ...(!source.endsWith("/") ? { path } : {}),
+    ...(/^sandbox:/i.test(href.trim()) && /\.zip$/i.test(path) ? { download: true } : {}),
     ...(line && Number.isSafeInteger(line) ? { line, ...(column && Number.isSafeInteger(column) ? { column } : {}) } : {}) };
 }

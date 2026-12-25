@@ -40,9 +40,21 @@ import { issueSessionLinkSchema, projectSchema, projectTargetSchema } from "../p
 import { projectPatchSchema, projectViewSchema } from "../protocol/project-changes.js";
 import { projectReadSchema } from "../protocol/project-context.js";
 import { sendFileDownload } from "./file-download.js";
+import { previewOrigins } from "../protocol/preview-origins.js";
 import { version } from "../shared/version.js";
 import { updateAction } from "../protocol/updates.js";
 import type { UpdateCoordinator } from "../updates/coordinator.js";
+
+function interactivePreviewPolicy(url: URL, host: string) {
+  const origins = previewOrigins(url.searchParams.get("origins") ?? "", host)?.join(" ") ?? "";
+  return [
+    "sandbox allow-scripts", "default-src 'none'", "frame-ancestors 'self'", "form-action 'none'",
+    "base-uri 'none'", "worker-src 'none'", "frame-src 'none'", "object-src 'none'",
+    `script-src 'unsafe-inline' data: ${origins}`, `style-src 'unsafe-inline' data: ${origins}`,
+    `img-src data: blob: ${origins}`, `font-src data: ${origins}`, `media-src data: blob: ${origins}`,
+    `connect-src ${origins || "'none'"}`,
+  ].map(value => value.trim()).join("; ");
+}
 
 const assets: Record<string, { file: string; type: string }> = {
   "/": { file: "./web/index.html", type: "text/html; charset=utf-8" },
@@ -54,6 +66,7 @@ const assets: Record<string, { file: string; type: string }> = {
   "/assets/erga-app-maskable-512.png": { file: "../web/assets/erga-app-maskable-512.png", type: "image/png" },
   "/terminal-surface": { file: "../web/terminal-surface.html", type: "text/html; charset=utf-8" },
   "/file-preview-surface": { file: "../web/file-preview-surface.html", type: "text/html; charset=utf-8" },
+  "/interactive-preview-surface": { file: "../web/interactive-preview-surface.html", type: "text/html; charset=utf-8" },
   "/assets/app.js": { file: "./web/assets/app.js", type: "text/javascript; charset=utf-8" },
   "/assets/terminal-runtime.js": { file: "./web/assets/terminal-runtime.js", type: "text/javascript; charset=utf-8" },
   "/assets/terminal-surface.css": { file: "./web/assets/terminal-surface.css", type: "text/css; charset=utf-8" },
@@ -274,7 +287,9 @@ export function createHttpService(options: HttpOptions): Server {
       let content = cached?.raw ?? await readFile(file);
       const styleNonce = assetPath === "/" ? randomBytes(18).toString("base64") : undefined;
       if (styleNonce) content = Buffer.from(content.toString("utf8").replace("</head>", `<meta name="abr-style-nonce" content="${styleNonce}"></head>`));
-      const policy = url.pathname === "/assets/archive-worker.js"
+      const policy = url.pathname === "/interactive-preview-surface"
+        ? interactivePreviewPolicy(url, request.headers.host ?? "")
+        : url.pathname === "/assets/archive-worker.js"
         ? "default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'self'; frame-ancestors 'none'"
         : url.pathname === "/assets/heic-worker.js"
         ? "default-src 'none'; worker-src blob:; frame-ancestors 'none'"

@@ -66,8 +66,12 @@
 @media (max-width: 600px) {
   .global-search-results { margin-block: 7px; }
   .global-search-scopes { gap: 2px; }
-  .global-search-dialog .global-search-scopes .button { flex: 1; padding-inline: 2px; }
-  .global-search-result[data-kind="sessions"] { min-height: 44px; }
+  .global-search-dialog .global-search-scopes .button { flex: 1 1 auto; padding-inline: 2px; }
+  .global-search-result:is([data-kind="sessions"], [data-kind="issues"]) { min-height: 44px; }
+}
+@media (max-width: 360px) {
+  .global-search-scopes { gap: 0; padding-inline: 4px; }
+  .global-search-dialog .global-search-scopes .button { padding-inline: 0; }
 }
 @media (max-width: 600px), (hover: none) and (pointer: coarse) {
   .global-search-dialog.modal { width: calc(100vw - 16px); max-width: 600px; height: min(448px, calc(var(--viewport-height, 100dvh) - 24px)); max-height: calc(var(--viewport-height, 100dvh) - 24px); }

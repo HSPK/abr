@@ -28,10 +28,12 @@ export function localFileReference(href: string): { path: string; fragment: stri
       if (!path || /[\u0000-\u001f\u007f]/u.test(path)) return null;
       return { path, fragment: url.hash.slice(1), ...(url.search ? { search: url.search } : {}) };
     }
-    if (/^[a-z][a-z0-9+.-]*:/i.test(value) && !/^[A-Za-z]:[\\/]/.test(value)) return null;
-    const [withoutHash, ...hash] = value.split("#");
+    const sandbox = /^sandbox:\//i.test(value);
+    if (!sandbox && /^[a-z][a-z0-9+.-]*:/i.test(value) && !/^[A-Za-z]:[\\/]/.test(value)) return null;
+    const [withoutHash, ...hash] = (sandbox ? value.slice("sandbox:".length) : value).split("#");
     const path = decodeURIComponent(withoutHash!.split("?", 1)[0]!);
     if (!path || /[\u0000-\u001f\u007f]/u.test(path) || path.startsWith("//") || path.startsWith("\\\\")) return null;
+    if (sandbox && path.includes("\\")) return null;
     if (!/^(?:\/|\.{1,2}\/|[A-Za-z]:[\\/])/.test(path) && !/\.[a-z0-9]{1,12}$/i.test(path)) return null;
     const query = withoutHash!.indexOf("?");
     return { path, fragment: hash.join("#"), ...(query >= 0 ? { search: withoutHash!.slice(query) } : {}) };

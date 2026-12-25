@@ -3,7 +3,8 @@ import { expandSessionProjects, CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE
 import { openMachine } from "./panels.mjs";
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
-import { readFile } from "node:fs/promises";
+import { readFile, unlink, writeFile } from "node:fs/promises";
+import { strToU8, zipSync } from "fflate";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -49,6 +50,10 @@ for (const [width, format] of [[1440, "relative"], [390, "file"], [1440, "absolu
     await expect(preview.getByRole("heading", { name: "Interactive local report" })).toBeVisible();
     await expect(preview.locator("#inline")).toHaveText("Waiting");
     await expect(preview.locator("#chart")).toHaveCSS("color", "rgb(12, 34, 56)");
+    await expect(preview.locator("#chart")).toBeVisible();
+    await page.emulateMedia({ media: "print" });
+    await expect(preview.locator("#chart")).toBeHidden();
+    await page.emulateMedia({ media: "screen" });
     await expect.poll(() => preview.locator("#local-image").evaluate(image => image.naturalWidth)).toBe(12);
     await expect(page.locator(".file-html-preview:visible")).toHaveAttribute("sandbox", "allow-same-origin");
     await expect(preview.locator("#count")).toHaveText("0");
@@ -78,6 +83,136 @@ for (const [width, format] of [[1440, "relative"], [390, "file"], [1440, "absolu
     expect((await control(request, "commands")).commands).toHaveLength(0);
   });
 }
+
+for (const phone of [false, true]) test.describe(`sandbox links on ${phone ? "phone" : "desktop"}`, () => {
+  test.use({ viewport: { width: phone ? 390 : 1440, height: 844 }, isMobile: phone, hasTouch: phone });
+  test("assistant HTML, ZIP and image targets survive Markdown rendering", async ({ page, request }, info) => {
+    const { root, path } = await setup(page, request, "relative");
+    const zip = zipSync({ "chart.txt": strToU8("chart data") });
+    const archive = `${root}/charts.zip`;
+    await writeFile(archive, zip);
+    try {
+      const content = `**[打开交互式轨迹图](sandbox:${path})** · [下载全部图表 ZIP](sandbox:${archive})\n\n` +
+        `## 轨迹总览\n\n![Copilot 与 CC 轨迹对比](sandbox:${root}/reports/pixel.svg)`;
+      await control(request, "events", { id: PAYMENTS, type: "assistant.message", data: { content }, count: 1 });
+      const link = name => page.getByRole("link", { name, exact: true });
+      const click = locator => phone ? locator.tap() : locator.click();
+      const report = link("打开交互式轨迹图"), download = link("下载全部图表 ZIP");
+      for (const item of [report, download, link("Copilot 与 CC 轨迹对比")]) {
+        await expect(item).toHaveCSS("text-decoration-line", "underline");
+        await expect(item).toHaveAttribute("href", "#");
+      }
+      await expect(report).toHaveAttribute("title", path);
+      await expect(download).toHaveAttribute("title", archive);
+      await expect(page.locator(".markdown p").filter({ has: link("Copilot 与 CC 轨迹对比") })).toHaveText("Copilot 与 CC 轨迹对比");
+      await page.screenshot({ path: info.outputPath("artifact-links.png"), fullPage: true });
+      await click(report);
+      const preview = page.frameLocator(".file-html-preview:visible");
+      await expect(preview.getByRole("heading", { name: "Interactive local report" })).toBeVisible();
+      await expect(preview.locator("#inline")).toHaveText("Waiting");
+      if (phone) {
+        await page.locator("#session-tools-choice").click();
+        await page.getByRole("menuitem", { name: "Messages", exact: true }).click();
+      } else {
+        await click(link("Copilot 与 CC 轨迹对比"));
+        await expect(page.getByRole("tab", { name: "pixel.svg", exact: true })).toBeVisible();
+      }
+      const [file] = await Promise.all([page.waitForEvent("download"), click(download)]);
+      expect(file.suggestedFilename()).toBe("charts.zip");
+      expect((await readFile(await file.path())).equals(zip)).toBe(true);
+      await expect(page.getByRole("tab", { name: "charts.zip", exact: true })).toBeVisible();
+    } finally { await unlink(archive); }
+  });
+});
+
+test("local-only HTML setting persists and reads a complete report with a module", async ({ page, request }) => {
+  const { root } = await setup(page, request, "relative");
+  await page.locator("#workspace-menu-toggle").click();
+  await page.getByRole("switch", { name: "Interactive HTML previews" }).click();
+  await page.locator(".settings-back").click();
+  await control(request, "events", { id: PAYMENTS, type: "assistant.message", count: 1,
+    prefix: `[Large report](${root}/reports/large.html)` });
+  await page.reload();
+  await expandSessionProjects(page);
+  await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+  await page.getByRole("link", { name: "Large report" }).click();
+  const report = page.frameLocator(".file-html-preview:visible");
+  await expect(report.locator("#large-tail")).toBeVisible();
+  await expect(report.locator("#module-result")).toHaveText("Module ready");
+  await expect(report.locator("#root-data")).toHaveText("Local report data");
+});
+
+for (const phone of [false, true]) test.describe(`interactive HTML on ${phone ? "phone" : "desktop"}`, () => {
+  test.use({ viewport: { width: phone ? 390 : 1440, height: 844 }, isMobile: phone, hasTouch: phone });
+  test("opt-in runs local reports without granting app access", async ({ page, request }, info) => {
+    await setup(page, request, "relative");
+    const click = locator => phone ? locator.tap() : locator.click();
+    if (phone) await click(page.locator("#conversation-nav-toggle"));
+    await click(page.locator("#workspace-menu-toggle"));
+    const toggle = page.getByRole("switch", { name: "Interactive HTML previews" });
+    await expect(toggle).not.toBeChecked();
+    await click(toggle);
+    const origins = page.getByLabel("Trusted HTTPS origins");
+    await origins.fill("https://*.invalid");
+    await origins.press("Enter");
+    await expect(origins).toHaveAttribute("aria-invalid", "true");
+    await origins.fill("https://reports.invalid");
+    await origins.press("Enter");
+    await expect(origins).toHaveAttribute("aria-invalid", "false");
+    await page.screenshot({ path: info.outputPath("preview-settings.png"), fullPage: true });
+    await click(page.locator(".settings-back"));
+    const hits = [];
+    await page.route("https://*.invalid/**", route => {
+      hits.push(route.request().url());
+      const path = new URL(route.request().url()).pathname;
+      if (path === "/report.js") return route.fulfill({ contentType: "text/javascript", body: "window.remoteScript = true" });
+      if (path === "/report.css") return route.fulfill({ contentType: "text/css", body: "#chart{font-size:21px}" });
+      if (path === "/logo.svg") return route.fulfill({ contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="31" height="10"></svg>' });
+      return route.fulfill({ body: "remote data", headers: { "Access-Control-Allow-Origin": "*" } });
+    });
+    await click(page.getByRole("link", { name: "Open report" }));
+    const frame = page.locator(".file-html-preview:visible");
+    const report = page.frameLocator(".file-html-preview:visible");
+    await expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+    await expect(report.locator("#inline")).toHaveText("Inline JavaScript ready");
+    await expect(report.locator("#external-script")).toHaveText("Local JavaScript ready");
+    await expect(report.locator("#data")).toHaveText("Local report data");
+    await expect(report.locator("#chart")).toBeVisible();
+    await expect(report.locator("#chart")).toHaveCSS("color", "rgb(12, 34, 56)");
+    await expect.poll(() => report.locator("#local-image").evaluate(image => image.naturalWidth)).toBe(12);
+    await click(report.locator("#increment"));
+    await expect(report.locator("#count")).toHaveText("1");
+    await page.screenshot({ path: info.outputPath("interactive-preview.png"), fullPage: true });
+    await report.locator("body").evaluate(body => {
+      const script = document.createElement("script"), css = document.createElement("link");
+      script.src = "https://reports.invalid/report.js";
+      css.rel = "stylesheet";
+      css.href = "https://reports.invalid/report.css";
+      const image = new Image(), blocked = new Image();
+      image.src = "https://reports.invalid/logo.svg";
+      blocked.src = "https://other.invalid/blocked.svg";
+      body.append(script, css, image, blocked);
+    });
+    await expect.poll(() => report.locator("body").evaluate(() => window.remoteScript)).toBe(true);
+    await expect(report.locator("#chart")).toHaveCSS("font-size", "21px");
+    await expect.poll(() => report.locator('img[src$="logo.svg"]').evaluate(image => image.naturalWidth)).toBe(31);
+    expect(await report.locator("body").evaluate(async () => {
+      const denied = read => { try { read(); return false; } catch { return true; } };
+      return [window.origin, denied(() => parent.document), denied(() => document.cookie),
+        await fetch("https://reports.invalid/data").then(r => r.text()),
+        await fetch("https://other.invalid/data").catch(() => "blocked"),
+        (await fetch("../README.txt")).status];
+    })).toEqual(["null", true, true, "remote data", "blocked", 404]);
+    expect(hits.sort()).toEqual(["data", "logo.svg", "report.css", "report.js"].map(path => `https://reports.invalid/${path}`));
+    if (phone) await click(page.locator("#session-tools-nav-toggle"));
+    await click(page.locator("#workspace-menu-toggle"));
+    await click(toggle);
+    await click(page.locator(".settings-back"));
+    await expect(frame).toHaveAttribute("sandbox", "allow-same-origin");
+    await expect(report.locator("#inline")).toHaveText("Waiting");
+  });
+});
 
 test("Files hover stays centered inside the navigation and footer controls", async ({ page, request }, info) => {
   await page.emulateMedia({ colorScheme: "dark" });

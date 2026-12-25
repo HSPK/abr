@@ -137,6 +137,17 @@ test("static assets are scoped to the chosen folder and only permit bounded imag
   await assert.rejects(workspace.run({ ...query, url: "../../outside.css" }), /outside the selected folder/);
   await assert.rejects(workspace.run({ ...query, url: "https://example.invalid/style.css" }), /Remote preview assets/);
   await assert.rejects(workspace.run({ ...query, url: "../app.js" }), /not a static preview asset/);
+  const interactive = { ...query, interactive: true as const };
+  await writeFile(join(root, "project", "data.json"), "[1,2]");
+  await writeFile(join(root, "project", ".private.json"), "{}");
+  await symlink(join(root, "outside.css"), join(root, "project", "escaped.js"));
+  for (const [url, mime] of [["../app.js", "text/javascript"], ["../data.json", "application/json"]] as const) {
+    const result = await workspace.run({ ...interactive, url });
+    assert.ok(result.operation === "asset" && result.mime === mime);
+  }
+  await assert.rejects(workspace.run({ ...interactive, url: "../.private.json" }), /Hidden preview asset/);
+  await assert.rejects(workspace.run({ ...interactive, url: "../escaped.js" }), /outside the selected folder/);
+  await assert.rejects(workspace.run({ ...interactive, url: "page.html" }), /Unsupported interactive preview asset/);
 });
 test("new file tools are negotiated without sending unsupported operations to a v2 daemon", async context => {
   const root = await mkdtemp(join(tmpdir(), "abr-v2-files-")), token = "v2-file-tools-test-token-only-not-a-secret";

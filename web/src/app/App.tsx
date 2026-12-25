@@ -428,7 +428,7 @@ export function App() {
       </ContextSurface>
     </main>
     <SessionDialogs actions={() => actions} />
-    <GlobalSearch actions={() => actions} />
+    <GlobalSearch actions={() => actions} issues={issues} />
     <NewSessionDialog actions={() => actions} />
     <div id="toast" class="toast" role="status" aria-live="polite" hidden={!view.signedIn || !view.toast}>{toastText()}</div>
     <div class="global-notices">

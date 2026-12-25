@@ -69,58 +69,21 @@ export async function renderStaticPreview(frame: HTMLIFrameElement, file: OpenFi
   if (cleanNode.nodeType !== 1) return "The document could not be prepared for preview.";
   const clean = cleanNode as Element;
   if (clean.querySelectorAll("*").length > 10000) return "This document is too large for a rendered preview. Use Source.";
-  let bytes = 0, requests = 0, omitted = 0;
-  const cache = new Map<string, Promise<Asset | undefined>>();
-  function asset(base: string, url: string): Promise<Asset | undefined> {
-    signal.throwIfAborted();
-    const key = `${base}\0${url}`;
-    if (cache.has(key)) return cache.get(key)!;
-    if (!options.capabilities.assets || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(url.trim()) || requests >= 8) { omitted++; return Promise.resolve(undefined); }
-    requests++;
-    const pending = options.actions.machineRequest(options.machineId, { operation: "asset", root: options.root, base, url }, signal).then(reply => {
-      if (reply.operation !== "asset" || (bytes += reply.size) > 2 * 1024 * 1024) { omitted++; return undefined; }
-      return reply;
-    }).catch(() => { signal.throwIfAborted(); omitted++; return undefined; });
-    cache.set(key, pending); return pending;
-  }
-  const uri = (item: Asset) => `data:${item.mime};base64,${item.data}`;
-  const text = (item: Asset) => new TextDecoder("utf-8", { fatal: true }).decode(binaryBytes(atob(item.data)));
-  async function css(value: string, base: string, depth = 0): Promise<string> {
-    let result = "", start = 0;
-    const imports = /@import\s+(?:url\(\s*["']?([^"')]+)["']?\s*\)|["']([^"']+)["'])\s*([^;]*);/gi;
-    for (const match of value.matchAll(imports)) {
-      result += value.slice(start, match.index);
-      const imported = depth < 2 ? await asset(base, match[1] ?? match[2]!) : undefined;
-      if (imported?.mime === "text/css") {
-        const body = await css(text(imported), imported.path, depth + 1);
-        result += match[3]?.trim() ? `@media ${match[3]}{${body}}` : body;
-      } else omitted++;
-      start = match.index + match[0].length;
-    }
-    value = result + value.slice(start); result = ""; start = 0;
-    for (const match of value.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi)) {
-      result += value.slice(start, match.index);
-      const reference = (match[1] ?? match[2] ?? match[3] ?? "").trim();
-      if (reference.startsWith("data:") && reference.length <= 700000 || reference.startsWith("#")) result += match[0];
-      else {
-        const item = await asset(base, reference);
-        result += item && item.mime !== "text/css" ? `url("${uri(item)}")` : "url(\"\")";
-      }
-      start = match.index + match[0].length;
-    }
-    return result + value.slice(start);
-  }
+  const { asset, css, text, uri, omitted } = previewAssets(options);
+  for (const style of [...clean.querySelectorAll("style")]) style.textContent = await css(style.textContent ?? "", file.path);
   for (const link of [...clean.querySelectorAll("link")]) {
     if (link.getAttribute("rel")?.toLowerCase() === "stylesheet") {
       const item = await asset(file.path, link.getAttribute("href") ?? "");
       if (item?.mime === "text/css") {
-        const style = doc.createElement("style"); style.textContent = await css(text(item), item.path);
+        const style = doc.createElement("style");
+        style.textContent = await css(text(item), item.path);
+        const media = link.getAttribute("media");
+        if (media !== null) style.media = media;
         link.replaceWith(style); continue;
       }
     }
     link.remove();
   }
-  for (const style of [...clean.querySelectorAll("style")]) style.textContent = await css(style.textContent ?? "", file.path);
   for (const element of [clean, ...clean.querySelectorAll<HTMLElement>("[style]")]) {
     if (element.hasAttribute("style")) element.setAttribute("style", await css(element.getAttribute("style") ?? "", file.path));
   }
@@ -131,7 +94,73 @@ export async function renderStaticPreview(frame: HTMLIFrameElement, file: OpenFi
     if (item?.mime.startsWith("image/")) { img.setAttribute("src", uri(item)); img.setAttribute("loading", "lazy"); }
     else { img.removeAttribute("src"); img.setAttribute("alt", img.getAttribute("alt") || "Image unavailable"); }
   }
+  return mountPreview(frame, file, options, clean, omitted());
+}
+
+export function previewAssets(options: Pick<PreviewOptions, "actions" | "machineId" | "root" | "capabilities" | "signal">,
+  origins?: readonly string[]) {
+  const { signal } = options;
+  let bytes = 0, requests = 0, omitted = 0;
+  const cache = new Map<string, Promise<Asset | undefined>>();
+  function asset(base: string, url: string): Promise<Asset | undefined> {
+    signal.throwIfAborted();
+    const key = `${base}\0${url}`;
+    if (cache.has(key)) return cache.get(key)!;
+    if (!options.capabilities.assets || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(url.trim()) || requests >= 8) { omitted++; return Promise.resolve(undefined); }
+    requests++;
+    const pending = options.actions.machineRequest(options.machineId, { operation: "asset", root: options.root, base, url,
+      ...(origins ? { interactive: true as const } : {}) }, signal).then(reply => {
+      if (reply.operation !== "asset" || (bytes += reply.size) > 2 * 1024 * 1024) { omitted++; return undefined; }
+      return reply;
+    }).catch(() => { signal.throwIfAborted(); omitted++; return undefined; });
+    cache.set(key, pending); return pending;
+  }
+  const uri = (item: Asset) => `data:${item.mime};base64,${item.data}`;
+  const text = (item: Asset) => new TextDecoder("utf-8", { fatal: true }).decode(binaryBytes(atob(item.data)));
+  function remote(url: string) {
+    if (!origins?.length || !/^https:\/\//i.test(url.trim())) return false;
+    try { return origins.includes(new URL(url).origin); } catch { return false; }
+  }
+  async function css(value: string, base: string, depth = 0): Promise<string> {
+    let result = "", start = 0;
+    const imports = /@import\s+(?:url\(\s*["']?([^"')]+)["']?\s*\)|["']([^"']+)["'])\s*([^;]*);/gi;
+    for (const match of value.matchAll(imports)) {
+      result += value.slice(start, match.index);
+      const reference = match[1] ?? match[2]!;
+      if (remote(reference)) {
+        result += match[0];
+        start = match.index + match[0].length;
+        continue;
+      }
+      const imported = depth < 2 ? await asset(base, reference) : undefined;
+      if (imported?.mime === "text/css") {
+        const body = await css(text(imported), imported.path, depth + 1);
+        result += match[3]?.trim() ? `@media ${match[3]}{${body}}` : body;
+      } else omitted++;
+      start = match.index + match[0].length;
+    }
+    value = result + value.slice(start); result = ""; start = 0;
+    for (const match of value.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi)) {
+      result += value.slice(start, match.index);
+      const reference = (match[1] ?? match[2] ?? match[3] ?? "").trim();
+      if (reference.startsWith("data:") && reference.length <= 700000 || reference.startsWith("#") || remote(reference)) result += match[0];
+      else {
+        const item = await asset(base, reference);
+        result += item && item.mime !== "text/css" ? `url("${uri(item)}")` : "url(\"\")";
+      }
+      start = match.index + match[0].length;
+    }
+    return result + value.slice(start);
+  }
+  return { asset, css, text, uri, omitted: () => omitted };
+}
+
+async function mountPreview(frame: HTMLIFrameElement, file: OpenFile, options: PreviewOptions, clean: Element, omitted: number) {
+  const { signal } = options;
   signal.throwIfAborted();
+  const doc = frame.contentDocument, win = frame.contentWindow;
+  if (!doc || !win) return "Preview document is unavailable.";
+  const markdown = options.format === "markdown", image = options.format === "image";
   const head = clean.querySelector("head"), body = clean.querySelector("body");
   const left = options.preserveScroll ? win.scrollX : 0, top = options.preserveScroll ? win.scrollY : 0;
   doc.head.replaceChildren(...(head ? [...head.childNodes] : []));

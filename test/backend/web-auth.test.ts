@@ -462,6 +462,19 @@ test("terminal renderer styles are isolated without relaxing the main applicatio
   assert.match(previewPolicy, /script-src 'none';/);
   assert.match(previewPolicy, /connect-src 'none';/);
   assert.match(previewPolicy, /sandbox allow-same-origin/);
+  const interactive = async (origins: string) => {
+    const result = await fetch(`${base}/interactive-preview-surface?${new URLSearchParams({ origins })}`);
+    assert.equal(result.status, 200);
+    return result.headers.get("content-security-policy")!;
+  };
+  const local = await interactive("");
+  assert.match(local, /sandbox allow-scripts;/);
+  assert.doesNotMatch(local, /allow-same-origin|unsafe-eval/);
+  assert.match(local, /connect-src 'none'/);
+  assert.match(await interactive("https://cdn.example.org"), /connect-src https:\/\/cdn.example.org$/);
+  for (const origin of ["https://*.example.org", "https://cdn.example.org; frame-src *", "https://cdn.example.org/files"]) {
+    assert.equal(await interactive(origin), local);
+  }
 });
 
 test("browser sessions persist across server restart", async (context) => {

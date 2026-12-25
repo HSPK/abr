@@ -10,7 +10,7 @@ type Item = { id: Destination; label: string; icon: string; keywords: string };
 const agentKeywords = "agents machine default model api key base url sign in login switch account";
 const groups: { label: string; items: Item[] }[] = [
   { label: "Preferences", items: [
-    { id: "general", label: "General", icon: "sliders", keywords: "appearance theme light dark search result time zone confirm closing session" },
+    { id: "general", label: "General", icon: "sliders", keywords: "appearance theme light dark search result time zone confirm closing session interactive html previews javascript trusted https origins" },
     { id: "sessions", label: "Sessions", icon: "messages", keywords: "completion notifications notify launch machine default launcher tmux herdr copilot model context effort" },
   ] },
   { label: "Agents", items: [

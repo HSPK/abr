@@ -212,7 +212,7 @@ export class MachineFiles {
         offset: query.offset, revision, data: buffer.subarray(0, bytesRead).toString("base64") };
     } finally { await file.close(); }
   }
-  async asset(rootPath: string, basePath: string, url: string): Promise<Extract<WorkspaceReply, { operation: "asset" }>> {
+  async asset(rootPath: string, basePath: string, url: string, interactive = false): Promise<Extract<WorkspaceReply, { operation: "asset" }>> {
     const root = await this.resolve(rootPath), base = await this.resolve(basePath);
     const within = (value: string) => {
       const delta = relative(root, value);
@@ -229,8 +229,13 @@ export class MachineFiles {
     const types: Record<string, string> = { ".css": "text/css", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
       ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml", ".ico": "image/x-icon",
       ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf" };
+    if (interactive) {
+      if (relative(root, path).split(sep).some(part => part.startsWith("."))) throw new HttpError(403, "Hidden preview asset");
+      Object.assign(types, { ".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json",
+        ".csv": "text/csv", ".tsv": "text/tab-separated-values", ".geojson": "application/geo+json" });
+    }
     const mime = types[extname(path).toLowerCase()];
-    if (!mime) throw new HttpError(403, "This file type is not a static preview asset");
+    if (!mime) throw new HttpError(403, interactive ? "Unsupported interactive preview asset" : "This file type is not a static preview asset");
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const info = await file.stat();

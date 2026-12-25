@@ -1,4 +1,5 @@
 import { Renderer } from "marked";
+import { localFileReference } from "../../../../src/protocol/local-report-protocol.ts";
 import { markdownFragment } from "../../shared/markdown-fragment.ts";
 import { commandId } from "../../shared/command-id.ts";
 import { BoundedCache } from "./state.ts";
@@ -36,6 +37,20 @@ export class MarkdownCache {
         return `<span data-abr-math="${id}"></span>`;
       }) : undefined;
       const renderer = new Renderer();
+      let insideLink = false;
+      renderer.link = function (token) {
+        insideLink = true;
+        try { return Renderer.prototype.link.call(this, token); }
+        finally { insideLink = false; }
+      };
+      renderer.image = function (token) {
+        const local = localFileReference(token.href);
+        const text = token.text || local?.path.split("/").at(-1) || "Image";
+        const label = { type: "text" as const, raw: text, text };
+        // Keep linked images inside their original anchor and never fetch image URLs here.
+        if (insideLink || !local) return this.text(label);
+        return this.link({ ...token, type: "link", tokens: [label] });
+      };
       renderer.table = function (token) {
         const id = commandId();
         tables.set(id, token.raw.trim());

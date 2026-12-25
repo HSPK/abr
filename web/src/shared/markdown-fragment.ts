@@ -26,7 +26,7 @@ export function sanitizeMarkdownFragment(html: string) {
     RETURN_DOM_FRAGMENT: true,
     ALLOWED_TAGS: ["p", "br", "strong", "em", "del", "a", "pre", "code", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "hr", "table", "thead", "tbody", "tr", "th", "td", "span"],
     ALLOWED_ATTR: ["href", "title", "start", "data-abr-table", "data-abr-math"],
-    ALLOWED_URI_REGEXP: /^(?:(?:https?|file):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
+    ALLOWED_URI_REGEXP: /^(?:(?:https?|file):|sandbox:\/(?![/\\])|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
   });
 }
 

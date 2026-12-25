@@ -1,0 +1,99 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Interactive HTML preview</title>
+<script>
+(() => {
+  if (parent === window || window.origin !== "null") return;
+  const { port1: port, port2 } = new MessageChannel();
+  const pending = new Map();
+  let sequence = 0;
+  function request(kind, value) {
+    const id = ++sequence;
+    return new Promise(resolve => {
+      pending.set(id, resolve);
+      port.postMessage({ id, kind, value });
+    });
+  }
+  const bytes = data => Uint8Array.from(atob(data), c => c.charCodeAt(0));
+  const uri = item => `data:${item.mime};base64,${item.data}`;
+  async function render({ html, origins }) {
+    let blocked = false;
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    if (doc.querySelectorAll("*").length > 10000) throw Error("Document too large");
+    for (const node of doc.querySelectorAll("base,meta[http-equiv],iframe,object,embed")) node.remove();
+    const remote = value => {
+      try { return origins.includes(new URL(value).origin); } catch { return false; }
+    };
+    const local = value => !/^(?:[a-z][a-z0-9+.-]*:|[/\\]{2})/i.test(value.trim());
+    const nativeFetch = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      let value = input instanceof Request ? input.url : String(input);
+      if (remote(value)) return nativeFetch(input, { ...init, credentials: "omit", referrerPolicy: "no-referrer" });
+      if (value.startsWith(location.origin + "/")) value = new URL(value).pathname;
+      const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+      if (!local(value) || method.toUpperCase() !== "GET") throw TypeError("Preview request blocked");
+      const signal = init?.signal ?? input?.signal;
+      signal?.throwIfAborted();
+      const item = await request("asset", value);
+      signal?.throwIfAborted();
+      if (!item) return new Response(null, { status: 404 });
+      return new Response(item.css ?? bytes(item.data), { headers: { "Content-Type": item.mime } });
+    };
+    // Keep inline module source intact; let the browser resolve literal local imports.
+    const imports = Object.create(null);
+    for (const node of doc.querySelectorAll('script[type="module"]:not([src])')) {
+      for (const match of node.textContent.matchAll(/\b(?:from\s*|import\s*(?:\(\s*)?)["']((?:\.{0,2}\/)[^"'\s]+)["']/g)) {
+        const path = match[1];
+        if (!local(path) || Object.hasOwn(imports, path)) continue;
+        const item = await request("asset", path);
+        if (item?.mime === "text/javascript") imports[path] = uri(item);
+        else blocked = true;
+      }
+    }
+    if (Object.keys(imports).length) {
+      const map = doc.createElement("script");
+      map.type = "importmap";
+      map.textContent = JSON.stringify({ imports }).replaceAll("<", "\\u003c");
+      doc.head.prepend(map);
+    }
+    for (const node of doc.querySelectorAll("style,[style]")) {
+      if (node.localName === "style") node.textContent = await request("css", node.textContent) ?? "";
+      if (node.hasAttribute("style") && /url\(/i.test(node.getAttribute("style"))) {
+        node.setAttribute("style", await request("css", node.getAttribute("style")) ?? "");
+      }
+    }
+    for (const node of doc.querySelectorAll("link,script[src],img[src]")) {
+      const link = node.localName === "link", script = node.localName === "script";
+      if (link && !node.relList.contains("stylesheet")) { node.remove(); continue; }
+      const attribute = link ? "href" : "src";
+      const value = node.getAttribute(attribute)?.trim() ?? "";
+      if (remote(value) || /^data:/i.test(value)) continue;
+      const item = value && local(value) && await request("asset", value);
+      if (link && item?.mime === "text/css") {
+        const style = doc.createElement("style");
+        style.media = node.media;
+        style.textContent = item.css;
+        node.replaceWith(style);
+      } else if (!link && item && (script ? item.mime === "text/javascript" : item.mime.startsWith("image/"))) {
+        node.setAttribute(attribute, uri(item));
+      } else {
+        blocked = true;
+        if (script || link) node.remove();
+        else node.removeAttribute(attribute);
+      }
+    }
+    document.open();
+    document.write("<!doctype html>" + doc.documentElement.outerHTML);
+    document.close();
+    port.postMessage({ kind: "ready", blocked });
+  }
+  port.onmessage = ({ data }) => {
+    port.onmessage = ({ data: { id, result } }) => {
+      pending.get(id)?.(result);
+      pending.delete(id);
+    };
+    render(data).catch(() => port.postMessage({ kind: "error" }));
+  };
+  parent.postMessage("erga-html-preview", location.origin, [port2]);
+})();
+</script>

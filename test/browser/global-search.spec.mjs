@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
-import { expandSessionProjects } from "./fixtures.mjs";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, MACHINE } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, MACHINE, OTHER_MACHINE, expandSessionProjects } from "./fixtures.mjs";
+import { openSidebar } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -26,6 +26,16 @@ async function seed(request) {
   for (const [index, title] of titles.entries()) await control(request, "session", {
     id: `${MACHINE}:extension:extra-${index}`, patch: { title, activity: index % 2 ? "idle" : "waiting" },
   });
+}
+async function seedIssues(request, machineId, cwd, issues) {
+  const headers = { authorization: `Bearer ${TEST_TOKEN}` };
+  const response = await request.get(`/api/project?${new URLSearchParams({ machineId, cwd })}`, { headers });
+  await expect(response).toBeOK();
+  const project = await response.json();
+  project.plan = { nextIssue: issues.at(-1).id + 1, milestones: [], resources: [], updates: [],
+    issues: issues.map(issue => ({ status: "Todo", priority: "None", description: "", labels: [],
+      sessionIds: [], relations: [], activity: [], ...issue })) };
+  await expect(await request.put("/api/project", { headers, data: project })).toBeOK();
 }
 
 for (const [name, viewport, colorScheme, hasTouch] of [
@@ -89,7 +99,7 @@ for (const [name, viewport, colorScheme, hasTouch] of [
     expect(await dialog.boundingBox()).toEqual(box);
     await page.screenshot({ path: info.outputPath("message-search.png"), animations: "disabled" });
 
-    await expect(dialog.getByRole("tab")).toHaveText(["Sessions", "Messages", "Machines", "Connections"]);
+    await expect(dialog.getByRole("tab")).toHaveText(["Sessions", "Messages", "Issues", "Machines", "Connections"]);
     await expect(dialog.getByRole("tab").last()).toBeInViewport({ ratio: 1 });
     await expect(dialog.getByRole("tab", { name: "Commands" })).toHaveCount(0);
     await input.press("Escape");
@@ -97,6 +107,74 @@ for (const [name, viewport, colorScheme, hasTouch] of [
     await expect(page.locator("#message")).toBeFocused();
     expect((await control(request, "commands")).commands).toHaveLength(0);
   });
+});
+
+for (const width of [1440, 320]) test.describe(`issue search at ${width}px`, () => {
+  test.use({ viewport: { width, height: 800 }, isMobile: width < 820, hasTouch: width < 820 });
+  test("global search follows the sidebar mode but not its filters and opens the exact project", async ({ page, request }, info) => {
+    await control(request, "reset");
+    await seedIssues(request, MACHINE, "/workspace/services/payments-api", [{ id: 1, title: "Review payments" }]);
+    await seedIssues(request, OTHER_MACHINE, "/workspace/archive", [{ id: 1, title: "Review migration", status: "Done" }]);
+    await login(page);
+    const activate = locator => width < 820 ? locator.tap() : locator.click();
+    const input = page.locator("#global-search-input"), rows = page.locator(".global-search-result");
+    await expect(input).toHaveAccessibleName("Search sessions");
+    await input.fill("review migration");
+    await activate(page.locator("#global-search-tab-issues"));
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("ARCHIVE-1");
+    await input.clear();
+    await expect(rows).toHaveCount(2);
+    for (const [title, status] of [["Review migration", "Done"], ["Review payments", "Todo"]]) {
+      const row = rows.filter({ hasText: title });
+      const icon = row.locator(":scope > .issue-symbol:first-child");
+      await expect(icon).toBeVisible();
+      await expect(icon).toHaveAttribute("data-status", status);
+      await expect(row).toHaveAccessibleDescription(new RegExp(status));
+    }
+    await page.screenshot({ path: info.outputPath("issues.png"), fullPage: true, animations: "disabled" });
+    await activate(rows.filter({ hasText: "Review migration" }).locator(".issue-symbol"));
+    await expect(page.locator("#issue-detail #issue-title")).toHaveValue("Review migration");
+    await page.keyboard.press("Control+k");
+    await expect(input).toHaveAccessibleName("Search sessions");
+    await input.press("Escape");
+    await openSidebar(page);
+    await activate(page.locator("#filter-toggle"));
+    await activate(page.locator("#registry-options").getByRole("button", { name: "Issues", exact: true }));
+    await activate(page.locator("#filter-toggle"));
+    await page.locator("#session-search").fill("payments");
+    await expect(page.locator("#sidebar-issues [data-issue-key]")).toHaveText(["Review payments"]);
+    await activate(page.getByRole("button", { name: "Global search" }));
+    await expect(input).toHaveAccessibleName("Search issues");
+    await expect(input).toHaveValue("");
+    await expect(rows).toHaveCount(2);
+    await input.fill("payments-1");
+    await input.press("Enter");
+    await expect(page.locator("#issue-detail #issue-title")).toHaveValue("Review payments");
+    await expect(page.locator("#session-search")).toHaveValue("payments");
+    await page.keyboard.press("Meta+k");
+    await expect(page.locator("#global-search-tab-issues")).toHaveAttribute("aria-selected", "true");
+    await expect(rows).toHaveCount(2);
+  });
+});
+
+test("issue search includes projects beyond the first sidebar page", async ({ page, request }) => {
+  await control(request, "reset", { manySessions: 26, projectGroups: 26 });
+  await seedIssues(request, MACHINE, "/workspace/project-25", [
+    { id: 1, title: "Late project" }, { id: 10, title: "Similar key" },
+  ]);
+  await page.goto("/");
+  await page.locator("#token").fill(TEST_TOKEN);
+  await page.locator("#connect").click();
+  await page.getByRole("button", { name: "Global search" }).click();
+  await page.locator("#global-search-tab-issues").click();
+  const input = page.locator("#global-search-input");
+  await input.fill("project-25");
+  await expect(page.locator(".global-search-result")).toHaveCount(2);
+  await input.fill("project2-1");
+  await expect(page.locator(".global-search-result").first()).toContainText("Late project");
+  await input.press("Enter");
+  await expect(page.locator("#issue-detail #issue-title")).toHaveValue("Late project");
 });
 
 test("refining a session search keeps matching rows and opens the current keyboard target", async ({ page, request }) => {

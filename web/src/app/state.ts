@@ -145,6 +145,7 @@ export interface UIState {
   sessionQuery: string;
   sessionScroll: number;
   issueSidebar: IssueSidebarState;
+  searchingIssues: boolean;
   composerPanel: "" | "mode" | "model" | "usage";
   usagePage: "summary" | "context";
   sessionPanel: SessionPanelKind;
@@ -199,6 +200,7 @@ function initialView(): UIState { return {
   filtersOpen: false,
   sessionQuery: "",
   sessionScroll: 0,
+  searchingIssues: false,
   issueSidebar: { active: false, query: "", scroll: 0, collapsed: [], expandedIssues: [],
     status: "Open", priority: "All", label: "", machine: "all", sort: "Priority" },
   composerPanel: "",

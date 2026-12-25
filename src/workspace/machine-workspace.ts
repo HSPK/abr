@@ -160,7 +160,7 @@ export class MachineWorkspace {
       const cwd = await this.files.resolve(query.cwd), path = isAbsolute(query.path) ? query.path : resolve(cwd, query.path);
       return { operation, path, ...await gitDiff(cwd, path) };
     }
-    if (operation === "asset") return this.files.asset(query.root, query.base, query.url);
+    if (operation === "asset") return this.files.asset(query.root, query.base, query.url, query.interactive);
     if (operation === "search-cancel") return this.search.cancel(query.id);
     if (operation === "search") {
       if (!this.canSearch) throw new HttpError(409, "Install ripgrep on the owning machine to search file contents");

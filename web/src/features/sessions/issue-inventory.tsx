@@ -17,7 +17,10 @@ import { countSubIssue, issueIndex, recordActivity, updateIssue } from "../proje
 import { pendingIssueSessions } from "./conversation-drafts.ts";
 import "./issue-inventory.css";
 
-type IssueRow = Pick<ProjectIssue, "id" | "parentId" | "title" | "priority" | "labels" | "status"> & { assigned: string | undefined };
+type IssueRow = Pick<ProjectIssue, "id" | "parentId" | "title" | "priority" | "labels" | "status"> & {
+  key: string; assigned: string | undefined;
+};
+export type IssueMatch = Pick<IssueRow, "key" | "title" | "status"> & { project: string; issue: number; detail: string };
 const priorityOrder = [...issuePriorities.slice(1), "None"] as const;
 const pageSize = 24;
 
@@ -25,8 +28,8 @@ function matchesStatus(row: IssueRow, status: typeof view.issueSidebar.status) {
   return status === "Open" ? row.status !== "Done" && row.status !== "Canceled" : status === "All" || row.status === status;
 }
 
-function matchesSearch(row: IssueRow, target: ProjectTarget, name: string, search: string) {
-  return !search || `${name} ${issueKey(target, row.id)} ${row.title}`.toLowerCase().includes(search);
+function matchesSearch(row: IssueRow, name: string, search: string) {
+  return !search || `${name} ${row.key} ${row.title}`.toLowerCase().includes(search);
 }
 
 export function issueScopes() {
@@ -52,7 +55,7 @@ function projectRows(project: Project, previous?: IssueRow[]): IssueRow[] {
     const assigned = issueLead(item);
     if (old && old.parentId === parentId && old.title === title && old.priority === priority && old.status === status &&
         old.assigned === assigned && sameOrder(old.labels, labels)) return old;
-    return { id, parentId, title, priority, labels, status, assigned };
+    return { id, key: issueKey(project, id), parentId, title, priority, labels, status, assigned };
   });
   return previous && sameOrder(previous, next) ? previous : next;
 }
@@ -71,7 +74,7 @@ export function createIssueInventory(actions: () => ApplicationActions) {
   const [loading, setLoading] = createSignal(false);
   const [failed, setFailed] = createSignal(false);
   const refreshed = new Map<string, number>();
-  const active = () => view.signedIn && view.issueSidebar.active;
+  const active = () => view.signedIn && (view.issueSidebar.active || view.searchingIssues);
   const groups = createMemo(() => groupSessionProjects(active() ? view.inventorySessions.filter(s => s.cwd && s.cwd.length <= 4096) : [], view.projectOrder));
   const projects = createMemo(() => [...groups().keys()].filter(key =>
     view.issueSidebar.machine === "all" || groups().get(key)!.machineId === view.issueSidebar.machine), [], { equals: sameOrder });
@@ -81,6 +84,27 @@ export function createIssueInventory(actions: () => ApplicationActions) {
     if (key && !keys.includes(key) && projects().includes(key)) keys.push(key);
     return keys;
   }, [], { equals: sameOrder });
+  // Share reads, but never expand the sidebar page or apply its filters to global results.
+  const readTargets = createMemo(() => view.searchingIssues ? [...groups().keys()] : targets(), [], { equals: sameOrder });
+  function search(query: string) {
+    const matches: IssueMatch[] = [];
+    const exact: IssueMatch[] = [];
+    const keyQuery = /^[a-z0-9]{1,8}-\d+$/.test(query) ? query.toUpperCase() : "";
+    const snapshot = rows();
+    for (const [project, group] of groups()) {
+      const items = snapshot.get(project);
+      if (!items) continue;
+      for (let i = items.length - 1; i >= 0; i--) {
+        const row = items[i]!;
+        const results = row.key === keyQuery ? exact : matches;
+        if (results.length >= 100 || !matchesSearch(row, group.label, query)) continue;
+        const detail = [group.label, group.machine || group.machineId, row.status, group.path].join(" · ");
+        results.push({ project, issue: row.id, key: row.key, title: row.title, status: row.status, detail });
+        if (!keyQuery && matches.length === 100) return matches;
+      }
+    }
+    return exact.length ? exact.concat(matches).slice(0, 100) : matches;
+  }
   function receive(key: string, project: Project) {
     const current = rows();
     const prior = current.get(key);
@@ -105,7 +129,7 @@ export function createIssueInventory(actions: () => ApplicationActions) {
       if (!group || !issue) return;
       const parents = new Set<string>();
       for (let parent = issue.parentId; parent; parent = byId.get(parent)?.parentId) parents.add(`${key}:${parent}`);
-      if (!matchesSearch(issue, project, group.label, settings.query.trim().toLowerCase())) setView("issueSidebar", "query", "");
+      if (!matchesSearch(issue, group.label, settings.query.trim().toLowerCase())) setView("issueSidebar", "query", "");
       if (!matchesStatus(issue, settings.status)) setView("issueSidebar", "status", matchesStatus(issue, "Open") ? "Open" : "All");
       if (settings.priority !== "All" && settings.priority !== issue.priority) setView("issueSidebar", "priority", "All");
       if (settings.label && !issue.labels.includes(settings.label)) setView("issueSidebar", "label", "");
@@ -187,18 +211,23 @@ export function createIssueInventory(actions: () => ApplicationActions) {
         view.projectRoute !== `/i/${target.id}`)) setReveal(undefined);
   });
   createEffect(() => {
-    if (!active()) { refreshed.clear(); setRows(new Map()); setLimit(pageSize); setFailed(false); }
+    if (!active()) { refreshed.clear(); setRows(new Map()); setLimit(pageSize); setFailed(false); setLoading(false); }
   });
-  createEffect(on([targets, active, visible, () => view.sidebarExpanded && view.sidebarGroups.sessions, () => view.projectRefresh],
+  createEffect(on([readTargets, active, visible, () => view.searchingIssues || view.sidebarExpanded && view.sidebarGroups.sessions, () => view.projectRefresh],
     ([keys, enabled, shown, expanded, revision]) => {
-      if (!enabled || !shown || !expanded) return;
+      if (!enabled) return;
+      const wanted = new Set(keys);
+      for (const key of refreshed.keys()) if (!wanted.has(key)) refreshed.delete(key);
+      if (!shown || !expanded) {
+        setRows(previous => new Map([...previous].filter(([key]) => wanted.has(key))));
+        return;
+      }
       const controller = new AbortController();
       const { signal } = controller;
       const client = actions().projectRequest;
       const previous = rows();
       const result = new Map<string, IssueRow[]>();
       const pending: string[] = [];
-      for (const key of refreshed.keys()) if (!keys.includes(key)) refreshed.delete(key);
       for (const key of keys) {
         if (refreshed.get(key) === revision && previous.has(key)) {
           result.set(key, previous.get(key)!);
@@ -244,10 +273,10 @@ export function createIssueInventory(actions: () => ApplicationActions) {
     }));
   const labels = createMemo(() => {
     const names = new Set<string>();
-    for (const list of rows().values()) for (const item of list) for (const label of item.labels) names.add(label);
+    for (const key of targets()) for (const item of rows().get(key) ?? []) for (const label of item.labels) names.add(label);
     return [...names].sort();
   });
-  return { groups, targets, rowsFor, labels, loading, failed, changeStatus, created, reveal,
+  return { groups, targets, rowsFor, labels, loading, failed, search, changeStatus, created, reveal,
     more: () => projects().length > limit(), next: () => setLimit(n => n + pageSize) };
 }
 
@@ -263,8 +292,6 @@ export function IssueInventory(props: {
   const filtering = () => !!query() || settings.status !== "Open" || settings.priority !== "All" || !!settings.label;
   const projects = createMemo(mapArray(inventory.targets, key => {
     const rows = inventory.rowsFor(key);
-    const group = inventory.groups().get(key)!;
-    const target = { machineId: group.machineId, cwd: group.path };
     const groupLabel = createMemo(() => inventory.groups().get(key)?.label);
     const tree = createMemo(() => {
       const { status, priority, label, sort } = settings;
@@ -278,7 +305,7 @@ export function IssueInventory(props: {
         byId.set(row.id, row);
         const match = matchesStatus(row, status) &&
           (priority === "All" || row.priority === priority) && (!label || row.labels.includes(label)) &&
-          matchesSearch(row, target, name, search);
+          matchesSearch(row, name, search);
         if (match) matching.add(row.id);
         if (!row.parentId) continue;
         const branch = children.get(row.parentId) ?? { total: 0, done: 0, matches: [] };

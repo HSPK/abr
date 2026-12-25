@@ -115,7 +115,7 @@ for (const id of [MACHINE, OTHER_MACHINE]) {
   const reports = join(root, "reports");
   await mkdir(reports);
   await writeFile(join(reports, "interactive.html"), `<!doctype html><html><head><title>Fixture local report</title>
-<link rel="stylesheet" href="./report.css"></head><body>
+<link rel="stylesheet" href="./report.css"><link rel="stylesheet" href="./print.css" media="print"></head><body>
 <h1>Interactive local report</h1><p id="inline">Waiting</p><p id="external-script">Waiting</p><p id="data">Waiting</p>
 <button id="increment" onclick="document.getElementById('count').textContent=String(++window.count)">Increment</button><span id="count">0</span>
 <p id="isolation"></p><div id="chart">Local chart</div><img id="local-image" src="./pixel.svg">
@@ -125,6 +125,7 @@ document.getElementById('isolation').textContent=window.opener===null?'Separate 
   await writeFile(join(reports, "report.js"), `document.getElementById('external-script').textContent='Local JavaScript ready';
 fetch('./data.json').then(response=>response.json()).then(data=>document.getElementById('data').textContent=data.label);`);
   await writeFile(join(reports, "report.css"), "#chart { color: rgb(12, 34, 56); }");
+  await writeFile(join(reports, "print.css"), "#chart { display: none; }");
   await writeFile(join(reports, "pixel.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><rect width="12" height="12" fill="green"/></svg>');
   await writeFile(join(reports, "data.json"), JSON.stringify({ label: "Local report data" }));
   await writeFile(join(reports, "module.mjs"), "export const message='Module ready';");

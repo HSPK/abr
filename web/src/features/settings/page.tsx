@@ -13,6 +13,7 @@ import { activeDraft } from "../sessions/conversation-drafts.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import "./settings.css";
 import { UpdateRow } from "./update-row.tsx";
+import { HtmlPreviewSettings } from "./html-preview.tsx";
 import { AgentSettingsPanel, type AgentDraft } from "./agent-settings.tsx";
 import { agentNames, SettingsNavigation, type Destination } from "./navigation.tsx";
 
@@ -151,6 +152,7 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
             <input type="checkbox" role="switch" checked={confirmSessionClose()} aria-label="Confirm before closing a session"
               onChange={event => setConfirmSessionClose(event.currentTarget.checked)} />
           </label>
+          <HtmlPreviewSettings />
         </SettingsSection>
 
         <Show when={view.page === "settings"}><LauncherSettings actions={props.actions()} active={active()} /></Show>

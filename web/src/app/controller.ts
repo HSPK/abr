@@ -188,11 +188,11 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
       inbox.refresh();
       inventoryRequest.connected(); projectRequest.cancelPreparation();
       requestSync({ sessions: true, events: true, commands: true });
-      if (state.page === "project" || view.issueSidebar.active) setView("projectRefresh", n => n + 1); },
+      if (state.page === "project" || view.issueSidebar.active || view.searchingIssues) setView("projectRefresh", n => n + 1); },
     onChange: change => {
       if (change.inbox) inbox.refresh();
       if (change.projects) projectRequest.cancelPreparation();
-      if (change.projects && (state.page === "project" || view.issueSidebar.active || view.dialogs["inspector-dialog"])) setView("projectRefresh", n => n + 1);
+      if (change.projects && (state.page === "project" || view.issueSidebar.active || view.searchingIssues || view.dialogs["inspector-dialog"])) setView("projectRefresh", n => n + 1);
       if (change.events) sessionTools.notifyLiveActivity();
       if (change.sessions && inventoryRequest.deferNotification()) change = { ...change, sessions: false };
       if (change.sessions || change.events || change.commands) requestSync(change, change.events || change.sessions && state.online && !isNetworkConstrained() ? 0 : undefined);

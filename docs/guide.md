@@ -548,6 +548,10 @@ Browse ZIP, TAR, TAR.GZ, GZ and 7z archives without extracting files to disk. ZI
 
 Text previews show a bounded window. JSON trees can load complete documents up to 2 MiB. Tables show up to 5,000 rows, 100 columns and 100,000 cells. Office files, notebooks and RDS inputs are limited to 16 MiB; Office parts and RDS data to 32 MiB unpacked. RDS parsing supports up to a million cells. Archives and images have a 32 MiB input limit. PDF previews support up to 128 MiB and 5,000 pages. PDF search requires a text layer.
 
+HTML previews are static by default. For trusted reports, turn on **Settings → General → Interactive HTML previews** in this browser. Scripts run in a separate sandbox without access to erga's page or cookies. Local scripts, styles, images, fonts and `fetch()` reads of JSON, GeoJSON, CSV and TSV must stay in the report folder or its subfolders. Interactive HTML is limited to 8 MiB, with up to eight local assets (512 KiB each, 2 MiB total).
+
+Leave **Trusted HTTPS origins** empty for local resources only. To allow external scripts, styles, images or data, list exact origins separated by commas, for example `https://cdn.example.org, https://data.example.org`. Those sites can receive data from the report. Remote data requests still require the site to allow cross-origin reads. Turning interactive previews off restores static rendering.
+
 In the web UI, right-click a file in the explorer, the session's changed-files list, or an open file tab and choose **Download**. This saves the original file, even when its preview is truncated.
 
 ```sh

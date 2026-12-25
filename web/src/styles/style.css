@@ -328,6 +328,7 @@ svg.copilot-avatar-icon.model-brand-icon { width: 18px; height: 18px; display: b
 .markdown ul, .markdown ol { padding-left: 22px; }
 .markdown li + li { margin-top: 3px; }
 .markdown a { text-decoration: underline; text-underline-offset: 2px; }
+.markdown a.local-report-link { color: light-dark(var(--accent-hover), #999efa); cursor: pointer; }
 .markdown .message-citation { display: inline-block; margin-inline: 2px; padding: 0 3px; border-radius: var(--radius); background: var(--surface); font-size: var(--text-meta); vertical-align: super; line-height: var(--leading-control); text-decoration: none; }
 .markdown .message-citation:focus-visible { background: var(--hover); color: var(--text); }
 .message-citations { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); font-size: var(--text-meta); color: var(--muted); }
