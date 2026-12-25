@@ -5,6 +5,7 @@ import { inventoryScrollEdges, toggleInventorySection } from "../components/inve
 import { openDialog, setView, view, type SidebarGroup } from "./state.ts";
 import type { ApplicationActions } from "./contracts.ts";
 import { updateAvailable } from "../features/settings/updates.ts";
+import { chainNavigationScroll } from "./navigation-scroll.ts";
 
 export function NavigationGroup(props: { name: SidebarGroup; label: string; children: JSX.Element; compose?(): void }) {
   const expanded = () => view.sidebarGroups[props.name];
@@ -49,12 +50,23 @@ export function SidebarToggle(props: {
 export function Navigation(props: { actions: () => ApplicationActions; children: JSX.Element }) {
   let navigation!: HTMLElement;
   onMount(() => {
-    // A list at its boundary must still let the user reveal its clipped group heading.
+    const projects = navigation.querySelector("#sessions-group")!.parentElement!;
+    const clipped = new Set<Element>();
+    let disconnect: (() => void) | undefined;
     const visibility = new IntersectionObserver(entries => {
-      for (const entry of entries) entry.target.toggleAttribute("data-clipped", entry.intersectionRatio < 1);
+      for (const { target, intersectionRatio } of entries) {
+        if (intersectionRatio < 1) clipped.add(target);
+        else clipped.delete(target);
+        if (target !== projects) target.toggleAttribute("data-chain", clipped.has(target));
+      }
+      // Projects can reveal any clipped group. Changing which group is clipped
+      // must not invalidate styles for every project and session on each crossing.
+      projects.toggleAttribute("data-chain", clipped.size > 0);
+      if (clipped.size) disconnect ??= chainNavigationScroll(navigation);
+      else { disconnect?.(); disconnect = undefined; }
     }, { root: navigation, threshold: 1 });
     for (const group of navigation.children) visibility.observe(group);
-    onCleanup(() => visibility.disconnect());
+    onCleanup(() => { visibility.disconnect(); disconnect?.(); });
   });
   return <>
     <div id="navigation-rail" class="panel-header sidebar-brand">

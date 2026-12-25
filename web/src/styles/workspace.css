@@ -163,9 +163,7 @@
 }
 .group-body .session-browser, .group-body .registry-scroll { flex: 1 1 auto; }
 .group-body .registry-scroll { padding-block: 0; }
-/* At the end of Projects, keep scrolling into the groups below even when Projects itself fits. */
-.navigation-group[data-clipped] .registry-scroll,
-.workspace-navigation:has(> .navigation-group[data-clipped]) .session-browser > :is(.registry-scroll, .active-filters) {
+.navigation-group[data-chain] :is(.registry-scroll, .active-filters) {
   overscroll-behavior-y: auto;
 }
 .group-body .registry-scroll > .empty-state { min-height: 76px; padding: 8px; }

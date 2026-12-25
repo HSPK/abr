@@ -112,6 +112,67 @@ for (const input of ["wheel", "touch"]) test(`${input} over filtered sessions re
   expect(await page.evaluate(() => scrollY)).toBe(0);
 });
 
+for (const input of ["wheel", "trackpad", "touch"]) test.describe(`continuous ${input}`, () => {
+  const phone = input === "touch";
+  test.use({ isMobile: phone, hasTouch: phone, viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 720 } });
+
+  test("one gesture crosses the Projects boundary in either direction", async ({ page, context, request }) => {
+    const reset = await request.post(`${CONTROL_URL}/reset`, {
+      headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { manySessions: 60, projectGroups: 4, smoothHistory: 60 },
+    });
+    expect(reset.ok()).toBe(true);
+    await page.goto("/");
+    await page.locator("#token").fill(TEST_TOKEN);
+    await page.locator("#connect").click();
+    await expandSessionProjects(page);
+    await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+    const chat = page.locator("#events");
+    await expect.poll(() => chat.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+    if (phone) await page.locator("#conversation-nav-toggle").tap();
+    await page.locator("#machines-tab").click();
+    const nav = page.locator("#workspace-tabs");
+    const list = page.locator("#session-browser .registry-scroll");
+    await expect(nav.locator("[data-folding]")).toHaveCount(0);
+    await expect(list).toHaveCSS("overscroll-behavior-y", "auto");
+    const chatTop = await chat.evaluate(el => el.scrollTop);
+    const extent = el => el.scrollHeight - el.clientHeight;
+    const outer = await nav.evaluate(extent), inner = await list.evaluate(extent);
+    expect(outer).toBeGreaterThan(17);
+    expect(inner).toBeGreaterThan(120);
+    for (const direction of [1, -1]) {
+      const down = direction > 0;
+      const start = [down ? inner - 120 : 120, down ? 0 : outer];
+      expect(await list.evaluate(async (el, [top, offset]) => {
+        const nav = el.closest("#workspace-tabs");
+        el.scrollTop = top;
+        nav.scrollTop = offset;
+        await new Promise(requestAnimationFrame);
+        return [el.scrollTop, nav.scrollTop];
+      }, start)).toEqual(start);
+      const box = await list.boundingBox();
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      if (phone) await swipe(context, page, list, -326 * direction);
+      else if (input === "trackpad") {
+        const cdp = await context.newCDPSession(page);
+        try {
+          await cdp.send("Input.synthesizeScrollGesture", {
+            x, y, yDistance: -540 * direction, speed: 1100, gestureSourceType: "mouse", preventFling: true,
+          });
+        } finally { await cdp.detach(); }
+      } else {
+        await page.mouse.move(x, y);
+        await page.mouse.wheel(0, 137 * direction);
+      }
+      await expect(list).toHaveJSProperty("scrollTop", down ? inner : 0);
+      // A short wheel tick transfers only its 17px remainder, not the whole delta.
+      const transfer = input === "wheel" ? 17 : outer;
+      await expect(nav).toHaveJSProperty("scrollTop", down ? transfer : outer - transfer);
+      await expect(chat).toHaveJSProperty("scrollTop", chatTop);
+      expect(await page.evaluate(() => scrollY)).toBe(0);
+    }
+  });
+});
+
 for (const input of ["wheel", "touch"]) test(`${input} over the first project can reveal the clipped Projects toolbar`, async ({ page, context, request }) => {
   await page.setViewportSize({ width: input === "wheel" ? 1280 : 390, height: 776 });
   const response = await request.post(`${CONTROL_URL}/reset`, {

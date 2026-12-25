@@ -62,15 +62,25 @@ for (const width of [1440, 390]) {
   });
 }
 
-test("main tool rows hover without a fill and scale their text to the timeline", async ({ page, request }) => {
+test("main tool icons and labels change color together on hover without an underline or fill", async ({ page, request }) => {
   await start(page, request, { denseTools: 2, toolTail: true });
   async function checkRows(log, labelSize, progressSize) {
     const group = log.locator(".tool-toggle");
     async function checkRow(row) {
+      const label = row.locator(".tool-name");
+      const icon = row.locator(".activity-marker svg");
+      const normal = await label.evaluate(el => getComputedStyle(el).color);
+      const text = await page.locator("body").evaluate(el => getComputedStyle(el).color);
+      expect(normal).not.toBe(text);
       await row.hover();
-      await expect(row.locator(".tool-name")).toHaveCSS("text-decoration-line", "underline");
-      await expect(row.locator(".tool-name")).toHaveCSS("font-size", labelSize);
+      await expect(label).toHaveCSS("color", text);
+      await expect(icon).toHaveCSS("stroke", text);
+      await expect(label).toHaveCSS("text-decoration-line", "none");
+      await expect(label).toHaveCSS("font-size", labelSize);
       await expect(row).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await page.mouse.move(0, 0);
+      await expect(label).toHaveCSS("color", normal);
+      await expect(icon).toHaveCSS("stroke", normal);
     }
     await expect(log.locator(".running-elapsed")).toHaveCSS("font-size", progressSize);
     await checkRow(group);

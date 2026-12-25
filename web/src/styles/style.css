@@ -532,7 +532,9 @@ svg.copilot-avatar-icon.model-brand-icon { width: 18px; height: 18px; display: b
   .markdown .message-citation:hover, .copy-button:hover { background: var(--hover); color: var(--text); }
   .history-source-notice .button:hover { background: var(--hover); }
   .slash-option:hover { background: var(--surface); }
-  .activity-action:hover .tool-name, .subagent-row-button:hover .subagent-name { text-decoration: underline; text-decoration-color: var(--muted); text-underline-offset: 3px; }
+  button.activity-action :is(.activity-marker, .tool-name) { color: inherit; transition: color var(--motion-hover) var(--ease-out); }
+  button.activity-action:is(:hover, :focus-visible) :is(.activity-marker, .tool-name) { color: var(--text); }
+  summary.activity-action:hover .tool-name, .subagent-row-button:hover .subagent-name { text-decoration: underline; text-decoration-color: var(--muted); text-underline-offset: 3px; }
 }
 .skip-link { position: fixed; top: -100px; left: 12px; z-index: 100; background: var(--text); color: var(--bg); border-radius: var(--radius); padding: 7px 10px; }
 .skip-link:focus { top: 7px; }

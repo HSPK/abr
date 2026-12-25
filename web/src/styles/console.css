@@ -138,7 +138,7 @@
   --input-padding: 18px;
   --reading-edge: calc(var(--input-padding) + 1px);
 }
-#events .activity-action:not(:focus-visible, [aria-expanded="true"], .compact-notice[open] > summary) .tool-name { color: inherit; }
+:where(#events) .activity-action:not(:where(:focus-visible, [aria-expanded="true"], .compact-notice[open] > summary)) .tool-name { color: inherit; }
 :root[data-compact="false"] #events {
   --message-edge: var(--reading-edge);
   --message-inset-end: 24px;
