@@ -1850,7 +1850,7 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await page.screenshot({ path: info.outputPath("activity-markdown.png"), fullPage: true, animations: "disabled" });
   });
 
-  test("issue activity toggles chronological order without changing the draft or stored history", async ({ page, request }, info) => {
+  test("issue activity shares sort order across issues and reloads without changing drafts or history", async ({ page, request }, info) => {
     const data = await (await request.get(projectUrl, { headers })).json();
     const activity = [
       { kind: "change", text: "First change", at: "2026-01-01T10:00:01Z" },
@@ -1859,7 +1859,8 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     ];
     const issue = { id: 1, title: "Sort notes", status: "Todo", priority: "None", description: "",
       sessionIds: [], relations: [], labels: [], activity };
-    data.plan = { nextIssue: 2, milestones: [], issues: [issue], resources: [], updates: [] };
+    const other = { ...issue, id: 2, title: "Other notes", activity: activity.slice(0, 2) };
+    data.plan = { nextIssue: 3, milestones: [], issues: [issue, other], resources: [], updates: [] };
     expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
     const project = await openProject(page);
     const activate = locator => phone ? locator.tap() : locator.click();
@@ -1884,7 +1885,26 @@ for (const width of [1440, 320]) test.describe(`project overview at ${width}px`,
     await expect(input).toHaveText("");
     await expect(rows.first().locator("strong")).toHaveText("Latest");
     await page.screenshot({ path: info.outputPath("activity-newest.png"), fullPage: true, animations: "disabled" });
+    const original = page.url();
+    await issueAction(page, "Back to issues");
+    await activate(project.getByRole("button", { name: "Open issue Other notes" }));
+    await expect(sort).toHaveAttribute("aria-pressed", "true");
+    await expect(rows.first()).toContainText("Second change");
+    await page.reload();
+    await expect(sort).toHaveAttribute("aria-pressed", "true");
+    await expect(rows.first()).toContainText("Second change");
+    const tab = phone ? undefined : await page.context().newPage();
+    if (tab) {
+      await tab.goto(original);
+      await expect(tab.locator("#issue-entries > li").first()).toContainText("Latest");
+    }
     if (phone) await sort.tap(); else await sort.press("Space");
+    await expect(rows.first()).toContainText("First change");
+    if (tab) {
+      await expect(tab.locator("#issue-entries > li").first()).toContainText("Earlier");
+      await tab.close();
+    }
+    await page.goto(original);
     await expect(sort).toHaveAttribute("aria-pressed", "false");
     await expect(rows.last().locator("strong")).toHaveText("Latest");
     const saved = await (await request.get(projectUrl, { headers })).json();

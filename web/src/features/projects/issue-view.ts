@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createSignal, onCleanup } from "solid-js";
 import { z } from "zod";
 import { effectiveMilestone, issuePriorities, issueStatuses, type ProjectIssue, type ProjectMilestone } from "../../../../src/protocol/projects.ts";
 import { shortId } from "../../shared/short-id.ts";
@@ -34,6 +34,34 @@ export function issuePreferences(projectId: string) {
     catch { /* Storage can be disabled; keep the in-memory view. */ }
   }
   return { display, change };
+}
+
+const activityOrderKey = "erga.issue-activity.newest-first.v1";
+const [newestFirst, setNewestFirst] = createSignal(false);
+const [orderUnsaved, setOrderUnsaved] = createSignal(false);
+
+export function issueActivityOrder() {
+  function restore() {
+    try {
+      setNewestFirst(localStorage.getItem(activityOrderKey) === "true");
+      setOrderUnsaved(false);
+    } catch { /* Keep the tab's current order when storage is unavailable. */ }
+  }
+  if (!orderUnsaved()) restore();
+  function sync(event: StorageEvent) {
+    if (event.key === activityOrderKey || event.key === null) restore();
+  }
+  window.addEventListener("storage", sync);
+  onCleanup(() => window.removeEventListener("storage", sync));
+
+  function toggle() {
+    const next = setNewestFirst(value => !value);
+    try {
+      localStorage.setItem(activityOrderKey, String(next));
+      setOrderUnsaved(false);
+    } catch { setOrderUnsaved(true); }
+  }
+  return { newestFirst, toggle, orderUnsaved };
 }
 
 // Comments and subsequent property edits must not make a completed issue look newly finished.

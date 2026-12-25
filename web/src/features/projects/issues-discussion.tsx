@@ -13,6 +13,7 @@ import { stabilizeMenuPointer } from "../../shared/menu-pointer.ts";
 import { textHint } from "../../shared/text-hint.ts";
 import { FormattedBody, renderProjectMarkdown } from "./document-editor.tsx";
 import { issueTask } from "./issue-launch.ts";
+import { issueActivityOrder } from "./issue-view.ts";
 import { recordActivity, updateIssue } from "./issues-model.ts";
 import type { PlanningProps } from "./plan.ts";
 
@@ -179,7 +180,7 @@ export function IssueDiscussion(props: {
 }) {
   const p = props.planning;
   const [posting, setPosting] = createSignal(false);
-  const [newestFirst, setNewestFirst] = createSignal(false);
+  const { newestFirst, toggle, orderUnsaved } = issueActivityOrder();
   const history = createMemo(() => [...props.issue.activity].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)));
   // Saves return fresh objects. Keep the unchanged prefix, including its time
   // groups, so appends don't invalidate a list/index subscription on every row.
@@ -230,8 +231,9 @@ export function IssueDiscussion(props: {
       </Show>
       <Button class="button chip icon-button" aria-label="Newest activity first" aria-pressed={newestFirst()}
         aria-controls="issue-entries"
-        onClick={() => setNewestFirst(value => !value)}><Icon name="sort-groups" /></Button>
+        onClick={toggle}><Icon name="sort-groups" /></Button>
     </header>
+    <Show when={orderUnsaved()}><p class="project-problem" role="alert">Could not save activity order. It applies to this tab only.</p></Show>
     <ol id="issue-entries" hidden={!entries().length}>
       <For each={displayed()}>{({ kind, text, at, showTime }) =>
         <li data-kind={kind}>
