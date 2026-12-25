@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocketServer, WebSocket } from "ws";
 import { initialize, setToolDetailCapture } from "../../dist/shared/config.js";
-import { AbrClient } from "../../dist/client.js";
+import { ErgaClient } from "../../dist/client.js";
 import { startDaemon } from "../../dist/daemon.js";
 import { extensionStatus, installExtension, removeExtension } from "../../dist/sessions/extension.js";
 import { wireSchema, type Command, type WireMessage } from "../../dist/protocol.js";
@@ -2832,7 +2832,7 @@ test("official runtime interoperates with the actual daemon and client using a f
     else process.env.COPILOT_HOME = previousCopilotHome;
     await rm(home, { recursive: true, force: true });
   });
-  const client = new AbrClient(`http://127.0.0.1:${address.port}`, config.daemon.token);
+  const client = new ErgaClient(`http://127.0.0.1:${address.port}`, config.daemon.token);
   async function nativeEmit(type: string, data: Record<string, unknown>, agentId?: string): Promise<void> {
     const event = session.emit(type, data, agentId);
     await appendFile(nativePath, JSON.stringify(event) + "\n");

@@ -145,10 +145,10 @@ for (const width of [1440, 390, 320]) {
     await page.screenshot({ path: info.outputPath("sign-in.png"), fullPage: true });
     await expect(page.locator("#auth-screen h1")).not.toBeInViewport();
     await expect(page.locator("#token-help")).toHaveCount(0);
-    const icon = await page.request.get("/assets/abr.svg");
+    const icon = await page.request.get("/assets/erga.svg");
     expect(icon.ok()).toBe(true);
     expect(icon.headers()["content-type"]).toContain("image/svg+xml");
-    await expect(page.locator('link[rel="icon"][type="image/png"]')).toHaveAttribute("href", "/assets/abr-favicon.png");
+    await expect(page.locator('link[rel="icon"][type="image/png"]')).toHaveAttribute("href", "/assets/erga-favicon.png");
     const token = page.getByLabel("Server access token", { exact: true });
     const entry = page.locator(".auth-entry");
     const before = await entry.boundingBox();

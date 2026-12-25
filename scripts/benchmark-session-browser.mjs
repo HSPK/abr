@@ -9,9 +9,9 @@ import { startDaemon } from "../dist/daemon.js";
 import { startServer } from "../dist/server.js";
 import { machineId, profiles, record, seed, summary } from "./session-workload.mjs";
 
-const samples = +(process.env.ABR_BENCH_SAMPLES ?? 5);
-if (!Number.isSafeInteger(samples) || samples < 1) throw new Error("Invalid ABR_BENCH_SAMPLES");
-const home = await mkdtemp(join(tmpdir(), "abr-session-browser-"));
+const samples = +(process.env.ERGA_BENCH_SAMPLES ?? process.env.ABR_BENCH_SAMPLES ?? 5);
+if (!Number.isSafeInteger(samples) || samples < 1) throw new Error("Invalid ERGA_BENCH_SAMPLES");
+const home = await mkdtemp(join(tmpdir(), "erga-session-browser-"));
 process.env.COPILOT_HOME = home;
 const token = randomUUID(), origin = server => `http://127.0.0.1:${server.address().port}`;
 const serviceOptions = { token, port: 0, host: "127.0.0.1" };

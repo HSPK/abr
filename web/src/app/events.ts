@@ -251,7 +251,7 @@ export function bindEvents(context: EventContext) {
     const touchIcon = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
     if (touchIcon) {
       touchIcon.sizes.value = dark ? "180x180" : "512x512";
-      touchIcon.href = dark ? "/assets/abr-app-180.png?dark" : "/assets/abr-app-512.png";
+      touchIcon.href = dark ? "/assets/erga-app-180.png?dark" : "/assets/erga-app-512.png";
     }
   }
   function applyTheme(theme?: "light" | "dark") {

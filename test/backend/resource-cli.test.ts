@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { initialize } from "../../dist/shared/config.js";
-import { AbrClient } from "../../dist/client.js";
+import { ErgaClient } from "../../dist/client.js";
 import { commandSchema, sessionAnnotationsSchema, type Session, type SessionAnnotations, type Command } from "../../dist/protocol.js";
 import { workspaceQuerySchema, type WorkspaceQuery, type WorkspaceReply, type SessionLaunchSettings } from "../../dist/protocol/machine-workspace-protocol.js";
 import { teamsControlSchema, type TeamsStatus } from "../../dist/protocol/teams-protocol.js";
@@ -184,7 +184,7 @@ async function fixture(context: TestContext, projectAlias?: string) {
   })).stdout;
   const tokenFile = join(home, "token");
   await writeFile(tokenFile, config.server.token, { mode: 0o600 });
-  return { home, cli, client: new AbrClient(`http://127.0.0.1:${address.port}`, config.server.token),
+  return { home, cli, client: new ErgaClient(`http://127.0.0.1:${address.port}`, config.server.token),
     session, sessions, machines, machineId, queries, paths, commands, fingerprint, requestId, accountId, content,
     tokenFile, reloads,
     fail: (mode: typeof failure) => { failure = mode; } };
@@ -485,7 +485,7 @@ test("Teams control uses exact session generation, selected account and connecti
   await assert.rejects(f.cli("conn", "teams", "connect", f.session.nativeSessionId, "--account", "bad"), /Invalid/);
 });
 
-test("AbrClient rejects cross-bound mutation responses without retrying", async context => {
+test("ErgaClient rejects cross-bound mutation responses without retrying", async context => {
   const f = await fixture(context);
   let posts = 0;
   context.mock.method(globalThis, "fetch", async (_input: unknown, init?: RequestInit) => {

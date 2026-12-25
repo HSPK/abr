@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import solid from "vite-plugin-solid";
 import manifest from "./package.json" with { type: "json" };
 
-const backend = process.env.ABR_DEV_SERVER ?? "http://127.0.0.1:7789";
+const backend = process.env.ERGA_DEV_SERVER ?? process.env.ABR_DEV_SERVER ?? "http://127.0.0.1:7789";
 const buildTime = new Date();
 function gitVersion() {
   const git = (...args: string[]) => execFileSync("git", args, {
@@ -23,7 +23,7 @@ function gitVersion() {
 export default defineConfig({
   root: "web",
   define: {
-    __ABR_WEB_BUILD__: JSON.stringify({ version: manifest.version, git: gitVersion(), builtAt: buildTime.toISOString() }),
+    __ERGA_WEB_BUILD__: JSON.stringify({ version: manifest.version, git: gitVersion(), builtAt: buildTime.toISOString() }),
   },
   experimental: {
     // Already-installed workers cache the exact URL; a fresh HTML navigation must select the new bundle immediately.
@@ -35,7 +35,7 @@ export default defineConfig({
   plugins: [
     solid({ hot: false }),
     {
-      name: "abr-preserve-manifest-href",
+      name: "erga-preserve-manifest-href",
       transformIndexHtml(html) {
         return html.replace(/(<link\b[^>]*\brel=["']manifest["'][^>]*\bhref=["'])[^"']+(["'])/i, "$1/manifest.webmanifest$2");
       },

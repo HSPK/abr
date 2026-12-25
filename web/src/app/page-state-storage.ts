@@ -176,7 +176,7 @@ export class PageStateStorage<T extends { scope: string; drafts?: SavedPageState
   private report(message: string) {
     if (this.failure !== message) {
       this.failure = message;
-      console.warn(`[abr page state] ${message}`);
+      console.warn(`[erga page state] ${message}`);
       this.notify(message);
     }
   }

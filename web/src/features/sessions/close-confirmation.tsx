@@ -35,7 +35,7 @@ export function SessionCloseDialog() {
     try { setAsk(localStorage.getItem(key) !== "false"); }
     catch (error) {
       if (!(error instanceof DOMException)) throw error;
-      console.warn("[abr] Browser storage unavailable; session closes require confirmation.");
+      console.warn("[erga] Browser storage unavailable; session closes require confirmation.");
     }
     const sync = (event: StorageEvent) => {
       if (event.storageArea === localStorage && (event.key === key || event.key === null)) {

@@ -2,7 +2,7 @@ import { chromium } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
 
 const assets = new URL("../web/assets/", import.meta.url);
-const source = await readFile(new URL("abr.svg", assets), "utf8");
+const source = await readFile(new URL("erga.svg", assets), "utf8");
 const monochrome = source.replace(/\s*<style>[\s\S]*?<\/style>/, "").replace("<path ", '<path stroke="#000" ');
 const raster = monochrome.replace('fill="none">', 'fill="none"><rect width="32" height="32" rx="6" fill="#ededed"/>')
   .replace('stroke="#000"', 'stroke="#171717"');
@@ -16,7 +16,7 @@ try {
     await page.setContent(`<style>html,body{margin:0}svg{display:block;width:${size}px;height:${size}px}</style>${raster}`);
     images.push(await page.locator("svg").screenshot({ omitBackground: true }));
   }
-  await writeFile(new URL("abr-favicon.png", assets), images[1]);
+  await writeFile(new URL("erga-favicon.png", assets), images[1]);
   const header = Buffer.alloc(6 + images.length * 16);
   header.writeUInt16LE(1, 2);
   header.writeUInt16LE(images.length, 4);
@@ -31,12 +31,12 @@ try {
     offset += images[index].length;
   }
   await writeFile(new URL("favicon.ico", assets), Buffer.concat([header, ...images]));
-  await writeFile(new URL("abr-pinned.svg", assets), monochrome);
+  await writeFile(new URL("erga-pinned.svg", assets), monochrome);
   for (const size of [180, 192, 512]) {
     await page.setViewportSize({ width: size, height: size });
     const touch = size === 180;
     await page.setContent(`<style>html,body{margin:0}svg{display:block;width:${size}px;height:${size}px}</style>${touch ? darkTouchIcon : raster}`);
-    await writeFile(new URL(`abr-app-${size}.png`, assets), await page.locator("svg").screenshot({ omitBackground: !touch }));
+    await writeFile(new URL(`erga-app-${size}.png`, assets), await page.locator("svg").screenshot({ omitBackground: !touch }));
   }
 } finally {
   await browser.close();

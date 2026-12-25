@@ -5,9 +5,9 @@ import { NativeHistoryReader } from "../dist/history/native-history.js";
 import { NativeEventMapper } from "../dist/history/native-events.js";
 import { profiles, record, seed, summary } from "./session-workload.mjs";
 
-const samples = +(process.env.ABR_BENCH_SAMPLES ?? 5);
-if (!Number.isSafeInteger(samples) || samples < 1) throw new Error("Invalid ABR_BENCH_SAMPLES");
-const home = await mkdtemp(join(tmpdir(), "abr-session-load-"));
+const samples = +(process.env.ERGA_BENCH_SAMPLES ?? process.env.ABR_BENCH_SAMPLES ?? 5);
+if (!Number.isSafeInteger(samples) || samples < 1) throw new Error("Invalid ERGA_BENCH_SAMPLES");
+const home = await mkdtemp(join(tmpdir(), "erga-session-load-"));
 // Instrument the isolated benchmark process, never daemon I/O or production requests.
 const probe = await open(new URL(import.meta.url), "r"), proto = Object.getPrototypeOf(probe);
 await probe.close();

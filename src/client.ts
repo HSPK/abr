@@ -34,7 +34,7 @@ class ClientHttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-export class AbrClient {
+export class ErgaClient {
   readonly url: string;
   constructor(url: string, private readonly token: string) {
     websocketUrl(url, "/");
@@ -327,6 +327,9 @@ export class AbrClient {
     })) {
       throw new Error(`Batch response binding mismatch; outcome unconfirmed. No automatic retry. Query command IDs: ${query.targets.map(target => target.commandId).join(", ")}.`);
     }
+
     return reply;
   }
 }
+
+export { ErgaClient as AbrClient };

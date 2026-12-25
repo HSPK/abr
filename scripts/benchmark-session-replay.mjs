@@ -10,12 +10,12 @@ import { startDaemon } from "../dist/daemon.js";
 import { startServer } from "../dist/server.js";
 import { machineId, summary, timestamp } from "./session-workload.mjs";
 
-const source = process.argv[2], samples = Number(process.env.ABR_BENCH_SAMPLES ?? 5);
+const source = process.argv[2], samples = Number(process.env.ERGA_BENCH_SAMPLES ?? process.env.ABR_BENCH_SAMPLES ?? 5);
 if (!source || !Number.isSafeInteger(samples) || samples < 1) {
   throw new Error("Usage: node scripts/benchmark-session-replay.mjs /path/to/events.jsonl");
 }
 process.umask(0o077);
-const home = await mkdtemp(join(tmpdir(), "abr-replay-")), snapshot = join(home, "snapshot");
+const home = await mkdtemp(join(tmpdir(), "erga-replay-")), snapshot = join(home, "snapshot");
 const token = randomUUID(), options = { token, port: 0, host: "127.0.0.1" };
 const measurements = [];
 let server, daemon, browser;

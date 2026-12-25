@@ -8,12 +8,12 @@ import { BridgeStore } from "../dist/storage/store.js";
 const eventCount = numberArg("--events", 100000);
 const samples = numberArg("--samples", 80);
 const warmup = numberArg("--warmup", 10);
-const outputDir = process.env.ABR_BENCHMARK_DIR ?? "benchmark-results";
+const outputDir = process.env.ERGA_BENCHMARK_DIR ?? process.env.ABR_BENCHMARK_DIR ?? "benchmark-results";
 const chunkSize = numberArg("--chunk-size", eventCount);
 const sessionId = "benchmark-session";
 const generation = "g";
 const startedAt = new Date().toISOString();
-const tempDir = await mkdtemp(join(tmpdir(), "abr-event-benchmark-"));
+const tempDir = await mkdtemp(join(tmpdir(), "erga-event-benchmark-"));
 const dbPath = join(tempDir, "server.sqlite");
 
 const store = new BridgeStore(dbPath);

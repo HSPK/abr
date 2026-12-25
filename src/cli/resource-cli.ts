@@ -1,9 +1,9 @@
 import type { Command } from "commander";
-import type { AbrClient } from "../client.js";
+import type { ErgaClient } from "../client.js";
 import { printFields, printJson } from "./cli-output.js";
 
 export interface ClientOptions { server?: string; local?: boolean; tokenFile?: string; json?: boolean }
-export type ClientFactory = (options: ClientOptions) => Promise<AbrClient>;
+export type ClientFactory = (options: ClientOptions) => Promise<ErgaClient>;
 
 export function connectionOptions(command: Command) {
   return command.option("--server <url>", "Server origin").option("--local", "Use local daemon")
@@ -29,7 +29,7 @@ export function display(title: string, value: unknown, json = false) {
   printFields(title, fields);
 }
 
-export async function selectMachine(client: Pick<AbrClient, "inventory">, target: string) {
+export async function selectMachine(client: Pick<ErgaClient, "inventory">, target: string) {
   if (!target.trim()) throw new Error("Machine ID must not be empty");
   const { machines } = await client.inventory();
   const exact = machines.find(machine => machine.id === target);

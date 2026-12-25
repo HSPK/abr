@@ -1,5 +1,5 @@
 # Include inside nginx's http block. Replace the domain and certificate paths.
-map $http_upgrade $abr_connection_upgrade {
+map $http_upgrade $erga_connection_upgrade {
     default upgrade;
     '' close;
 }
@@ -24,7 +24,7 @@ server {
         proxy_set_header Host $http_host;
         proxy_set_header Origin $http_origin;
         proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $abr_connection_upgrade;
+        proxy_set_header Connection $erga_connection_upgrade;
         proxy_read_timeout 90s;
         proxy_send_timeout 90s;
         proxy_buffering off;

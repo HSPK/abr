@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
 import { startServer } from "../../dist/server.js";
-import { AbrClient } from "../../dist/client.js";
+import { ErgaClient } from "../../dist/client.js";
 
 function session(id = "pane", adapter: "tmux" | "herdr" | "process" | "extension" = "tmux"): Session {
   return {
@@ -35,7 +35,7 @@ test("disabled capture keeps HTTP and legacy wire compatibility without inspecti
   daemon.send(JSON.stringify({ type: "snapshot", machineId: target.machineId, sessions: [target], receiptAcknowledgements: true }));
   const [registration] = await registered;
   assert.equal(wireSchema.parse(JSON.parse(registration.toString())).type, "result-ack");
-  const client = new AbrClient(base, token);
+  const client = new ErgaClient(base, token);
   for (const adapter of ["tmux", "herdr", "process", "extension"] as const) {
     await assert.rejects(client.terminal(session("pane", adapter)), /Terminal sessions are no longer supported/);
   }

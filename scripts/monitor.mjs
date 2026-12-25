@@ -1,9 +1,8 @@
 import { spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
-import { record } from "./report.mjs";
+import { readProgress, record } from "./report.mjs";
 
-const state = JSON.parse(await readFile(new URL("../.abr-progress.json", import.meta.url), "utf8"));
+const state = await readProgress();
 const deadline = Date.parse(state.end);
 if (!Number.isFinite(deadline)) throw new Error("The report observation deadline is invalid");
 const run = (args) => new Promise((resolve) => {

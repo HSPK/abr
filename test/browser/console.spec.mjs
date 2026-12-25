@@ -252,9 +252,9 @@ test("navigation, composer and prose share Inter and Chinese fallbacks while cod
   await login(page);
   await select(page);
   const family = await page.locator("html").evaluate(el => getComputedStyle(el).fontFamily);
-  expect(family).toMatch(/^"Inter Variable", .*system-ui, .*"ABR Han", sans-serif$/);
+  expect(family).toMatch(/^"Inter Variable", .*system-ui, .*"Erga Han", sans-serif$/);
   const chinese = await page.evaluate(async () => {
-    const face = async weight => (await document.fonts.load(`${weight} 15px "ABR Han"`, "项目，进度"))[0];
+    const face = async weight => (await document.fonts.load(`${weight} 15px "Erga Han"`, "项目，进度"))[0];
     const regular = await face(450), button = await face(500), title = await face(600);
     return { loaded: regular?.status === "loaded" && title?.status === "loaded",
       sameButton: button === regular, distinctTitle: title !== regular };

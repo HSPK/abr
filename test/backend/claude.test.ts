@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { startDaemon } from "../../dist/daemon.js";
 import { startServer } from "../../dist/server.js";
-import { AbrClient } from "../../dist/client.js";
+import { ErgaClient } from "../../dist/client.js";
 import { sessionKey, type Command } from "../../dist/protocol.js";
 import { ClaudeDelivery } from "../../dist/claude/delivery.js";
 import { receiptDeadline } from "../../dist/sessions/commands.js";
@@ -204,7 +204,7 @@ test("Claude Mod → daemon → server: exact delivery, bounded native sync and 
   process.env.ERGA_CLAUDE_OFFLINE = "1";
   process.env.CLAUDE_CONFIG_DIR = home;
   const server = await startServer({ ...options, home });
-  const client = new AbrClient(url(server.server), options.token);
+  const client = new ErgaClient(url(server.server), options.token);
   const daemon = await startDaemon({ ...options, home, machineId, claude: true, upstream: { url: url(server.server), token: options.token } });
   context.after(async () => {
     await daemon.close();

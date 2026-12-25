@@ -190,7 +190,7 @@ test("legacy collapse-only snapshots restore without warning and use the new col
   await page.locator("#message").fill("Keep legacy draft");
   await expect.poll(() => page.evaluate(key => sessionStorage.getItem(key), key)).toContain("Keep legacy draft");
   const warnings = [];
-  page.on("console", message => { if (message.text().startsWith("[abr page state]")) warnings.push(message.text()); });
+  page.on("console", message => { if (message.text().startsWith("[erga page state]")) warnings.push(message.text()); });
   await page.addInitScript(key => {
     const value = JSON.parse(sessionStorage.getItem(key));
     delete value.expandedProjects;
@@ -209,7 +209,7 @@ for (const width of [1440, 390]) test(`mobile rubber-band offsets preserve a sma
   await page.locator("#message").fill("Small draft survives mobile overscroll");
   await expect.poll(() => page.evaluate(key => sessionStorage.getItem(key), key)).toContain("Small draft survives");
   const warnings = [];
-  page.on("console", message => { if (message.text().startsWith("[abr page state]")) warnings.push(message.text()); });
+  page.on("console", message => { if (message.text().startsWith("[erga page state]")) warnings.push(message.text()); });
   await page.evaluate(() => {
     // Chromium does not rubber-band these lists, so reproduce Safari's transient DOM readings.
     for (const selector of [".registry-scroll", "#machine-tree-scroll"]) {

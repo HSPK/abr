@@ -13,7 +13,7 @@ import { NativeHistoryReader } from "../../dist/history/native-history.js";
 import { TeamsStateFile } from "../../dist/teams/teams-state.js";
 import { TeamsAccountReader, type TeamsAccountSelection } from "../../dist/teams/teams-accounts.js";
 import { startServer } from "../../dist/server.js";
-import { AbrClient } from "../../dist/client.js";
+import { ErgaClient } from "../../dist/client.js";
 import { sessionKey, type Session, type Command, type CommandResult } from "../../dist/protocol.js";
 import { HistorySourceError, type HistoryRead } from "../../dist/history/history-source.js";
 
@@ -894,7 +894,7 @@ test("Teams HTTP controls enforce browser authentication and same-origin mutatio
   assert.equal((await fetch(`${base}/api/teams/send`, { method: "POST", headers: { cookie, origin: "https://other.invalid",
     "content-type": "application/json" }, body: JSON.stringify(send) })).status, 403);
   await until(() => transport.sends.length === 1);
-  const client = new AbrClient(base, token);
+  const client = new ErgaClient(base, token);
   const delivered = await client.teamsSend("/help is literal Teams text");
   assert.equal(delivered.status, "sent");
   assert.equal(transport.sends.at(-1)?.text, "/help is literal Teams text");

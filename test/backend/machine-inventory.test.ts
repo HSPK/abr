@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import WebSocket from "ws";
-import { AbrClient } from "../../dist/client.js";
+import { ErgaClient } from "../../dist/client.js";
 import { startDaemon } from "../../dist/daemon.js";
 import { sessionKey, wireSchema, type Machine, type Session } from "../../dist/protocol.js";
 import { startServer } from "../../dist/server.js";
@@ -137,7 +137,7 @@ test("a queued Claude prompt outlives the ordinary deadline but not its daemon c
     connected: true, capabilities: { read: true, prompt: true, interrupt: true, terminal: false,
       input: { modes: ["immediate", "enqueue"], defaultMode: "immediate", slashCommands: [] } } };
   const socket = await daemon(context, base, machineId, [target]);
-  const client = new AbrClient(base, TOKEN);
+  const client = new ErgaClient(base, TOKEN);
   const status = async (id: string) => (await service.store.commandReceipt(id))?.result.status;
   await assert.rejects(client.interrupt(target), /confirm Claude Stop timing/);
   socket.send(JSON.stringify({ type: "snapshot", machineId, sessions: [target], stopCheck: true }));

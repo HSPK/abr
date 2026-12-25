@@ -15,7 +15,7 @@ import { HistorySourceError, HISTORY_REPLY_BUDGET, type HistoryQuery, type Histo
 import { startDaemon } from "../../dist/daemon.js";
 import { startServer } from "../../dist/server.js";
 import { wireSchema, type Command, type HistoryReadRequest, type Session, type WireMessage } from "../../dist/protocol.js";
-import { AbrClient } from "../../dist/client.js";
+import { ErgaClient } from "../../dist/client.js";
 import { MAX_HISTORY_IMAGE_BYTES, MAX_HISTORY_IMAGE_TOTAL_BYTES } from "../../extensions/copilot/message-images.mjs";
 
 const token = "native-history-service-fixture-".repeat(3);
@@ -101,7 +101,7 @@ test("native image chunk offsets survive client, HTTP and RPC validation without
   } });
   context.after(async () => { await service.close(); await rm(home, { recursive: true, force: true }); });
   service.store.putSession(session);
-  const client = new AbrClient(origin(service.server), token);
+  const client = new ErgaClient(origin(service.server), token);
   const query = { operation: "image" as const, eventId: "two-images", index: 1, sequence: 10, historyEpoch: "native-epoch" };
   for (const offset of [0, MAX_HISTORY_IMAGE_BYTES]) {
     const result = await client.readHistory(session, { ...query, offset });

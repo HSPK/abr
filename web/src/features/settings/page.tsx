@@ -16,8 +16,8 @@ import { UpdateRow } from "./update-row.tsx";
 import { AgentSettingsPanel, type AgentDraft } from "./agent-settings.tsx";
 import { agentNames, SettingsNavigation, type Destination } from "./navigation.tsx";
 
-declare const __ABR_WEB_BUILD__: { version: string; git?: string; builtAt: string };
-const { version, git, builtAt } = __ABR_WEB_BUILD__;
+declare const __ERGA_WEB_BUILD__: { version: string; git?: string; builtAt: string };
+const { version, git, builtAt } = __ERGA_WEB_BUILD__;
 
 function SettingsSection(props: { id: string; title: string; hidden?: boolean; joined?: boolean; children: JSX.Element }) {
   return <section class="settings-group" aria-labelledby={props.id} hidden={props.hidden}>

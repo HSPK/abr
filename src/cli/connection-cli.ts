@@ -1,11 +1,11 @@
 import type { Command as CliCommand } from "commander";
-import type { AbrClient } from "../client.js";
+import type { ErgaClient } from "../client.js";
 import { printFields, printJson } from "./cli-output.js";
 import { display } from "./resource-cli.js";
 import { selectSession } from "./session-cli.js";
 
 interface ConnectionClientOptions { server?: string; tokenFile?: string }
-type ConnectionClient = Pick<AbrClient, "teamsCheck" | "teamsSend" | "teamsStatus" | "teamsAccounts" | "teamsControl" | "sessions">;
+type ConnectionClient = Pick<ErgaClient, "teamsCheck" | "teamsSend" | "teamsStatus" | "teamsAccounts" | "teamsControl" | "sessions">;
 type ClientFactory = (options: ConnectionClientOptions) => Promise<ConnectionClient>;
 
 export function registerConnectionCommands(program: CliCommand, clientFor: ClientFactory) {

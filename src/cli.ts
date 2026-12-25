@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { join } from "node:path";
 import { configHome, endpointUrl, initialize, loadConfig, loadExtensionSettings, readTokenFile, setAutoAgents, setToolDetailCapture, storageHome } from "./shared/config.js";
 import type { RunningService } from "./shared/service.js";
-import { AbrClient } from "./client.js";
+import { ErgaClient } from "./client.js";
 import { errorMessage } from "./protocol.js";
 import { installExtension, extensionStatus, removeExtension } from "./sessions/extension.js";
 import { registerServiceCommands } from "./cli/service-cli.js";
@@ -151,13 +151,13 @@ registerServiceCommands(program, "daemon", async options => {
     await hold(service, "Daemon");
   });
 
-async function clientFor(options: { server?: string; local?: boolean; tokenFile?: string }): Promise<AbrClient> {
+async function clientFor(options: { server?: string; local?: boolean; tokenFile?: string }): Promise<ErgaClient> {
   const config = await loadConfig();
   const endpoint = options.local ? config.daemon : config.server;
   const token = options.tokenFile ? await readTokenFile(options.tokenFile) :
     (options.local ? process.env.ERGA_DAEMON_TOKEN ?? process.env.ABR_DAEMON_TOKEN
       : process.env.ERGA_SERVER_TOKEN ?? process.env.ABR_SERVER_TOKEN) ?? endpoint.token;
-  return new AbrClient(options.server ?? endpointUrl(endpoint), token);
+  return new ErgaClient(options.server ?? endpointUrl(endpoint), token);
 }
 
 const sessions = registerSessionCommands(program, clientFor);

@@ -302,7 +302,7 @@ test("scroll diagnostics separate slow reads, edge stalls and idle line movement
   await seed(request, { smoothHistory: 160, longMessages: true });
   await connect(page);
   const viewport = page.locator("#events");
-  await page.evaluate(() => window.abrScrollDiagnostics.start());
+  await page.evaluate(() => window.ergaScrollDiagnostics.start());
   const delays = [240, 320, 400];
   let requests = 0;
   await page.route("**/events?before=*", async route => {
@@ -320,7 +320,7 @@ test("scroll diagnostics separate slow reads, edge stalls and idle line movement
     await expect(viewport).not.toHaveAttribute("data-oldest-sequence", before);
     await page.evaluate(async () => { for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame); });
   }
-  const report = await page.evaluate(() => window.abrScrollDiagnostics.stop());
+  const report = await page.evaluate(() => window.ergaScrollDiagnostics.stop());
   await writeFile(info.outputPath("scroll-diagnostics.json"), JSON.stringify(report, null, 2));
   expect(report.displayedPages).toBe(delays.length);
   for (const [i, p] of report.pages.entries()) {
@@ -349,7 +349,7 @@ test("scroll diagnostics link a cached prefetch to its display without counting 
     await route.continue();
   });
   try {
-    await page.evaluate(() => window.abrScrollDiagnostics.start());
+    await page.evaluate(() => window.ergaScrollDiagnostics.start());
     await nearOlderEdge(page);
     await expect.poll(() => reads).toBe(1);
     await viewport.evaluate(el => { el.scrollTop = el.clientHeight * 4 - el.scrollHeight; });
@@ -365,7 +365,7 @@ test("scroll diagnostics link a cached prefetch to its display without counting 
     });
     await expect(viewport).toHaveAttribute("data-buffered-events", "160");
     await page.evaluate(async () => { for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame); });
-    const report = await page.evaluate(() => window.abrScrollDiagnostics.stop());
+    const report = await page.evaluate(() => window.ergaScrollDiagnostics.stop());
     expect(reads).toBe(1);
     expect(report.pages).toHaveLength(1);
     expect(report.pages[0]).toMatchObject({ phase: "displayed", usedCache: true, edgeWaitMs: 0, maxIdleShiftPx: null });
@@ -379,7 +379,7 @@ test("scroll diagnostics report a known layout shift while the reader is station
   const gate = Promise.withResolvers();
   await page.route("**/events?before=*", async route => { await gate.promise; await route.continue(); });
   try {
-    await page.evaluate(() => window.abrScrollDiagnostics.start());
+    await page.evaluate(() => window.ergaScrollDiagnostics.start());
     const reading = page.waitForRequest(request => request.url().includes("/events?before="));
     await nearOlderEdge(page);
     await reading;
@@ -394,7 +394,7 @@ test("scroll diagnostics report a known layout shift while the reader is station
     gate.resolve();
     await expect(page.locator("#events")).toHaveAttribute("data-buffered-events", "160");
     await page.evaluate(async () => { for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame); });
-    const report = await page.evaluate(() => window.abrScrollDiagnostics.stop());
+    const report = await page.evaluate(() => window.ergaScrollDiagnostics.stop());
     expect(report.pages[0].maxIdleShiftPx).toBeCloseTo(12, 0);
   } finally { gate.resolve(); }
 });
@@ -402,12 +402,12 @@ test("scroll diagnostics report a known layout shift while the reader is station
 test("scroll diagnostics explain a missed prefetch even when no page is requested", async ({ page, request }) => {
   await seed(request, { smoothHistory: 160, longMessages: true });
   await connect(page);
-  await page.evaluate(() => window.abrScrollDiagnostics.start());
+  await page.evaluate(() => window.ergaScrollDiagnostics.start());
   const report = await page.locator("#events").evaluate(async el => {
     el.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 }));
     el.scrollTop = el.clientHeight * 9 - el.scrollHeight;
     for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
-    return window.abrScrollDiagnostics.stop();
+    return window.ergaScrollDiagnostics.stop();
   });
   expect(report.pages).toHaveLength(0);
   expect(report.edgeWaitP95Ms).toBeNull();

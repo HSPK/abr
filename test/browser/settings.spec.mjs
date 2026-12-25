@@ -496,7 +496,7 @@ test("the installed app shows a public offline fallback without conversation con
   await expect(page.locator('meta[name="mobile-web-app-capable"]')).toHaveAttribute("content", "yes");
   await expect(page.locator('meta[name="apple-mobile-web-app-title"]')).toHaveAttribute("content", "erga");
   const touchIconHref = await page.locator('link[rel="apple-touch-icon"]').getAttribute("href");
-  expect(touchIconHref).toBe("/assets/abr-app-512.png");
+  expect(touchIconHref).toBe("/assets/erga-app-512.png");
   expect((await request.get(touchIconHref)).ok()).toBe(true);
   const cachedUrls = await page.evaluate(async () => {
     const names = await caches.keys();

@@ -21,14 +21,14 @@ export function formatSearchTime(timestamp: string) {
 export function bindSearchTimeZone(setError: (message: string) => void) {
   const restore = (value: string | null) => {
     setError("");
-    if (value !== null && !searchTimeZones.some(option => option.value === value)) console.warn("[abr] Invalid saved search time zone.");
+    if (value !== null && !searchTimeZones.some(option => option.value === value)) console.warn("[erga] Invalid saved search time zone.");
     setZone(searchTimeZones.find(option => option.value === value)?.value ?? defaultZone);
   };
   onMount(() => {
     try { restore(localStorage.getItem(key)); }
     catch (error) {
       if (!(error instanceof DOMException)) throw error;
-      console.warn("[abr] Browser storage unavailable; using the default search time zone.");
+      console.warn("[erga] Browser storage unavailable; using the default search time zone.");
     }
     const sync = (event: StorageEvent) => {
       if ((event.key === key || event.key === null) && event.storageArea === localStorage) restore(event.newValue);

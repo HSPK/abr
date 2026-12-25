@@ -53,7 +53,7 @@
 .ui-icon.icon-ellipsis { fill: currentColor; stroke: none; }
 .brand { display: inline-flex; align-items: center; gap: 7px; flex: 0 0 auto; padding-right: 4px; }
 .brand-wordmark { font-size: var(--text-body); font-weight: var(--weight-medium); letter-spacing: -.5px; }
-.brand-mark { display: inline-block; flex: 0 0 auto; width: 26px; height: 26px; background: var(--text); mask: url("/assets/abr.svg") center / contain no-repeat; -webkit-mask: url("/assets/abr.svg") center / contain no-repeat; }
+.brand-mark { display: inline-block; flex: 0 0 auto; width: 26px; height: 26px; background: var(--text); mask: url("/assets/erga.svg") center / contain no-repeat; -webkit-mask: url("/assets/erga.svg") center / contain no-repeat; }
 .app-layout { position: relative; grid-template-rows: minmax(0, 1fr); padding: var(--canvas-top) var(--canvas-right) var(--canvas-bottom) var(--canvas-left); background: var(--canvas); }
 /* Give Home Screen WebKit one opaque top edge to sample across both header panes. */
 :root[data-ios-standalone] .app-layout { position: sticky; top: 0; }

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AbrClient } from "../../dist/client.js";
+import { ErgaClient } from "../../dist/client.js";
 
 test("client history forwards source epochs and uses a separate timeout from ordinary requests", async context => {
   const timeouts: number[] = [];
@@ -15,7 +15,7 @@ test("client history forwards source epochs and uses a separate timeout from ord
     return Response.json(url.pathname === "/api/sessions" ? { sessions: [] }
       : { events: [], cursor: 42, historyEpoch: "opaque:epoch/one" });
   });
-  const client = new AbrClient("http://127.0.0.1:7789", "fixture-token-not-a-real-credential");
+  const client = new ErgaClient("http://127.0.0.1:7789", "fixture-token-not-a-real-credential");
   await client.history("session", 42, "opaque:epoch/one");
   await client.sessions();
   assert.equal(urls[0]?.searchParams.get("historyEpoch"), "opaque:epoch/one");

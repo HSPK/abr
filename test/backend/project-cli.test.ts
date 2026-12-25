@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { AbrClient } from "../../dist/client.js";
+import { ErgaClient } from "../../dist/client.js";
 import { emptyProjectPlan } from "../../dist/protocol/projects.js";
 import { startServer } from "../../dist/server.js";
 import { initialize } from "../../dist/shared/config.js";
@@ -42,7 +42,7 @@ async function fixture(t: TestContext, persistence = {}) {
   };
   const input = (body: string, ...args: string[]) => invoke("", body, ...args);
   const as = (nativeId: string, ...args: string[]) => invoke(nativeId, "", ...args);
-  return { run: (...args: string[]) => input("", ...args), as, input, target, other, client: new AbrClient(url, token) };
+  return { run: (...args: string[]) => input("", ...args), as, input, target, other, client: new ErgaClient(url, token) };
 }
 
 test("issue leads survive collaboration and transfer independently of parent and link order", async t => {

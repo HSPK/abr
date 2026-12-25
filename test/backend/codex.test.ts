@@ -9,7 +9,7 @@ import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocketServer, type WebSocket } from "ws";
 import { imageToken, splitImageText } from "../../extensions/copilot/message-images.mjs";
-import { AbrClient } from "../../dist/client.js";
+import { ErgaClient } from "../../dist/client.js";
 import { approvalInventory, Approvals } from "../../dist/codex/approvals.js";
 import { startCodex } from "../../dist/codex/index.js";
 import { publicMessage } from "../../dist/codex/items.js";
@@ -698,7 +698,7 @@ test("Codex via daemon and server: durable claim dispatches once, reconnect neve
   const addr = server.server.address();
   assert.ok(addr && typeof addr === "object");
   const url = `http://127.0.0.1:${addr.port}`;
-  const client = new AbrClient(url, options.token);
+  const client = new ErgaClient(url, options.token);
   const daemon = await startDaemon({ ...options, machineId: "machine", upstream: { url, token: options.token } });
   f.defer(() => daemon.close());
   const lookup = async () => (await client.sessions()).find(s => s.id === f.session.id && s.connected);
@@ -768,7 +768,7 @@ test("Codex launch through server and daemon uses the tested default on an alrea
     upstream: { url, token: service.token } });
   defer(() => daemon.close());
   await until(() => server.store.machines().some(m => m.connected), "daemon not connected");
-  const client = new AbrClient(url, service.token);
+  const client = new ErgaClient(url, service.token);
   const query = { operation: "agent-settings", agent: "codex" } as const;
   const first = await client.workspace(machineId, query);
   assert.equal(first.operation, "agent-settings");

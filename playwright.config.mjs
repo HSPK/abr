@@ -1,6 +1,6 @@
 import { defineConfig } from "@playwright/test";
 
-const fixtureOrigin = `http://127.0.0.1:${process.env.ABR_BROWSER_PORT ?? 18789}`;
+const fixtureOrigin = `http://127.0.0.1:${process.env.ERGA_BROWSER_PORT ?? process.env.ABR_BROWSER_PORT ?? 18789}`;
 
 export default defineConfig({
   testDir: "./test/browser",

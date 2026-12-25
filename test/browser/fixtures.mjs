@@ -1,6 +1,6 @@
 export const TEST_TOKEN = "abr-browser-fixture-not-a-production-credential";
 export const TEST_LOGIN_TOKEN = "BrowserOnly-fixture_NotAProductionCredential+/==";
-export const CONTROL_URL = `http://127.0.0.1:${process.env.ABR_BROWSER_CONTROL_PORT ?? 18790}`;
+export const CONTROL_URL = `http://127.0.0.1:${process.env.ERGA_BROWSER_CONTROL_PORT ?? process.env.ABR_BROWSER_CONTROL_PORT ?? 18790}`;
 export const MACHINE = "11111111-1111-4111-8111-111111111111";
 export const OTHER_MACHINE = "22222222-2222-4222-8222-222222222222";
 export const MACHINE_HOSTNAME = "dev-workstation";

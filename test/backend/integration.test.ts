@@ -10,7 +10,7 @@ import WebSocket from "ws";
 import { startServer } from "../../dist/server.js";
 import { startHistoryFixtureServer } from "./history-fixture.js";
 import { startDaemon } from "../../dist/daemon.js";
-import { AbrClient } from "../../dist/client.js";
+import { ErgaClient } from "../../dist/client.js";
 import { wireSchema, type WireMessage } from "../../dist/protocol.js";
 import { initialize, setToolDetailCapture } from "../../dist/shared/config.js";
 import { startBridge, type CopilotEvent, type JoinedSession } from "../../extensions/copilot/runtime.mjs";
@@ -48,7 +48,7 @@ test("explicit HTTP daemon origins authenticate with the server token and still 
     machineId: config.machineId, upstream: { url, token: config.server.token } });
   await until(async () => server.store.machines(), machines => machines.some(machine => machine.id === config.machineId && machine.connected));
   assert.deepEqual(upgrades[0], { path: "/bridge/daemon", authorization: `Bearer ${config.server.token}`, origin: undefined });
-  assert.throws(() => new AbrClient(url, config.server.token), /HTTPS/);
+  assert.throws(() => new ErgaClient(url, config.server.token), /HTTPS/);
   for (const headers of [{}, { authorization: `Bearer ${config.daemon.token}` },
     { authorization: `Bearer ${config.server.token}`, origin: url }]) {
     const socket = new WebSocket(`${url.replace("http:", "ws:")}/bridge/daemon`, { headers });
@@ -92,7 +92,7 @@ test("batch extension reload crosses both hops, isolates failures, revalidates c
     for (const listener of listeners) listener({ type: name === "busy" ? "user.message" : "session.idle",
       data: name === "busy" ? { content: "Fixture work" } : {} });
   }
-  const client = new AbrClient(origin(server.server), config.server.token);
+  const client = new ErgaClient(origin(server.server), config.server.token);
   const sessions = await until(() => client.sessions(), rows => rows.length === 4 && rows.every(row =>
     row.connected && row.activity === (row.nativeSessionId === "reload-busy" ? "running" : "idle")));
   const target = (name: string) => {
@@ -135,7 +135,7 @@ test("batch extension reload crosses both hops, isolates failures, revalidates c
     assert.equal(changed.results[0]?.status, "submitted");
     if (changed.results[0]?.status === "submitted") assert.equal(changed.results[0].receipt.status, "rejected");
   } finally { server.store.claimCommand = claim; }
-  const local = new AbrClient(origin(daemon.server), config.daemon.token);
+  const local = new ErgaClient(origin(daemon.server), config.daemon.token);
   const direct = { targets: [target("second")] };
   await local.reloadExtensions(direct);
   await until(() => local.command(direct.targets[0]!.commandId), row => row.result.status === "completed");
@@ -169,7 +169,7 @@ test("read-only session panels cross both authenticated hops and gate exact shel
   };
   const bridge = await startBridge({ session, home, shutdownGraceMs: 0 });
   context.after(async () => { await bridge.stop(); await daemon.close(); await server.close(); await rm(home, { recursive: true, force: true }); });
-  const client = new AbrClient(origin(server.server), config.server.token);
+  const client = new ErgaClient(origin(server.server), config.server.token);
   const target = (await until(() => client.sessions(), rows => rows.some(row => row.connected)))[0]!;
   assert.ok(target.capabilities.inspection?.includes("tasks"));
   const url = `${origin(server.server)}/api/sessions/${encodeURIComponent(target.id)}/inspect?generation=${target.generation}&kind=tasks`;
@@ -238,7 +238,7 @@ test("pending requests cross both authenticated hops and responses unblock SDK a
   };
   const bridge = await startBridge({ session, home, shutdownGraceMs: 0 });
   context.after(async () => { admit?.(); await bridge.stop(); await daemon.close(); await server.close(); await rm(home, { recursive: true, force: true }); });
-  const client = new AbrClient(origin(server.server), config.server.token);
+  const client = new ErgaClient(origin(server.server), config.server.token);
   const target = (await until(() => client.sessions(), rows => rows.some(row => row.connected)))[0]!;
   assert.equal(target.capabilities.interactions, true);
   const url = `${origin(server.server)}/api/sessions/${encodeURIComponent(target.id)}/interactions?generation=${target.generation}`;
@@ -311,7 +311,7 @@ test("a model-bound queue crosses both durable delivery hops without changing th
     },
   } });
   context.after(async () => { await bridge.stop(); await daemon.close(); await server.close(); await rm(home, { recursive: true, force: true }); });
-  const client = new AbrClient(origin(server.server), config.server.token);
+  const client = new ErgaClient(origin(server.server), config.server.token);
   const [session] = await until(() => client.sessions(), rows => Boolean(rows[0]?.capabilities.input?.promptModel));
   const command = { id: randomUUID(), sessionId: session!.id, generation: session!.generation,
     kind: "prompt" as const, mode: "enqueue" as const, text: "model-bound fixture", model: { id: "after" } };
@@ -336,7 +336,7 @@ test("authenticated extension -> daemon -> server -> client round trip, deduplic
     host: "127.0.0.1", port: 0, token: daemonToken, home,
     machineId: randomUUID(), upstream: { url: origin(server.server), token },
   });
-  const client = new AbrClient(origin(server.server), token);
+  const client = new ErgaClient(origin(server.server), token);
   const socket = new WebSocket(`${origin(daemon.server).replace("http:", "ws:")}/bridge/extension`,
     ["abr", `abr-token.${daemonToken}`]);
   const messages: WireMessage[] = [];
@@ -481,7 +481,7 @@ test("read-only registrations do not acquire input capabilities", async (context
     nativeSessionId: "read-only", generation: randomUUID(), title: "Read only", cwd: "/tmp", activity: "idle",
     capabilities: { read: true, prompt: false, interrupt: false, terminal: false },
   } }));
-  const client = new AbrClient(origin(daemon.server), token);
+  const client = new ErgaClient(origin(daemon.server), token);
   const sessions = await until(() => client.sessions(), (items) => items.length === 1);
   await assert.rejects(() => client.send(sessions[0]!, "not permitted"), /403/);
   await assert.rejects(() => client.interrupt(sessions[0]!), /403/);
@@ -497,7 +497,7 @@ test("metadata updates cannot change a socket's session binding or command gener
     await daemon.close();
     await rm(home, { recursive: true, force: true });
   });
-  const client = new AbrClient(origin(daemon.server), token);
+  const client = new ErgaClient(origin(daemon.server), token);
   for (const mismatch of ["session", "generation"]) {
     const socket = new WebSocket(`${origin(daemon.server).replace("http:", "ws:")}/bridge/extension`, ["abr", `abr-token.${token}`]);
     sockets.push(socket);
@@ -656,7 +656,7 @@ test("command receipts reconcile after restart but obsolete event journals are n
     nativeSessionId: "replay-fixture", generation, title: "Replay fixture", cwd: "/tmp",
     capabilities: { read: true, prompt: true, interrupt: true, terminal: false }, activity: "idle",
   } }));
-  const client = new AbrClient(url, token);
+  const client = new ErgaClient(url, token);
   const sessions = await until(() => client.sessions(), (items) => items.some((item) => item.connected));
   const session = sessions[0]!;
   const receipt = await client.send(session, "receipt will arrive while server is offline");

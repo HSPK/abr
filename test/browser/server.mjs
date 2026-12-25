@@ -22,7 +22,7 @@ import { TeamsError } from "../../dist/teams/teams-client.js";
 import { NativeImageBytes } from "../../dist/history/native-image-bytes.js";
 import { sessions, TEST_TOKEN, TEST_LOGIN_TOKEN, MACHINE, OTHER_MACHINE, MACHINE_HOSTNAME, OTHER_MACHINE_HOSTNAME, PAYMENTS, DOCS, SAVED_SESSION, CONTROL_URL } from "./fixtures.mjs";
 
-const fixtureOrigin = `http://127.0.0.1:${process.env.ABR_BROWSER_PORT ?? 18789}`;
+const fixtureOrigin = `http://127.0.0.1:${process.env.ERGA_BROWSER_PORT ?? process.env.ABR_BROWSER_PORT ?? 18789}`;
 
 const harnessBuild = await build({
   configFile: false, plugins: [solid()], logLevel: "error",

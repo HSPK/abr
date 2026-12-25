@@ -276,16 +276,18 @@ test("text UI assets negotiate compression without changing source bytes or secu
       if (encoding === "gzip") assert.ok(Number(response.headers.get("content-length")) < expected.length / 2);
     }
   }
-  const image = await fetch(`${base}/assets/abr-app-192.png`, { headers: { "accept-encoding": "gzip" } });
+  const image = await fetch(`${base}/assets/erga-app-192.png`, { headers: { "accept-encoding": "gzip" } });
   assert.equal(image.status, 200);
   assert.equal(image.headers.get("content-encoding"), null);
-  await image.arrayBuffer();
+  const legacy = await fetch(`${base}/assets/abr-app-192.png`);
+  assert.equal(legacy.status, 200);
+  assert.deepEqual(await legacy.arrayBuffer(), await image.arrayBuffer());
 });
 
 test("Brotli and gzip preserve static assets and inventory while respecting encoding quality", async context => {
   const token = "5".repeat(64), { service, base } = await startIsolated(context, token);
   for (let index = 0; index < 8; index++) addFixtureSession(service, token);
-  for (const path of ["/assets/app.js", "/assets/abr.svg", "/api/sessions"]) {
+  for (const path of ["/assets/app.js", "/assets/erga.svg", "/api/sessions"]) {
     const initial = await fetch(`${base}${path}`, { headers: { ...authHeaders(token), "accept-encoding": "identity" } });
     const expected = Buffer.from(await initial.arrayBuffer());
     for (const encoding of ["br", "gzip", "br", "gzip"]) {
@@ -309,7 +311,7 @@ test("Brotli and gzip preserve static assets and inventory while respecting enco
     assert.equal(response.headers.get("content-encoding"), encoding, accepted);
     assert.equal((await response.json() as { sessions: unknown[] }).sessions.length, 8);
   }
-  for (const path of ["/assets/abr-app-192.png", "/fonts/plex-sans-400.woff2", "/assets/KaTeX_Main-Regular.woff",
+  for (const path of ["/assets/erga-app-192.png", "/fonts/plex-sans-400.woff2", "/assets/KaTeX_Main-Regular.woff",
     "/assets/KaTeX_Main-Regular.ttf", "/favicon.ico"]) {
     const image = await fetch(`${base}${path}`, { headers: { "accept-encoding": "br, gzip" } });
     assert.equal(image.status, 200, path);

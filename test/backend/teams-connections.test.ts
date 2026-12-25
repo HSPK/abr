@@ -12,7 +12,7 @@ import { TeamsError, type TeamsMessage, type TeamsTransport } from "../../dist/t
 import { BridgeStore } from "../../dist/storage/store.js";
 import { sessionKey, type Session, type Command } from "../../dist/protocol.js";
 import { startServer } from "../../dist/server.js";
-import { AbrClient } from "../../dist/client.js";
+import { ErgaClient } from "../../dist/client.js";
 import { connectionsSchema } from "../../dist/protocol/teams-protocol.js";
 
 class Transport implements TeamsTransport {
@@ -158,7 +158,7 @@ test("connection snapshot and client operations address exact accounts without c
   f.services.push(() => server.close());
   for (const session of f.sessions) server.store.putSession(session);
   const address = server.server.address(); assert.ok(address && typeof address !== "string");
-  const base = `http://127.0.0.1:${address.port}`, headers = { authorization: `Bearer ${token}` }, client = new AbrClient(base, token);
+  const base = `http://127.0.0.1:${address.port}`, headers = { authorization: `Bearer ${token}` }, client = new ErgaClient(base, token);
   assert.equal((await fetch(`${base}/api/connections`)).status, 401);
   const snapshot = connectionsSchema.parse(await (await fetch(`${base}/api/connections`, { headers })).json());
   assert.equal(snapshot.teams.connections.length, 2);
@@ -187,7 +187,7 @@ test("server restarts restore exact Teams bindings, wait for their sessions, and
       teamsAccountRead: async () => f.source, teamsIntervalMs: 5,
       teamsTransport: account => f.transports[f.ids.indexOf(account!.id)]! });
     const address = running.server.address(); assert.ok(address && typeof address !== "string");
-    return new AbrClient(`http://127.0.0.1:${address.port}`, token);
+    return new ErgaClient(`http://127.0.0.1:${address.port}`, token);
   };
   const stop = async () => {
     const server = running;

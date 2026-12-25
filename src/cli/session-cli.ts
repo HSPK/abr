@@ -1,5 +1,5 @@
 import { Option, type Command as CliCommand } from "commander";
-import type { AbrClient } from "../client.js";
+import type { ErgaClient } from "../client.js";
 import type { Session } from "../protocol.js";
 import { printJson, printReceipt, printSessionInfo, printSessions } from "./cli-output.js";
 import { isNativeAdapter, listedSessions } from "../sessions/session-visibility.js";
@@ -7,7 +7,7 @@ import { shortId } from "../shared/short-id.js";
 import { inputSyntax } from "../shared/session-input.js";
 
 export interface SessionClientOptions { server?: string; local?: boolean; tokenFile?: string }
-type SessionClient = Pick<AbrClient, "sessions" | "send" | "interrupt">;
+type SessionClient = Pick<ErgaClient, "sessions" | "send" | "interrupt">;
 type ClientFactory = (options: SessionClientOptions) => Promise<SessionClient>;
 
 export function selectSession(sessions: Session[], target: string): Session {

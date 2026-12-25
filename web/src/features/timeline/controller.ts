@@ -359,7 +359,7 @@ export class TimelineController {
     this.cancelHistory();
     this.cancelOlderUsers();
     this.loading = false;
-    console.warn("[abr history]", code, error.sourceMessage || "");
+    console.warn("[erga history]", code, error.sourceMessage || "");
     setStatusText(this.ui["history-source-message"], missingNativeReply(this.session)
       ? "Native history is missing on this machine and the session has ended. Restore that history to recover the recorded reply; no input was resent."
       : this.list.items.length

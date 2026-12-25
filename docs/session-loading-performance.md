@@ -10,11 +10,13 @@ node scripts/benchmark-session-loading.mjs
 node scripts/benchmark-session-browser.mjs
 ```
 
-The session benchmarks print JSON lines. `ABR_BENCH_SAMPLES` defaults to 5; increase it for better tail-latency estimates. Run sequentially, not alongside builds or tests. Install Playwright's matching Chromium if missing. The benchmarks create and remove dedicated fixture homes, honor `TMPDIR`, and do not read real conversations, launch a model, restart services, or connect to a real extension.
+The session benchmarks print JSON lines. `ERGA_BENCH_SAMPLES` defaults to 5; increase it for better tail-latency estimates. Run sequentially, not alongside builds or tests. Install Playwright's matching Chromium if missing. The benchmarks create and remove dedicated fixture homes, honor `TMPDIR`, and do not read real conversations, launch a model, restart services, or connect to a real extension.
+
+`ERGA_NAV_RECORDS` sets the navigation workload size and `ERGA_BENCHMARK_DIR` selects the event benchmark output directory. The corresponding `ABR_` variables remain fallbacks.
 
 ### Diagnosing an upward scroll in the browser
 
-Open a loaded conversation in the main view. In its browser console, run `abrScrollDiagnostics.start()`, scroll up through several pages, then run `abrScrollDiagnostics.stop()`. Optionally use the browser's network throttling to reproduce a slow read. The recorder is off by default. It runs locally for at most 60 seconds, keeps the latest 32 reads, and stops on a view or session change or an explicit message jump. `stop()` still returns the last recording after an automatic stop. It sends nothing and reports no message text, URLs, session IDs or credentials.
+Open a loaded conversation in the main view. In its browser console, run `ergaScrollDiagnostics.start()`, scroll up through several pages, then run `ergaScrollDiagnostics.stop()`. Optionally use the browser's network throttling to reproduce a slow read. The recorder is off by default. It runs locally for at most 60 seconds, keeps the latest 32 reads, and stops on a view or session change or an explicit message jump. `stop()` still returns the last recording after an automatic stop. It sends nothing and reports no message text, URLs, session IDs or credentials.
 
 | What the report shows | How to interpret it |
 | --- | --- |
@@ -28,7 +30,7 @@ For a repeatable comparison, run `npm run test:browser -- test/browser/history-s
 
 ### Opt-in replay of a representative local session
 
-`ABR_BENCH_SAMPLES=7 node scripts/benchmark-session-replay.mjs /path/to/events.jsonl` explicitly opts into reading that journal. Select an inactive file you own. The harness checks that it did not change during copying, uses a private temporary copy and fresh loopback-only registrations, blocks off-origin browser requests and avatars, and prints aggregate timings rather than messages or session identifiers. No prompt, command or append is sent. The temporary home is removed on normal exit; use a private `TMPDIR` when measuring sensitive journals.
+`ERGA_BENCH_SAMPLES=7 node scripts/benchmark-session-replay.mjs /path/to/events.jsonl` explicitly opts into reading that journal. Select an inactive file you own. The harness checks that it did not change during copying, uses a private temporary copy and fresh loopback-only registrations, blocks off-origin browser requests and avatars, and prints aggregate timings rather than messages or session identifiers. No prompt, command or append is sent. The temporary home is removed on normal exit; use a private `TMPDIR` when measuring sensitive journals.
 
 For the selection and scroll optimization, two real journals were selected by size (median and upper quartile of 33 recently updated sessions). Seven application-cold runs per journal per build used the same headless Chromium mobile viewport (390×844) with a warm OS file cache. Each run waited for visible conversation content and a settled window, revealed older rows, then scrolled 6,480 px in both directions combined. No production service or model was used for the replay.
 
@@ -142,7 +144,7 @@ node --test dist/test/native-{history-source,history-streaming,ranges,idle-sync}
 taskset -c 0-3 npm test
 # 973 passed, 11 failed, 2 skipped
 
-npm run test:browser -- --workers=1 --output=.abr-bench/pw \
+npm run test:browser -- --workers=1 --output=.erga-bench/pw \
   test/browser/{native-history,ranged-history,subagents,session-cache,read-recovery,message-navigation,message-arrival}.spec.mjs
 # 75 passed, 5 failed; subagent focus passed on stable-assets rerun
 ```

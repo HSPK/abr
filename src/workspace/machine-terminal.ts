@@ -10,7 +10,7 @@ const LOW = 64 * 1024;
 const WINDOW = 32 * 1024;
 const SNAPSHOT_LIMIT = 2 * 1024 * 1024;
 
-// WeTTY's consumed-output commits and xterm's watermarks, adapted to abr's two-hop transport.
+// WeTTY's consumed-output commits and xterm's watermarks, adapted to erga's two-hop transport.
 export class MachineTerminal {
   readonly screen: headless.Terminal;
   private readonly serializer = new SerializeAddon();

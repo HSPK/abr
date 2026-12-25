@@ -6,14 +6,14 @@
 }
 /* Only use the bundled faces on devices without native Han coverage. */
 @font-face {
-  font-family: "ABR Han";
+  font-family: "Erga Han";
   src: url("@fontsource/noto-sans-sc/files/noto-sans-sc-chinese-simplified-400-normal.woff2") format("woff2");
   font-weight: 400 500;
   unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF01-FF60, U+FFE0-FFE6, U+20000-2FA1F, U+30000-323AF;
   font-display: swap;
 }
 @font-face {
-  font-family: "ABR Han";
+  font-family: "Erga Han";
   src: url("@fontsource/noto-sans-sc/files/noto-sans-sc-chinese-simplified-500-normal.woff2") format("woff2");
   font-weight: 600 900;
   unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF01-FF60, U+FFE0-FFE6, U+20000-2FA1F, U+30000-323AF;
@@ -23,7 +23,7 @@
 @font-face { font-family: "IBM Plex Mono"; src: url("/fonts/plex-mono-500.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: swap; }
 
 :root {
-  --cjk-font: system-ui, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", "ABR Han", sans-serif;
+  --cjk-font: system-ui, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", "Erga Han", sans-serif;
   --ui-font: "Inter Variable", "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, var(--cjk-font);
   --mono: "IBM Plex Mono", ui-monospace, monospace;
 

@@ -48,10 +48,10 @@ const assets: Record<string, { file: string; type: string }> = {
   "/": { file: "./web/index.html", type: "text/html; charset=utf-8" },
   "/manifest.webmanifest": { file: "../web/manifest.webmanifest", type: "application/manifest+json" },
   "/sw.js": { file: "./web/sw.js", type: "text/javascript; charset=utf-8" },
-  "/assets/abr-app-180.png": { file: "../web/assets/abr-app-180.png", type: "image/png" },
-  "/assets/abr-app-192.png": { file: "../web/assets/abr-app-192.png", type: "image/png" },
-  "/assets/abr-app-512.png": { file: "../web/assets/abr-app-512.png", type: "image/png" },
-  "/assets/abr-app-maskable-512.png": { file: "../web/assets/abr-app-maskable-512.png", type: "image/png" },
+  "/assets/erga-app-180.png": { file: "../web/assets/erga-app-180.png", type: "image/png" },
+  "/assets/erga-app-192.png": { file: "../web/assets/erga-app-192.png", type: "image/png" },
+  "/assets/erga-app-512.png": { file: "../web/assets/erga-app-512.png", type: "image/png" },
+  "/assets/erga-app-maskable-512.png": { file: "../web/assets/erga-app-maskable-512.png", type: "image/png" },
   "/terminal-surface": { file: "../web/terminal-surface.html", type: "text/html; charset=utf-8" },
   "/file-preview-surface": { file: "../web/file-preview-surface.html", type: "text/html; charset=utf-8" },
   "/assets/app.js": { file: "./web/assets/app.js", type: "text/javascript; charset=utf-8" },
@@ -75,11 +75,11 @@ const assets: Record<string, { file: string; type: string }> = {
   "/assets/noto-sans-sc-chinese-simplified-500-normal.woff2": { file: "./web/assets/noto-sans-sc-chinese-simplified-500-normal.woff2", type: "font/woff2" },
   "/assets/index.css": { file: "./web/assets/index.css", type: "text/css; charset=utf-8" },
   "/assets/copilot.svg": { file: "../web/assets/copilot.svg", type: "image/svg+xml" },
-  "/assets/abr.svg": { file: "../web/assets/abr.svg", type: "image/svg+xml" },
+  "/assets/erga.svg": { file: "../web/assets/erga.svg", type: "image/svg+xml" },
   "/favicon.ico": { file: "../web/assets/favicon.ico", type: "image/x-icon" },
   "/assets/favicon.ico": { file: "../web/assets/favicon.ico", type: "image/x-icon" },
-  "/assets/abr-favicon.png": { file: "../web/assets/abr-favicon.png", type: "image/png" },
-  "/assets/abr-pinned.svg": { file: "../web/assets/abr-pinned.svg", type: "image/svg+xml" },
+  "/assets/erga-favicon.png": { file: "../web/assets/erga-favicon.png", type: "image/png" },
+  "/assets/erga-pinned.svg": { file: "../web/assets/erga-pinned.svg", type: "image/svg+xml" },
   "/fonts/plex-sans-400.woff2": { file: "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff2", type: "font/woff2" },
   "/fonts/plex-sans-500.woff2": { file: "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-500-normal.woff2", type: "font/woff2" },
   "/fonts/plex-sans-600.woff2": { file: "../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-600-normal.woff2", type: "font/woff2" },
@@ -87,6 +87,12 @@ const assets: Record<string, { file: string; type: string }> = {
   "/fonts/plex-mono-500.woff2": { file: "../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2", type: "font/woff2" },
   "/fonts/noto-sans-sc-nav.ttf": { file: "../web/assets/noto-sans-sc-nav.ttf", type: "font/ttf" },
 };
+// Installed PWAs and cached stylesheets can still request the original icon URLs.
+for (const [path, asset] of Object.entries(assets)) {
+  if (path.startsWith("/assets/erga-") || path === "/assets/erga.svg") {
+    assets[path.replace("/assets/erga", "/assets/abr")] = asset;
+  }
+}
 for (const name of ["AMS-Regular", "Caligraphic-Bold", "Caligraphic-Regular", "Fraktur-Bold", "Fraktur-Regular",
   "Main-Bold", "Main-BoldItalic", "Main-Italic", "Main-Regular", "Math-BoldItalic", "Math-Italic",
   "SansSerif-Bold", "SansSerif-Italic", "SansSerif-Regular", "Script-Regular",

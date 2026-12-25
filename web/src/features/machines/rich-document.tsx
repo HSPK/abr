@@ -16,7 +16,7 @@ function previewFont() {
   hanBytes ??= fetch(hanUrl, { mode: "same-origin", redirect: "error" })
     .then(response => response.arrayBuffer())
     .catch(error => { hanBytes = undefined; throw error; });
-  return hanBytes.then(bytes => new FontFace("ABR Han", bytes).load());
+  return hanBytes.then(bytes => new FontFace("Erga Han", bytes).load());
 }
 
 const slideStyle = `
@@ -97,7 +97,7 @@ export function DocumentPreview(props: PreviewProps) {
     doc.body.dataset.dark = String(view.theme === "dark");
     const fonts = theme.getPropertyValue("--cjk-font");
     style.textContent = (slides ? `${slideStyle}body{background:${theme.backgroundColor}}` : baseStyle(theme)) +
-      `body,button{font-family:${fonts}}code{font-family:ui-monospace,"ABR Han",monospace}
+      `body,button{font-family:${fonts}}code{font-family:ui-monospace,"Erga Han",monospace}
        html,body{overscroll-behavior:none}section+section{margin-top:18px}td>p{margin:0}`;
     doc.head.replaceChildren(style);
     try {
@@ -105,7 +105,7 @@ export function DocumentPreview(props: PreviewProps) {
         slideDeck(doc, content, current(), setPosition, clean);
         for (const node of doc.querySelectorAll<HTMLElement>("[style]")) {
           if (node.style.fontFamily && /\p{Script=Han}/u.test(node.textContent ?? "")) {
-            node.style.fontFamily = `"ABR Han", ${node.style.fontFamily}`;
+            node.style.fontFamily = `"Erga Han", ${node.style.fontFamily}`;
           }
         }
       } else {

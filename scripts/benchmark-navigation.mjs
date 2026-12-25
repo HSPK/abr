@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { NativeHistoryReader } from "../dist/history/native-history.js";
 import { sessionKey } from "../dist/protocol.js";
 
-const records = Number(process.env.ABR_NAV_RECORDS ?? 24000);
-if (!Number.isSafeInteger(records) || records < 100 || records > 1000000) throw new Error("ABR_NAV_RECORDS must be 100–1000000");
-const home = await mkdtemp(join(tmpdir(), "abr-navigation-benchmark-")), id = randomUUID();
+const records = Number(process.env.ERGA_NAV_RECORDS ?? process.env.ABR_NAV_RECORDS ?? 24000);
+if (!Number.isSafeInteger(records) || records < 100 || records > 1000000) throw new Error("ERGA_NAV_RECORDS must be 100–1000000");
+const home = await mkdtemp(join(tmpdir(), "erga-navigation-benchmark-")), id = randomUUID();
 const directory = join(home, "session-state", id), timestamp = "2026-11-11T00:00:00.000Z";
 const session = { id: sessionKey("benchmark", "extension", id), nativeSessionId: id, machineId: "benchmark", adapter: "extension",
   generation: "benchmark", title: "Synthetic navigation benchmark", cwd: home, connected: false, activity: "idle",

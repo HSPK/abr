@@ -3,13 +3,21 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const root = new URL("../", import.meta.url);
-const statePath = new URL(".abr-progress.json", root);
+const statePath = new URL(".erga-progress.json", root);
+export async function readProgress() {
+  try {
+    return JSON.parse(await readFile(statePath, "utf8"));
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return JSON.parse(await readFile(new URL(".abr-progress.json", root), "utf8"));
+  }
+}
 const reportPath = new URL("report.html", root);
 const escape = (text) => String(text).replace(/[&<>"']/g, (char) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 
 export async function record(component, status, detail) {
-  const lock = new URL(".abr-report-lock/", root);
+  const lock = new URL(".erga-report-lock/", root);
   const deadline = Date.now() + 15000;
   for (;;) {
     try { await mkdir(lock); break; }
@@ -21,11 +29,11 @@ export async function record(component, status, detail) {
   try {
   let state;
   try {
-    state = JSON.parse(await readFile(statePath, "utf8"));
+    state = await readProgress();
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
-    const start = process.env.ABR_REPORT_START ?? new Date().toISOString();
-    const end = process.env.ABR_REPORT_END ?? new Date(Date.parse(start) + 30 * 60000).toISOString();
+    const start = process.env.ERGA_REPORT_START ?? process.env.ABR_REPORT_START ?? new Date().toISOString();
+    const end = process.env.ERGA_REPORT_END ?? process.env.ABR_REPORT_END ?? new Date(Date.parse(start) + 30 * 60000).toISOString();
     state = { start, end, entries: [], components: {} };
   }
   const at = new Date().toISOString();

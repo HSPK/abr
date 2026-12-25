@@ -200,10 +200,11 @@ export class ScrollDiagnostics {
 export function installScrollDiagnostics(t: TimelineController, signal: AbortSignal) {
   const trace = new ScrollDiagnostics(t);
   const api = { start: () => trace.start(), stop: () => { trace.stop(); return trace.report(); } };
-  const host = window as Window & { abrScrollDiagnostics?: typeof api };
-  host.abrScrollDiagnostics = api;
+  const host = window as Window & { ergaScrollDiagnostics?: typeof api; abrScrollDiagnostics?: typeof api };
+  host.ergaScrollDiagnostics = host.abrScrollDiagnostics = api;
   signal.addEventListener("abort", () => {
     trace.stop();
+    if (host.ergaScrollDiagnostics === api) delete host.ergaScrollDiagnostics;
     if (host.abrScrollDiagnostics === api) delete host.abrScrollDiagnostics;
   }, { once: true });
   return trace;
