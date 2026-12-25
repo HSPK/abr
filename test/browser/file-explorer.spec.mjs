@@ -31,6 +31,14 @@ async function openSessionFiles(page) {
   await expect(files).toBeVisible();
   return files;
 }
+async function expectUncoveredMatch(page) {
+  const hit = page.locator(".cm-searchMatch-selected");
+  await expect(hit).toBeInViewport({ ratio: 1 });
+  await expect.poll(async () => {
+    const match = await hit.boundingBox(), panel = await page.locator(".file-find").boundingBox();
+    return match.y + match.height <= panel.y || match.y >= panel.y + panel.height;
+  }).toBe(true);
+}
 test.beforeEach(async ({ request }) => {
   const response = await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: {} });
   expect(response.ok()).toBe(true);
@@ -91,6 +99,45 @@ for (const width of [1440, 390]) test.describe(`document previews at ${width}px`
       for (const name of Object.keys(files)) await unlink(join(root, name));
     }
   }
+  test("file find floats without moving the scroller and avoids both edge matches", async ({ page }, info) => {
+    const text = ["first needle", ...Array.from({ length: 150 }, (_, i) => `line ${i}`), "last needle"].join("\n");
+    await withFiles(page, { "find.txt": text }, async open => {
+      await open("find.txt");
+      if (phone) await page.setViewportSize({ width: 320, height: 640 });
+      const scroller = page.locator(".cm-scroller"), find = page.getByRole("search", { name: "Find in file" });
+      const geometry = () => scroller.evaluate(el => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return { x, y, width, height, scrollTop: el.scrollTop };
+      });
+      await expect(scroller.locator(".cm-line").first()).toHaveText("first needle");
+      await scroller.evaluate(el => { el.scrollTop = 850; });
+      const before = await geometry();
+      expect(before.scrollTop).toBeGreaterThan(0);
+      await click(button(page, "Find in file"));
+      const input = find.getByRole("textbox");
+      await expect(input).toBeFocused();
+      expect(await geometry()).toEqual(before);
+      await click(button(find, "Close find"));
+      await expect(find).toHaveCount(0);
+      expect(await geometry()).toEqual(before);
+      await click(button(page, "Find in file"));
+      if (phone) await page.setViewportSize({ width: 320, height: 390 });
+      await input.fill("needle");
+      for (const [action, index] of [[null, 1], ["Next match", 2], ["Previous match", 1]]) {
+        if (action) await click(button(find, action));
+        await expect(find.locator("output")).toHaveText(`${index} / 2`);
+        await expectUncoveredMatch(page);
+        const pane = await geometry(), panel = await find.boundingBox();
+        expect(panel.x).toBeGreaterThanOrEqual(pane.x);
+        expect(panel.y).toBeGreaterThanOrEqual(pane.y);
+        expect(panel.x + panel.width).toBeLessThanOrEqual(pane.x + pane.width);
+        expect(panel.y + panel.height).toBeLessThanOrEqual(pane.y + pane.height);
+        if (index === 2) await page.screenshot({ path: info.outputPath("file-find-last.png"), fullPage: true });
+      }
+      await click(button(find, "Close find"));
+      await expect(find).toHaveCount(0);
+    });
+  });
   async function examples(...names) {
     const directory = new URL("../../preview-examples/", import.meta.url);
     test.skip(!existsSync(directory), "Requires local preview-examples fixtures");
@@ -651,11 +698,8 @@ for (const width of [1440, 390, 320]) test(`double-click selection and editor-lo
   await expect(find.locator("output")).toHaveText("No results");
   await input.fill("shared_\\w+");
   await expect(find.locator("output")).toHaveText("1 / 2");
-  await expect(source.locator(".cm-searchMatch-selected")).toBeVisible();
-  const match = await source.locator(".cm-searchMatch-selected").boundingBox();
-  const panel = await find.boundingBox();
-  expect(match.y).toBeGreaterThanOrEqual(panel.y + panel.height);
-  await page.screenshot({ path: info.outputPath("find-in-file.png"), animations: "disabled" });
+  await expectUncoveredMatch(page);
+  await page.screenshot({ path: info.outputPath("find-in-file.png"), animations: "disabled", fullPage: true });
   await input.press("Escape");
   await expect(find).toHaveCount(0);
   await expect(source).toBeFocused();

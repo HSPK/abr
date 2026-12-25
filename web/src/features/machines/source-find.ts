@@ -69,10 +69,27 @@ export function sourceFind(view: EditorView): Panel {
       : `${index < 0 ? "" : `${index + 1} / `}${matches.length > 1000 ? "1000+" : matches.length}`;
   }
   update(true);
-  return { dom, top: true, mount() { input.focus(); input.select(); },
+  function avoidMatch() {
+    if (!query.valid || view.state.selection.main.empty) return;
+    view.requestMeasure({
+      key: dom,
+      read() {
+        // CodeMirror scrolls after measurement, bringing offscreen hits to the nearest edge.
+        const selection = view.state.selection.main;
+        const offset = view.documentPadding.top - view.scrollDOM.scrollTop;
+        const clearance = dom.offsetHeight + 8;
+        if (view.lineBlockAt(selection.from).top + offset < clearance) return true;
+        if (view.lineBlockAt(selection.to).bottom + offset > view.scrollDOM.clientHeight - clearance) return false;
+        return dom.hasAttribute("data-bottom");
+      },
+      write(bottom) { dom.toggleAttribute("data-bottom", bottom); },
+    });
+  }
+  return { dom, top: true, mount() { input.focus({ preventScroll: true }); input.select(); avoidMatch(); },
     update(change) {
       if (change.docChanged) knownEmpty = undefined;
       const recount = change.docChanged || !query.eq(getSearchQuery(change.state));
       if (recount || change.selectionSet) update(recount);
+      if (recount || change.selectionSet || change.geometryChanged) avoidMatch();
     } };
 }
