@@ -102,7 +102,7 @@
     inset: max(0px, (100% - var(--action-highlight-size)) / 2) 0;
     border-radius: var(--highlight-radius);
   }
-  &:is(.icon-button, .group-action, :where(.quick-issue-status) .select-control-trigger)::before {
+  &:is(.icon-button, .session-panel-choice, .group-action, :where(.quick-issue-status) .select-control-trigger)::before {
     max-width: var(--action-highlight-size);
     margin-inline: auto;
   }
