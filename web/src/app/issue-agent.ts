@@ -42,7 +42,7 @@ export function createIssueAgent(context: {
     const agent = view.issueAgent;
     if (!agent || !issueAgentOpen() || !agent.generation || agent.status === "linking") return;
     const { projectId, issueId, id, generation, maximized } = agent;
-    saveWindow(projectId, issueId, { id, generation, maximized, panel: maximized ? view.sessionPanel : "" });
+    saveWindow(projectId, issueId, { id, generation, maximized, panel: maximized || view.sessionPanel === "browser" ? view.sessionPanel : "" });
   });
 
   // A pending window is chrome only. Never select a session from a cached link.

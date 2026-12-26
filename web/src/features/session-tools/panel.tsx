@@ -17,6 +17,7 @@ import { AgentsPanel } from "./agents-panel.tsx";
 import { TaskDetails, type BackgroundTask } from "./task-details.tsx";
 import { SessionFiles } from "./files.tsx";
 import { LocalBrowser } from "../browser/local-browser.tsx";
+import { createBrowserWorkspaces } from "./browser-workspaces.ts";
 import { subagentSnapshot } from "./subagent-store.ts";
 import { TodoGraphList, TodoStatusIcon } from "./todos.tsx";
 import "./panel.css";
@@ -101,11 +102,7 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions; ch
   const stacked = () => sessionToolsView.stacked;
   const fullWidth = () => sessionToolsView.singlePanel || stacked();
   const workspace = () => view.sessionPanel === "browser" || view.sessionPanel === "files";
-  const [browserBinding, setBrowserBinding] = createSignal("");
-  createEffect(() => {
-    if (!view.signedIn || browserBinding() !== sessionToolsView.binding) setBrowserBinding("");
-    if (view.signedIn && view.sessionPanel === "browser") setBrowserBinding(sessionToolsView.binding);
-  });
+  const browsers = createBrowserWorkspaces();
   const [dragging, setDragging] = createSignal(false);
   let cancelDrag: (() => void) | undefined;
   createEffect(on(() => [view.page, view.sessionPanel, sessionToolsView.binding, fullWidth()] as const, () => {
@@ -189,7 +186,7 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions; ch
     const search = query().trim().toLowerCase();
     return stableRows.filter(row => !search || `${row.title} ${row.status} ${row.description ?? ""}`.toLowerCase().includes(search));
   });
-  return <Show when={view.sessionPanel || browserBinding()}>
+  return <Show when={view.sessionPanel || browsers.mounted().length}>
     <InventorySidebar id="session-tools-panel" hidden={!view.sessionPanel} class="session-tools-panel" aria-label={panelTitle()} tabIndex={-1} data-dragging={dragging() || undefined}
       style={{ "flex-basis": stacked() ? `${sessionToolsView.height}px` : undefined }}
       loading={panelLoading()} loadingLabel={`Loading ${panelTitle()}`}
@@ -267,10 +264,13 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions; ch
       <Show when={view.sessionPanel === "files" && sessionToolsView.binding} keyed>{binding =>
         <SessionFiles actions={props.actions} binding={binding} />
       }</Show>
-      <Show when={browserBinding()} keyed>{binding =>
-        <LocalBrowser tabHost={browserTabs} machineId={sessionToolsView.machineId} request={props.actions().browserRequest} hidden={view.sessionPanel !== "browser"}
-          link={sessionToolsView.browserLink?.binding === binding ? sessionToolsView.browserLink : null} />
-      }</Show>
+      <For each={browsers.mounted()}>{owner =>
+        <LocalBrowser tabHost={browserTabs} machineId={owner.machineId} request={props.actions().browserRequest}
+          workspaceKey={owner.key} hidden={browsers.active() !== owner.key} expanded={sessionToolsView.browserExpanded}
+          change={(tabs, index, expanded) => browsers.update(owner, tabs, index, expanded)}
+          link={browsers.active() === owner.key && sessionToolsView.browserLink?.binding === owner.binding ? sessionToolsView.browserLink : null}
+          consumeLink={() => setTools("browserLink", null)} />
+      }</For>
       <Show when={view.sessionPanel === "agents"}>
         <AgentsPanel query={query()} actions={props.actions} />
       </Show>

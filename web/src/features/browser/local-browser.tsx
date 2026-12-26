@@ -6,6 +6,7 @@ import { scrollHeader } from "../../components/header-trail.tsx";
 import { nextTabIndex } from "../../shared/tab-navigation.ts";
 import { FileToolbar } from "../machines/file-toolbar.tsx";
 import { connectPreview, type PreviewRequest } from "./preview-connection.ts";
+import { browserState } from "./session-state.ts";
 import "./local-browser.css";
 
 interface BrowserProps {
@@ -13,7 +14,11 @@ interface BrowserProps {
   request: PreviewRequest;
   link: { href: string } | null;
   tabHost: HTMLElement;
-  hidden?: boolean;
+  workspaceKey: string;
+  hidden: boolean;
+  expanded: boolean;
+  change(tabs: string[], index: number, expanded: boolean): void;
+  consumeLink(): void;
 }
 function newTab(href = "") {
   const [address, update] = createSignal(href);
@@ -22,8 +27,9 @@ function newTab(href = "") {
 type Tab = ReturnType<typeof newTab>;
 
 export function LocalBrowser(props: BrowserProps) {
-  const [active, select] = createSignal(newTab());
-  const [tabs, setTabs] = createSignal([active()]);
+  const saved = browserState(props.workspaceKey);
+  const [tabs, setTabs] = createSignal(saved?.tabs.map(href => newTab(href)) ?? [newTab()]);
+  const [active, select] = createSignal(tabs()[saved?.active ?? 0]!);
   const [full, setFull] = createSignal(false);
   let strip!: HTMLDivElement;
   function add(href = "") {
@@ -44,10 +50,16 @@ export function LocalBrowser(props: BrowserProps) {
   }
   createEffect(on(() => props.link, link => {
     if (!link) return;
+    props.consumeLink();
     const blank = tabs().find(tab => !tab.address());
     if (blank) { setTabs(tabs().filter(tab => tab !== blank)); }
     add(link.href);
   }));
+  createEffect(() => {
+    if (props.hidden) return;
+    const index = tabs().indexOf(active());
+    if (index >= 0) props.change(tabs().map(tab => tab.address()), index, props.expanded);
+  });
   function revealTab() {
     const tab = strip.querySelector<HTMLElement>('[aria-selected="true"]')?.parentElement;
     if (!tab || !strip.clientWidth) return;
@@ -69,9 +81,9 @@ export function LocalBrowser(props: BrowserProps) {
     queueMicrotask(() => strip.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
   }
   return <section class="local-browser" aria-label="Local browser" hidden={props.hidden}>
-    <Portal mount={props.tabHost}><div class="browser-tabs">
+    <Portal mount={props.tabHost}><div class="browser-tabs" hidden={props.hidden}>
       <div class="session-file-tabs" ref={strip} role="tablist" aria-label="Browser tabs" onKeyDown={keys} onWheel={scrollHeader}
-        hidden={tabs().length === 1 && !active().address()}>
+        hidden={props.hidden || tabs().length === 1 && !active().address()}>
         <For each={tabs()}>{tab => {
           const label = () => tab.address().replace(/^http:\/\//, "").replace(/\/$/, "") || "New tab";
           const caption = () => {
@@ -91,7 +103,7 @@ export function LocalBrowser(props: BrowserProps) {
       <Button class="button icon-button" aria-label="New browser tab" disabled={tabs().length === 1 && !active().address()} onClick={() => add()}><Icon name="plus" /></Button>
     </div></Portal>
     <Show when={full()}><p class="session-tools-status" role="alert">Close a browser tab before opening another.</p></Show>
-    <For each={tabs()}>{tab => <BrowserPage tab={tab} active={active() === tab} machineId={props.machineId} request={props.request} />}</For>
+    <For each={tabs()}>{tab => <BrowserPage tab={tab} active={!props.hidden && active() === tab} machineId={props.machineId} request={props.request} />}</For>
   </section>;
 }
 
@@ -140,7 +152,12 @@ function BrowserPage(props: Pick<BrowserProps, "machineId" | "request"> & { tab:
     const next = index() + step, href = history()[next];
     if (href) open(href, next);
   }
-  onMount(() => { if (tab.address()) open(tab.address()); });
+  let opened = false;
+  createEffect(on(() => props.active, active => {
+    if (!active || opened) return;
+    opened = true;
+    if (tab.address()) open(tab.address());
+  }));
   onCleanup(() => { disconnect?.(); closePendingPopup?.(); });
   return <div class="browser-page" role="tabpanel" hidden={!props.active} aria-busy={loading()}>
     <FileToolbar label="Local address" address={tab.address()} navigate={open}

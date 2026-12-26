@@ -383,6 +383,14 @@ full panel and the conversation without reloading the page. Use **Open in new
 tab** for sites that disallow embedding. Close a preview tab
 to release its connection without stopping the local service.
 
+Switching sessions, issues or workspaces keeps recent Browser pages alive,
+including their scroll position, form inputs and navigation history. Each issue
+window has its own tabs, even when two issues share a session. Up to eight
+recent session or issue browsers (16 tabs total) stay mounted. After eviction
+or a page reload, erga restores local addresses and the selected tab on demand,
+not the website's in-memory state. The address list is scoped to the signed-in
+browser tab and cleared on sign-out.
+
 This requires a workspace-enabled daemon connected over HTTPS or loopback.
 By default the server derives the wildcard domain from the HTTPS console's
 registrable domain, including private suffixes. For `https://erga.example.com`

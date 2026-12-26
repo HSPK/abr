@@ -45,6 +45,9 @@ export const pageStateSchema = z.object({
       z.array(z.string().min(1).max(4096)).max(256), fileWorkspace]),
   ])).max(100).optional(),
   sessionPanelStates: z.array(z.tuple([z.string().min(1).max(512), panelSettings])).max(100).optional(),
+  sessionBrowserStates: z.array(z.tuple([z.string().min(1).max(32768), z.object({
+    tabs: z.array(z.string().max(8192)).min(1).max(8), active: z.number().int().min(0).max(7), expanded: z.boolean(),
+  }).strict()])).max(24).optional(),
   sessionPanel: panelKind.optional(),
   sessionPanelWidth: panelWidth.optional(),
   sessionPanelSide: panelSide.optional(),
@@ -218,7 +221,11 @@ export class PageStateStorage<T extends { scope: string; drafts?: SavedPageState
     }
     // JSON escaping can only increase the length of the validated draft text.
     const draftLength = parsed.data.drafts?.reduce((sum, draft) => sum + draft.text.length, 0) ?? 0;
-    const serialized = draftLength > maximumLength ? null : JSON.stringify(parsed.data);
+    let serialized = draftLength > maximumLength ? null : JSON.stringify(parsed.data);
+    if (serialized && serialized.length > maximumLength && "sessionBrowserStates" in parsed.data) {
+      // Restorable addresses must never displace an otherwise valid draft.
+      serialized = JSON.stringify({ ...parsed.data, sessionBrowserStates: undefined });
+    }
     if (serialized === null || serialized.length > maximumLength) {
       this.clear();
       this.report("Page state is too large to save. Keep a copy of your drafts before refreshing.");

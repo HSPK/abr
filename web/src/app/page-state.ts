@@ -8,6 +8,7 @@ import { allowHistoryChange, view, setView, type WorkspacePage } from "./state.t
 import { PAGE_STATE_KEY, READING_STATE_KEY, PageStateStorage, pageStateSchema, readingStateSchema, mergeReadingState,
   type SavedPageState, type SavedReadingState } from "./page-state-storage.ts";
 import { restoreSessionFileStates, savedSessionFileStates } from "../features/session-tools/file-state.ts";
+import { restoreBrowsers, savedBrowsers } from "../features/browser/session-state.ts";
 import { projectNavigation } from "../features/projects/navigation.ts";
 import { bindWorkspaceHistory, type WorkspaceNavigation } from "./workspace-history.ts";
 
@@ -84,6 +85,7 @@ export class PageState {
     this.scope = scope;
     this.ready = false;
     this.saved = this.storage.read(scope);
+    restoreBrowsers(this.saved?.sessionBrowserStates);
     if (this.saved?.theme) document.documentElement.dataset.theme = this.saved.theme;
     else delete document.documentElement.dataset.theme;
     this.options.renderTheme();
@@ -214,6 +216,7 @@ export class PageState {
     this.frame = 0;
     this.ready = false; this.scope = null; this.saved = this.scroll = null; this.reading = null; this.progress = null;
     restoreSessionFileStates([]);
+    restoreBrowsers();
     projectNavigation.clear();
     this.options.sessionTools.restorePanels([]);
     if (!preserve) { setView("expandedProjects", []); setView("projectOrder", []); setView("sessionOrder", []); this.storage.clear(); this.progressStorage.clear(); }
@@ -253,6 +256,7 @@ export class PageState {
       }),
       recentSessions: state.recentSessions,
       sessionFileStates: savedSessionFileStates(),
+      sessionBrowserStates: savedBrowsers(),
       sessionPanelStates: this.options.sessionTools.savedPanels(),
       page: state.page, projectId: view.projectId, sidebarOpen: state.sidebarOpen, sidebarCollapsed: state.sidebarCollapsed,
       openIssueWindows: view.openIssueWindows,

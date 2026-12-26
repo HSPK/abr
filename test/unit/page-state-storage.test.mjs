@@ -22,12 +22,21 @@ function fixture() {
 }
 test("private page state round trips with exact generation and is discarded for another login scope", () => {
   const f = fixture(), value = snapshot();
+  value.sessionBrowserStates = [["session", { tabs: ["http://localhost:5173/"], active: 0, expanded: true }]];
   f.state.write(value);
   assert.deepEqual(f.state.read(value.scope), value);
   assert.equal(f.state.read("b".repeat(64)), null);
   assert.equal(f.entries.size, 0);
   f.state.write(value); f.state.clear();
   assert.equal(f.entries.size, 0);
+});
+test("a large draft takes priority over recoverable browser addresses", () => {
+  const f = fixture(), value = snapshot();
+  value.drafts[0].text = "x".repeat(995000);
+  const tabs = ["http://localhost:5173/" + "x".repeat(6000)];
+  f.state.write({ ...value, sessionBrowserStates: [["session", { tabs, active: 0, expanded: false }]] });
+  assert.deepEqual(f.state.read(value.scope), value);
+  assert.deepEqual(f.warnings, []);
 });
 test("a draft over the send limit keeps its tail and caret across refresh", () => {
   const f = fixture(), value = snapshot();
