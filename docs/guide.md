@@ -372,6 +372,57 @@ erga daemon run --server https://erga.example.com --token-file ~/.config/erga/se
 
 > Credentials are sent via `Authorization: Bearer` headers, never in URLs. On trusted private networks, explicit `http://` daemon connections are also supported, though HTTPS is recommended.
 
+### Open a machine's local web service
+
+Choose **Browser** in the session panel menu or **Machines → New tab → Browser**.
+Enter a port such as `5173` or a URL like `http://localhost:5173/app?q=1#top`.
+HTTP links to `localhost`, `127.0.0.1` and `[::1]` in chat and workspace terminals
+open on the machine that owns the link, not on the device running your browser.
+In portrait, **Expand browser** and **Restore split view** switch between the
+full panel and the conversation without reloading the page. Use **Open in new
+tab** for sites that disallow embedding. Close a preview tab
+to release its connection without stopping the local service.
+
+This requires a workspace-enabled daemon connected over HTTPS or loopback.
+By default the server derives the wildcard domain from the HTTPS console's
+registrable domain, including private suffixes. For `https://erga.example.com`
+route `*.example.com` to this server. For `https://console.example.co.uk` use
+`*.example.co.uk`. No erga configuration is needed for this setup. IP addresses,
+localhost and unknown suffixes are not used for automatic previews.
+
+To override this on all devices, edit **Settings → General → Preview domain**.
+Enter `example.com` or `*.example.com`, clear the field to disable previews,
+or choose **Use automatic** to resume inference. Changing the domain closes
+old previews; reload erga to apply the new frame policy. This does not create
+DNS records. Optional server environment settings:
+
+```sh
+ERGA_PUBLIC_ORIGIN=https://erga.example.com
+ERGA_PREVIEW_DOMAIN=example.com
+```
+
+Saved choices take precedence over `ERGA_PREVIEW_DOMAIN`. Set `ERGA_PUBLIC_ORIGIN`
+to restrict normal erga traffic to the exact console host and loopback. Saving
+a preference also pins the console origin unless overridden by that variable.
+Each preview has a random `erga-preview-<id>.example.com` host and is tied to
+the requesting HTTPS console. Use a separate DNS zone or an explicit override
+if another instance already uses that wildcard.
+
+For Cloudflare Tunnel, keep the exact console route first, then route
+`*.example.com` to the same erga server (usually `http://127.0.0.1:7789`).
+Preserve the incoming Host header, enable WebSockets and bypass caching for
+preview hosts. Check that a proxied wildcard CNAME points to
+`<tunnel-uuid>.cfargotunnel.com`. Cloudflare Universal SSL normally covers
+this first level, not `*.preview.example.com`. No route to port 5173 is needed.
+
+Each preview uses a one-time authorization and a host-only cookie bound to your
+browser sign-in and the current daemon connection. Sharing the URL does not
+grant access. Sign-out, daemon replacement and 30 minutes without another
+request revoke access. Use trusted development services: their scripts run in
+your browser. The proxy supports same-origin HTTP, streaming and WebSockets,
+not upstream cookies, HTTP authentication, cross-origin redirects, or rewriting
+hard-coded URLs inside scripts. Use relative URLs for APIs and hot reload.
+
 ## CLI Reference
 
 Install the [erga skill](skills/erga/SKILL.md) once from this checkout with
@@ -586,6 +637,10 @@ erga conn teams connect <session> --account <account-id>
 erga conn teams status --account <account-id>
 erga conn teams disconnect --account <account-id>
 
+# Optional self-hosted Bot and delegated Graph routes
+erga conn teams bridge status --json
+erga conn teams bridge drafts --json
+
 # Control installed systemd user services (status / start / stop / restart)
 erga server restart
 erga daemon status
@@ -601,7 +656,9 @@ Reload and rewind still require confirmed idle activity.
 
 </details>
 
-For the full list of CLI commands and options, see [CLI coverage](cli-api-coverage.md).
+For personal and group bots, private drafts and explicitly approved owner sends,
+see [Teams bridge setup](teams-bridge.md). For the full list of CLI commands and options,
+see [CLI coverage](cli-api-coverage.md).
 
 ## Configuration & Operations
 

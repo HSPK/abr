@@ -41,6 +41,7 @@ Teams and project planning are server-only and inherit `--server`, `--token-file
 | Teams state/accounts: GET `/api/teams`, `/api/teams/accounts` | check aggregation only | `conn teams status/accounts` |
 | Teams connect/disconnect: POST `/api/teams` | missing | `conn teams connect <session> [--account ID]`, `disconnect`; revision-bound, no Azure default changes |
 | Teams health/send: GET `/api/teams/check`, POST `/api/teams/send` | check/send | unchanged |
+| Optional Bot and Graph bridge: POST `/api/teams/bridge` | missing | `conn teams bridge status/history/send/draft/drafts/approve/reject/receipt`; `login` runs only on the server host. See [setup](teams-bridge.md). |
 
 ## Batch extension reload
 

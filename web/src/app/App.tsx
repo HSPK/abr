@@ -143,8 +143,9 @@ export function App() {
   }
   const showStatus = () => statusState() === "creating" || statusState() === "restarting";
   const mobileMergedHeader = () => view.compact && view.page === "sessions" && (view.selected || Boolean(view.activeCreation));
+  const toolsAbove = () => sessionToolsView.stacked && !!view.sessionPanel;
   const controlsOnTools = () => !!view.sessionPanel &&
-    (sessionToolsView.singlePanel || sessionToolsView.collapsedConversation || view.sessionPanelSide === "right");
+    (sessionToolsView.singlePanel || sessionToolsView.stacked || sessionToolsView.collapsedConversation || view.sessionPanelSide === "right");
   function closeWindow() {
     const trigger = document.querySelector<HTMLElement>('.issue-session-pill[aria-expanded="true"]');
     actions.issueAgent.close();
@@ -165,7 +166,7 @@ export function App() {
   onMount(() => queueMicrotask(() => runWithOwner(owner, () => {
     actions = startApplication(sessionViewport, documents.confirmSignOut, issues.created);
   })));
-  const callbacks: Pick<ApplicationActions, "aliases" | "setSessionFilter" | "toggleFavorite" | "selectSession" | "openProject" | "browseMachine" | "setMachineStatus" | "machineRequest" | "copy" | "notify" | "contextFor" | "contextAction"> = {
+  const callbacks: Pick<ApplicationActions, "aliases" | "setSessionFilter" | "toggleFavorite" | "selectSession" | "openProject" | "browseMachine" | "setMachineStatus" | "machineRequest" | "browserRequest" | "copy" | "notify" | "contextFor" | "contextAction"> = {
     get aliases() { return actions.aliases; },
     openProject: id => {
       const draft = view.page === "project" && view.projectId === id && documents.get(id);
@@ -178,6 +179,7 @@ export function App() {
     browseMachine: (id: string) => actions.browseMachine(id),
     setMachineStatus: (status: string | undefined) => actions.setMachineStatus(status),
     machineRequest: (id, query, signal) => actions.machineRequest(id, query, signal),
+    browserRequest: body => actions.browserRequest(body),
     copy: (value, onError) => actions.copy(value, onError),
     notify: (message: string) => actions.notify(message),
     contextFor: (target: Element | null) => actions.contextFor(target),
@@ -300,11 +302,12 @@ export function App() {
             </div>
             <div id="selected-workspace" class="selected-workspace" hidden={!view.selected && !view.activeCreation}
               data-draft={activeDraft() ? true : undefined} data-creating={view.activeCreation && (!activeDraft() || activeDraft()?.busy) ? true : undefined}>
-              <div class="operation-grid" data-session-panel={Boolean(view.sessionPanel)} data-single-panel={sessionToolsView.singlePanel} data-panel-side={view.sessionPanelSide}><div id="conversation-column" class="conversation-column"
+              <div class="operation-grid" data-session-panel={Boolean(view.sessionPanel)} data-browser={view.sessionPanel === "browser" || undefined}
+                data-single-panel={sessionToolsView.singlePanel} data-panel-side={toolsAbove() ? "top" : view.sessionPanelSide}><div id="conversation-column" class="conversation-column"
                 data-narrow={sessionToolsView.narrowConversation || undefined} inert={sessionToolsView.collapsedConversation}>
                 <section class="history-panel" data-has-history="false" aria-labelledby="history-heading">
                   <div class="panel-header conversation-heading">
-                    <SidebarToggle id="conversation-nav-toggle" actions={() => actions} hidden={!mobileMergedHeader()} />
+                    <SidebarToggle id="conversation-nav-toggle" actions={() => actions} hidden={!mobileMergedHeader() || toolsAbove()} />
                     <SessionPanelHeading actions={() => actions} kind="conversation" path={view.activeCreation ? undefined : view.target.path}
                       label={view.activeCreation ? "New session" : view.target.title}
                       leading={<>
@@ -319,7 +322,7 @@ export function App() {
                       </>}
                       showPicker={!view.activeCreation && (sessionToolsView.singlePanel || !view.sessionPanel)}
                       trailing={<span class="conversation-status" hidden={!!activeDraft() && !activeDraft()?.busy} title={statusText()}>
-                        <Show when={expandedIssue() || sessionToolsView.singlePanel || showStatus()}>
+                        <Show when={expandedIssue() || sessionToolsView.singlePanel || sessionToolsView.stacked || showStatus()}>
                           <SessionIndicator decorative state={statusState()} />
                         </Show>
                         <span role="status" aria-label="Session status" classList={{ "visually-hidden": !showStatus() }}>{statusText()}</span>
@@ -328,7 +331,7 @@ export function App() {
                         {id => <SessionTitle id={id} actions={() => actions} />}
                       </Show>
                     </SessionPanelHeading>
-                    <Show when={mobileMergedHeader() && (!view.connection.connected || view.connection.degraded)}>
+                    <Show when={mobileMergedHeader() && !toolsAbove() && (!view.connection.connected || view.connection.degraded)}>
                       <button type="button" class={`connection-dot header-connection-dot${view.connection.reconnecting ? " reconnecting" : ""}${view.connection.degraded ? " degraded" : ""}`}
                         aria-description="Reconnect to the server"
                         title={view.connection.degraded ? view.connection.reason : view.connection.label}

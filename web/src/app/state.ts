@@ -7,7 +7,7 @@ import type { IssueSidebarState } from "./page-state-storage.ts";
 
 export type WorkspacePage = "sessions" | "project" | "machines" | "connections" | "settings" | "inbox";
 export type SidebarGroup = Exclude<WorkspacePage, "settings" | "project" | "inbox">;
-export type SessionPanelKind = "" | "files" | "todos" | "schedules" | "tasks" | "agents" | "mcp" | "lsp" | "memory" | "skills";
+export type SessionPanelKind = "" | "files" | "browser" | "todos" | "schedules" | "tasks" | "agents" | "mcp" | "lsp" | "memory" | "skills";
 export interface CreatingSessionRow { id: string; cwd: string; machineId: string; projectAlias?: string; draftId?: string }
 export interface IssueWindow {
   projectId: string;
@@ -151,6 +151,7 @@ export interface UIState {
   usagePage: "summary" | "context";
   sessionPanel: SessionPanelKind;
   sessionPanelWidth: number | null;
+  sessionPanelHeight: number | null;
   sessionPanelSide: "left" | "right";
   editor: { mode: "name" | "tags"; busy: boolean; title: string; conflict: boolean };
   signedIn: boolean;
@@ -208,6 +209,7 @@ function initialView(): UIState { return {
   usagePage: "summary",
   sessionPanel: "",
   sessionPanelWidth: null,
+  sessionPanelHeight: null,
   sessionPanelSide: "right",
   editor: { mode: "name", busy: false, title: "", conflict: false },
   signedIn: false,

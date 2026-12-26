@@ -29,7 +29,7 @@ import { ProjectRecords, projectTables } from "./project-records.js";
 const LIFECYCLE_REPROJECT_TYPES = new Set(["session.shutdown", "bridge.detached", "session.title_changed"]);
 const LIFECYCLE_REPROJECT_SQL = [...LIFECYCLE_REPROJECT_TYPES].map((type) => `'${type}'`).join(",");
 const MACHINE_CONTACT_PERSIST_MS = 60000;
-export const RETAINED_TABLES = ["sessions", "machines", "commands", "permission_claims", "connection_deliveries", "browser_sessions", "store_meta", "session_annotations", "session_read_markers", "message_pins", "favorites", "inventory_aliases", "project_colors", "projects", "project_records", "inbox"] as const;
+export const RETAINED_TABLES = ["sessions", "machines", "commands", "permission_claims", "connection_deliveries", "teams_pending", "browser_sessions", "store_meta", "session_annotations", "session_read_markers", "message_pins", "favorites", "inventory_aliases", "project_colors", "projects", "project_records", "inbox"] as const;
 
 export function commandMetadata(command: Command | CommandMetadata): CommandMetadata {
   const { id, sessionId, generation, kind } = command;
@@ -372,6 +372,9 @@ export class BridgeStore {
       DROP INDEX IF EXISTS commands_pending;
       CREATE TABLE IF NOT EXISTS connection_deliveries (
         id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, receipt TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS teams_pending (
+        id TEXT PRIMARY KEY, expires INTEGER NOT NULL, body TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS browser_sessions (
         session_hash TEXT PRIMARY KEY,
@@ -1344,6 +1347,32 @@ export class BridgeStore {
     return Number(row?.bytes ?? 0);
   }
 
+  pendingTeams() {
+    this.run("DELETE FROM teams_pending WHERE expires<=? OR EXISTS (SELECT 1 FROM commands WHERE commands.id=teams_pending.id)", Date.now());
+    return this.statement("SELECT body FROM teams_pending ORDER BY rowid LIMIT 64").all()
+      .map(row => bridgePendingSchema.parse(JSON.parse(String(row.body))));
+  }
+  enqueueTeams(input: BridgePending, beforeCommit?: () => void): BridgePending | "duplicate" | "full" {
+    const pending = bridgePendingSchema.parse(input);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const claimed = this.statement("SELECT 1 FROM commands WHERE id=?").get(pending.id);
+      const existing = this.statement("SELECT body FROM teams_pending WHERE id=?").get(pending.id);
+      let result: BridgePending | "duplicate" | "full";
+      if (claimed) result = "duplicate";
+      else if (existing) result = bridgePendingSchema.parse(JSON.parse(String(existing.body)));
+      else if (Number(this.statement("SELECT count(*) AS n FROM teams_pending").get()!.n) >= 64) result = "full";
+      else {
+        this.run("INSERT INTO teams_pending(id,expires,body) VALUES(?,?,?)", pending.id, pending.expires, JSON.stringify(pending));
+        result = pending;
+      }
+      beforeCommit?.();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
+  }
+  finishTeams(id: string) { this.run("DELETE FROM teams_pending WHERE id=?", id); }
+
   connectionDelivery(id: string): { fingerprint: string; receipt: ConnectionDelivery } | undefined {
     const row = this.statement("SELECT fingerprint,receipt FROM connection_deliveries WHERE id=?").get(id);
     return row ? { fingerprint: String(row.fingerprint), receipt: connectionDeliverySchema.parse(JSON.parse(String(row.receipt))) } : undefined;
@@ -1575,3 +1604,4 @@ function addSearchPreview(event: BridgeEvent, searchText: string, query: string)
   return eventSchema.parse({ ...event, data: { ...event.data, searchPreview: snippet.slice(0, 260) } });
 }
 import { connectionDeliverySchema, type ConnectionDelivery } from "../protocol/connection-delivery.js";
+import { bridgePendingSchema, type BridgePending } from "../protocol/teams-bridge.js";

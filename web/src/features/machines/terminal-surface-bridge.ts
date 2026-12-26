@@ -1,3 +1,5 @@
+import { previewAddress } from "../../../../src/protocol/browser-preview.ts";
+
 interface Options {
   fontSize(): number; preferWebgl(): boolean;
   ready(cols: number, rows: number): void;
@@ -7,6 +9,7 @@ interface Options {
   results(index: number, count: number): void;
   selection(value: boolean): void;
   copy(text: string): void;
+  preview?: ((href: string) => void) | undefined;
   find(): void;
   error(message: string): void;
   resetting(): void;
@@ -58,7 +61,9 @@ export class TerminalSurfaceBridge {
     else if (message.type === "link" && typeof message.uri === "string" && message.uri.length <= 8192) {
       try {
         const url = new URL(message.uri);
-        if (url.protocol === "http:" || url.protocol === "https:") window.open(url.href, "_blank", "noopener,noreferrer");
+        if (url.username || url.password) return;
+        if (this.enabled && this.options.preview && previewAddress(message.uri)) this.options.preview(url.href);
+        else if (url.protocol === "http:" || url.protocol === "https:") window.open(url.href, "_blank", "noopener,noreferrer");
       } catch {}
     }
   };

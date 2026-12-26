@@ -39,30 +39,36 @@ export function FileNavigation(props: {
 }
 
 export function FileToolbar(props: {
-  model: FileWorkspace;
   label: string;
   disabled?: boolean;
-  changeFolder(path: string): void;
   children: JSX.Element;
   trailing?: JSX.Element;
-}) {
+} & ({ model: FileWorkspace; changeFolder(path: string): void } | { address: string; navigate(value: string): void })) {
   let input!: HTMLInputElement;
-  const address = () => props.model.activePath() || props.model.root();
+  const address = () => "model" in props ? props.model.activePath() || props.model.root() : props.address;
+  const browser = "navigate" in props;
   return <form class="file-workspace-toolbar" onSubmit={event => {
     event.preventDefault();
-    if (input.value === address()) input.blur();
+    if ("navigate" in props) {
+      const value = input.value;
+      input.blur();
+      props.navigate(value);
+    } else if (input.value === address()) input.blur();
     else props.changeFolder(input.value);
   }}>
     <div class="file-navigation-actions">{props.children}</div>
     <span class="file-address">
       <input ref={input} class="file-path-input" aria-label={props.label} value={address()}
-        autocomplete="off" spellcheck={false} maxLength={4096} disabled={props.disabled}
+        autocomplete="off" spellcheck={false} maxLength={browser ? 8192 : 4096} disabled={props.disabled}
+        autocapitalize={browser ? "off" : undefined} enterkeyhint={browser ? "go" : undefined} placeholder={browser ? "Port or local URL" : undefined}
         onFocus={() => input.select()} onBlur={() => { input.value = address(); }}
         onKeyDown={event => {
           if (event.key !== "Escape" || event.isComposing) return;
           event.preventDefault(); event.stopPropagation(); input.blur();
         }} />
-      <span class="file-address-display" aria-hidden="true" dir="rtl"><bdi dir="ltr">{address()}</bdi></span>
+      <span class="file-address-display" aria-hidden="true" dir={browser ? "ltr" : "rtl"}>
+        <bdi dir="ltr">{browser ? address().replace(/^http:\/\//, "") : address()}</bdi>
+      </span>
     </span>
     {props.trailing}
   </form>;

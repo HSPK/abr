@@ -165,10 +165,14 @@ export async function setAutoAgents(enabled: boolean, home = configHome()): Prom
 
 async function updateExtensionSettings(patch: Partial<Omit<ExtensionSettings, "version">>, home: string) {
   const settings = await loadExtensionSettings(home);
-  const path = join(home, "extension-settings.json");
-  const temporary = join(home, `.extension-settings-${randomUUID()}.tmp`);
+  await writeSettings(home, "extension-settings", { ...settings, ...patch });
+}
+
+export async function writeSettings(home: string, name: "extension-settings" | "browser-preview", settings: object) {
+  const path = join(home, `${name}.json`);
+  const temporary = join(home, `.${name}-${randomUUID()}.tmp`);
   try {
-    await writeFile(temporary, `${JSON.stringify({ ...settings, ...patch })}\n`, { mode: 0o600, flag: "wx" });
+    await writeFile(temporary, `${JSON.stringify(settings)}\n`, { mode: 0o600, flag: "wx" });
     await rename(temporary, path);
   } finally {
     await unlink(temporary).catch((error: unknown) => {

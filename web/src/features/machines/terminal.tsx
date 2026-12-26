@@ -8,7 +8,7 @@ import { TerminalConnection } from "./terminal-connection.ts";
 import { TerminalSurfaceBridge } from "./terminal-surface-bridge.ts";
 import { machineError, type MachineActions, type MachineSettings, type MachineTab } from "./types.ts";
 
-export function MachineTerminal(props: { tab: MachineTab; active: boolean; online: boolean; settings: MachineSettings; actions: MachineActions; existing?: boolean }) {
+export function MachineTerminal(props: { tab: MachineTab; active: boolean; online: boolean; settings: MachineSettings; actions: MachineActions; existing?: boolean; preview?: (href: string) => void }) {
   let frame!: HTMLIFrameElement, searchInput: HTMLInputElement | undefined;
   let surface: TerminalSurfaceBridge | undefined, connection: TerminalConnection | undefined;
   let disposed = false, opening = false, opened = Boolean(props.existing), surfaceReady = false;
@@ -78,6 +78,7 @@ export function MachineTerminal(props: { tab: MachineTab; active: boolean; onlin
       results: (index, count) => setMatches(`${index < 0 ? 0 : index + 1} / ${count}`),
       selection: () => {},
       copy: text => void clipboard.copy(cleanText(text)),
+      preview: props.preview,
       find: openFind,
       error: text => { setStatus("error"); setMessage(text); },
       resetting: () => {

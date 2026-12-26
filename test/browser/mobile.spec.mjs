@@ -258,6 +258,28 @@ async function mockVisualViewport(page, width, height, visualHeight = height) {
   }, { width, height: visualHeight });
 }
 
+test("portrait tools leave the composer and messages usable above the keyboard", async ({ page }, info) => {
+ await mockVisualViewport(page, 390, 844);
+ await login(page);
+ await page.locator("#message-panel-choice").tap();
+ await page.getByRole("menuitem", { name: "Plan", exact: true }).tap();
+ const tools = page.locator("#session-tools-panel");
+ const grip = page.getByRole("separator", { name: "Resize session tools" });
+ await grip.press("End");
+ const expanded = await tools.boundingBox();
+ await page.locator("#message").fill("Typing with a panel open");
+ await page.evaluate(() => window.__setMockVisualViewport({ height: 420 }));
+ await expect(page.locator("html")).toHaveAttribute("data-keyboard-open", "true");
+ await expect.poll(async () => (await tools.boundingBox()).height).toBeLessThan(expanded.height);
+ await expect.poll(() => page.locator("#message-form").evaluate(el => visualViewport.height - el.getBoundingClientRect().bottom)).toBe(4);
+ expect((await page.locator("#events").boundingBox()).height).toBeGreaterThan(50);
+ await expect(grip).toHaveAttribute("aria-orientation", "horizontal");
+ await page.screenshot({ path: info.outputPath("portrait-keyboard.png"), fullPage: true });
+ await page.evaluate(() => window.__setMockVisualViewport({ height: 844 }));
+ await expect.poll(() => tools.boundingBox()).toEqual(expanded);
+ await expect(page.locator("#message")).toHaveValue("Typing with a panel open");
+});
+
 for (const { width, height, top, bottomInset, visual, inner = height, available = height } of [
   { width: 402, height: 874, top: 62, bottomInset: 34, visual: 812, inner: 812 },
   { width: 402, height: 812, top: 62, bottomInset: 34, visual: 812 },

@@ -15,6 +15,7 @@ import { MachineList } from "./list.tsx";
 import { MachineOverview, OpenTerminals } from "./overview.tsx";
 import { MachineFiles } from "./files.tsx";
 import { MachineTerminal } from "./terminal.tsx";
+import { MachineBrowserPage } from "../browser/local-browser.tsx";
 import { SessionLaunchSettingsPanel } from "../sessions/launch-settings.tsx";
 import { BoundedCache, estimatedBytes } from "../timeline/state.ts";
 import { machineError, machineTabLabel, type MachineActions, type MachineSettings, type MachineTab } from "./types.ts";
@@ -70,6 +71,14 @@ export function MachineBrowser(props: { actions: () => ApplicationActions }) {
 export function MachinesPage(props: { actions: MachineActions }) {
   const selected = () => view.selectedMachine;
   const [tabs, setTabs] = createSignal<MachineTab[]>([]);
+  const [addresses, setAddresses] = createSignal(new Map<string, string>());
+  function tabLabel(tab: MachineTab) {
+    const href = addresses().get(tab.id);
+    if (!href || !tabs().some(item => item !== tab && item.machineId === tab.machineId && item.kind === "browser")) {
+      return machineTabLabel(tab.kind);
+    }
+    return new URL(href).host;
+  }
   const [activeTabs, setActiveTabs] = createSignal(new Map<string, string>());
   const [settings, setSettings] = createSignal(new Map<string, MachineSettings>());
   const [info, setInfo] = createSignal<{ id: string; data: Info }>();
@@ -126,16 +135,19 @@ export function MachinesPage(props: { actions: MachineActions }) {
     } catch (failure) { if (requestVersion === version && !infoController.signal.aborted) setError(machineError(failure)); }
     finally { if (requestVersion === version) setLoading(false); }
   }
-  function addTab(kind: MachineTab["kind"]) {
+  function addTab(kind: MachineTab["kind"], href?: string) {
     const id = selected();
     if (!id || !machine()?.connected || !details()) return;
+    const existing = href && tabs().find(item => item.machineId === id && addresses().get(item.id) === href);
+    if (existing) { selectTab(existing.id); return; }
     if (tabs().length >= 12 || tabs().filter(tab => tab.machineId === id).length >= 8) { setError(tabLimitMessage); return; }
     const tab: MachineTab = { id: commandId(), machineId: id, kind,
-      path: machineSettings(id).directory.trim() || details()?.root, homePath: details()?.root };
+      path: kind === "browser" ? href ?? "" : machineSettings(id).directory.trim() || details()?.root, homePath: details()?.root };
     setTabs(previous => [...previous, tab]); selectTab(tab.id);
   }
   function closeTab(tab: MachineTab) {
     if (tab.kind === "terminal") { requestTerminalClose(tab.machineId, tab.id); return; }
+    if (tab.kind === "browser") setAddresses(previous => { const next = new Map(previous); next.delete(tab.id); return next; });
     if (activeTabs().get(tab.machineId) === tab.id) setActiveTabs(previous => new Map(previous).set(tab.machineId, "overview"));
     setTabs(previous => previous.filter(item => item.id !== tab.id));
     if (error() === tabLimitMessage) setError("");
@@ -190,7 +202,7 @@ export function MachinesPage(props: { actions: MachineActions }) {
   createEffect(() => {
     if (!view.signedIn) {
       version++; infoController?.abort(); summaries.clear();
-      setTabs([]); setActiveTabs(new Map()); setSettings(new Map()); setInfo(undefined); setError("");
+      setTabs([]); setAddresses(new Map()); setActiveTabs(new Map()); setSettings(new Map()); setInfo(undefined); setError("");
       setClosing(undefined); setClosingBusy(false); setClosingError(""); closeDialog("close-terminal-dialog");
     }
     if (view.page !== "machines" || !view.signedIn) setNewTabOpen(false);
@@ -218,8 +230,9 @@ export function MachinesPage(props: { actions: MachineActions }) {
             <For each={tabs().filter(tab => tab.machineId === selected())}>{tab =>
               <span class="machine-tab-item" data-active={currentTab() === tab.id} data-tab-id={tab.id} data-tab-kind={tab.kind}>
                 <Button id={`machine-tab-${tab.id}`} class="machine-tab" role="tab" aria-controls={`machine-panel-${tab.id}`}
-                  aria-selected={currentTab() === tab.id} title={tab.path} tabIndex={currentTab() === tab.id ? 0 : -1} onClick={() => selectTab(tab.id)}><Icon name={tab.kind === "files" ? "folder" : "terminal"} />{machineTabLabel(tab.kind)}</Button>
-                <Button class="machine-tab-close" aria-label={`Close ${machineTabLabel(tab.kind)}`} onClick={() => closeTab(tab)}><Icon name="close" /></Button>
+                  aria-selected={currentTab() === tab.id} title={addresses().get(tab.id) ?? tab.path} tabIndex={currentTab() === tab.id ? 0 : -1} onClick={() => selectTab(tab.id)}>
+                  <Icon name={tab.kind === "files" ? "folder" : tab.kind === "browser" ? "preview" : "terminal"} />{tabLabel(tab)}</Button>
+                <Button class="machine-tab-close" aria-label={`Close ${tabLabel(tab)}`} onClick={() => closeTab(tab)}><Icon name="close" /></Button>
               </span>
             }</For>
           </div>
@@ -229,6 +242,7 @@ export function MachinesPage(props: { actions: MachineActions }) {
               <DropdownMenu.Portal><DropdownMenu.Content ref={stabilizeMenuPointer} class="context-menu machine-new-tab-menu">
                 <DropdownMenu.Item class="context-item" onSelect={() => addTab("files")}><Icon name="folder" />Files</DropdownMenu.Item>
                 <DropdownMenu.Item class="context-item" onSelect={() => addTab("terminal")}><Icon name="terminal" />Terminal</DropdownMenu.Item>
+                <DropdownMenu.Item class="context-item" onSelect={() => addTab("browser")}><Icon name="preview" />Browser</DropdownMenu.Item>
               </DropdownMenu.Content></DropdownMenu.Portal>
             </DropdownMenu>
           </div>
@@ -270,9 +284,15 @@ export function MachinesPage(props: { actions: MachineActions }) {
       </Show>
       <For each={tabs()}>{tab => <div id={`machine-panel-${tab.id}`} class="machine-tab-panel" role="tabpanel"
         aria-labelledby={`machine-tab-${tab.id}`} hidden={tab.machineId !== selected() || currentTab() !== tab.id}>
-        <Show when={tab.kind === "files"} fallback={<MachineTerminal tab={tab} actions={props.actions} existing={tab.existing}
+        <Show when={tab.kind === "browser"}>
+          <MachineBrowserPage machineId={tab.machineId} request={props.actions.browserRequest} href={tab.path ?? ""}
+            change={href => setAddresses(previous => new Map(previous).set(tab.id, href))} />
+        </Show>
+        <Show when={tab.kind === "terminal"}><MachineTerminal tab={tab} actions={props.actions} existing={tab.existing}
+          preview={href => { if (selected() === tab.machineId && currentTab() === tab.id) addTab("browser", href); }}
           active={view.page === "machines" && selected() === tab.machineId && currentTab() === tab.id}
-          online={view.machine.all.find(machine => machine.id === tab.machineId)?.connected ?? false} settings={machineSettings(tab.machineId)} />}>
+          online={view.machine.all.find(machine => machine.id === tab.machineId)?.connected ?? false} settings={machineSettings(tab.machineId)} /></Show>
+        <Show when={tab.kind === "files"}>
           <MachineFiles tab={tab} actions={props.actions} active={view.page === "machines" && selected() === tab.machineId && currentTab() === tab.id}
             online={view.machine.all.find(machine => machine.id === tab.machineId)?.connected ?? false} settings={machineSettings(tab.machineId)} />
         </Show>

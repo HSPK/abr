@@ -17,6 +17,7 @@ import { HistorySourceError } from "../../dist/history/history-source.js";
 import { UserNavigationCollector } from "../../dist/history/user-navigation.js";
 import { messageText } from "../../extensions/copilot/message-content.mjs";
 import { MachineWorkspace } from "../../dist/workspace/machine-workspace.js";
+import { BrowserPreviewChannels } from "../../dist/workspace/browser-preview.js";
 import { HttpError } from "../../dist/shared/service.js";
 import { TeamsError } from "../../dist/teams/teams-client.js";
 import { NativeImageBytes } from "../../dist/history/native-image-bytes.js";
@@ -369,7 +370,7 @@ async function connectMachine(machineId, hostname, inventory = []) {
   await once(socket, "open");
   const registered = once(socket, "message");
   socket.send(JSON.stringify({ type: "snapshot", machineId, hostname, sessions: inventory,
-    workspace: true, workspaceVersion: 2, terminalStream: true, fileTools: true, gitDiff: true, fileRevisions: true }));
+    workspace: true, workspaceVersion: 2, terminalStream: true, browserPreview: true, fileTools: true, gitDiff: true, fileRevisions: true }));
   socket.send(JSON.stringify({ type: "heartbeat" }));
   const message = JSON.parse((await registered)[0].toString());
   if (message.type !== "heartbeat") {
@@ -377,9 +378,12 @@ async function connectMachine(machineId, hostname, inventory = []) {
     throw new Error(`Fixture machine registration failed: ${JSON.stringify(message)}`);
   }
   sockets.set(machineId, socket);
+  const previews = new BrowserPreviewChannels({ url: fixtureOrigin, token: TEST_TOKEN });
+  socket.on("close", () => previews.close());
   socket.on("close", () => machineWorkspaces.get(machineId)?.disconnectTerminals());
   socket.on("message", (raw) => {
     const frame = JSON.parse(raw.toString());
+    if (frame.type === "browser-preview") return previews.open(frame);
     if (frame.type === "machine-terminal-control") {
       machineWorkspaces.get(machineId)?.handleTerminal(frame.channelId, frame.command, event => {
         if (socket.readyState !== WebSocket.OPEN) return false;

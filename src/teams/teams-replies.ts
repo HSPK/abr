@@ -40,6 +40,7 @@ interface ReplyContext {
   waiting: () => Promise<void>;
   intervalMs?: number;
   timeoutMs?: number;
+  finalOnly?: boolean;
 }
 function answerText(data: Record<string, unknown>) {
   const text = messageText(data);
@@ -48,6 +49,10 @@ function answerText(data: Record<string, unknown>) {
 }
 export async function teamsReply(context: ReplyContext): Promise<string> {
   const { read, signal, messageId, head } = context;
+  function unavailable(message: string) {
+    if (context.finalOnly) throw new TeamsError(message);
+    return message;
+  }
   let cursor = head?.cursor ?? 0, epoch = head?.epoch, matched = false, answer = "", notified = false;
   let readFailure: HistorySourceError | undefined;
   const deadline = Date.now() + (context.timeoutMs ?? 15 * 60 * 1000);
@@ -68,7 +73,7 @@ export async function teamsReply(context: ReplyContext): Promise<string> {
           if (event.id === messageId || data.messageId === messageId) {
             matched = true;
           } else if (matched) {
-            return "Another input reached this conversation. Select this session in erga to read native history; no unrelated messages were forwarded.";
+            return unavailable("Another input reached this conversation. Select this session in erga to read native history; no unrelated messages were forwarded.");
           }
         }
         if (!matched) continue;
@@ -80,10 +85,10 @@ export async function teamsReply(context: ReplyContext): Promise<string> {
             answer = answerText(publicEvent((full.data as StoredEvent).event).data);
           } else answer = answerText(data);
           // Native model-loop turn IDs change across tool calls; final_answer ends the matched input's reply.
-          if (data.phase === "final_answer") return answer || "Copilot finished without a text reply. Select this session in erga for recorded details.";
+          if (data.phase === "final_answer") return answer || unavailable("Copilot finished without a text reply. Select this session in erga for recorded details.");
         }
-        if (event.type === "assistant.turn_end" || event.type === "session.idle") return answer || "Copilot finished without a text reply. Select this session in erga for recorded details.";
-        if (event.type === "session.error" || event.type === "session.shutdown") return "Copilot stopped before a reply was recorded. Select this session in erga for recorded details.";
+        if (event.type === "assistant.turn_end" || event.type === "session.idle") return answer || unavailable("Copilot finished without a text reply. Select this session in erga for recorded details.");
+        if (event.type === "session.error" || event.type === "session.shutdown") return unavailable("Copilot stopped before a reply was recorded. Select this session in erga for recorded details.");
       }
       const next = reply.page.hasMore ? reply.page.cursor : reply.page.highWatermark;
       if (next < cursor || reply.page.hasMore && next <= cursor) throw new TeamsError("Native history cursor did not advance.");
@@ -105,7 +110,7 @@ export async function teamsReply(context: ReplyContext): Promise<string> {
       await delay(context.intervalMs ?? 1000, undefined, { signal });
     }
   }
-  return readFailure
+  return unavailable(readFailure
     ? `Input was accepted, but ${readFailure.code === "history_missing" ? "its native history file was not found" : "its recorded reply could not be read yet"}. Select this session in erga to retry history reads; do not resend the input.`
-    : "Input was accepted, but no final reply was recorded before the wait ended. Select this session in erga to read native history; do not resend the input.";
+    : "Input was accepted, but no final reply was recorded before the wait ended. Select this session in erga to read native history; do not resend the input.");
 }

@@ -5,6 +5,13 @@ import { RequestFailure, failureMessage, type Request } from "../shared/request.
 import { isRecord } from "../shared/guards.ts";
 import type { ApplicationActions } from "./contracts.ts";
 
+export function createBrowserRequests(request: Request): Pick<ApplicationActions, "browserRequest" | "previewSettings"> {
+  return {
+    browserRequest: body => request("/api/browser", { method: "POST", body }),
+    previewSettings: body => request("/api/browser/settings", body ? { method: "PUT", body } : {}),
+  };
+}
+
 export function createMachineRequest(request: Request, disconnect: (message: string) => void): ApplicationActions["machineRequest"] {
   return async (id, query, signal) => {
     try {

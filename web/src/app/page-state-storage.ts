@@ -16,11 +16,12 @@ const issueSidebar = z.object({
   label: z.string().max(40), machine: z.string().max(128), sort: z.enum(["Priority", "Issue ID", "Title"]),
 }).strict();
 export type IssueSidebarState = z.infer<typeof issueSidebar>;
-const panelKind = z.enum(["", "files", "todos", "schedules", "tasks", "agents", "mcp", "lsp", "memory", "skills"]);
+const panelKind = z.enum(["", "files", "browser", "todos", "schedules", "tasks", "agents", "mcp", "lsp", "memory", "skills"]);
 const panelWidth = z.number().finite().min(220).nullable();
 const panelSide = z.enum(["left", "right"]);
 const panelSettings = z.object({
   panel: panelKind, lastPanel: panelKind, width: panelWidth, side: panelSide,
+  height: z.number().finite().positive().optional(),
 }).strict();
 export type SessionPanelSettings = z.infer<typeof panelSettings>;
 const fileWorkspace = z.object({

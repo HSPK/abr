@@ -6,6 +6,7 @@ import type { HistoryQuery } from "./history/history-source.js";
 import { interactionCommandFields, interactionReadRequestSchema, interactionReadResultSchema } from "./protocol/interaction-protocol.js";
 import { workspaceRequestSchema, workspaceResultSchema } from "./protocol/machine-workspace-protocol.js";
 import { terminalControlWireSchema, terminalOutputWireSchema } from "./protocol/machine-terminal-protocol.js";
+import { previewTarget } from "./protocol/browser-preview.js";
 import { inspectionKindSchema, inspectionRequestSchema, inspectionResultSchema, modelOptionSchema } from "./protocol/session-inspection-protocol.js";
 
 export const activitySchema = z.enum([
@@ -321,6 +322,7 @@ export const wireSchema = z.discriminatedUnion("type", [
     forkSessions: z.literal(true).optional(),
     sessionLaunchInfo: z.literal(true).optional(),
     terminalStream: z.literal(true).optional(),
+    browserPreview: z.literal(true).optional(),
     receiptAcknowledgements: z.literal(true).optional(),
     stopCheck: z.literal(true).optional(),
   }),
@@ -349,6 +351,7 @@ export const wireSchema = z.discriminatedUnion("type", [
   workspaceResultSchema,
   terminalControlWireSchema,
   terminalOutputWireSchema,
+  previewTarget.extend({ type: z.literal("browser-preview"), channel: z.string().uuid() }),
 ]);
 export type Session = z.infer<typeof sessionSchema>;
 export type Machine = z.infer<typeof machineSchema>;

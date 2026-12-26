@@ -552,6 +552,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
       maxPayload: MAX_COMMAND_BYTES, handshakeTimeout: 10000,
     });
     upstream = socket;
+    const previews = workspace && allowAgentSettings ? new BrowserPreviewChannels(options.upstream) : undefined;
     const stopChecks = new StopChecks(check => sendWire(socket, check));
     socket.on("open", () => {
       retryDelay = 500;
@@ -563,6 +564,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
         abrVersion: version, stopCheck: true as const,
         historyCapabilities: { userNavigation: true as const, images: true as const },
         ...(workspace && allowAgentSettings ? { agentSettings: true as const, agentLaunch: true as const } : {}),
+        ...(previews ? { browserPreview: true as const } : {}),
         ...(workspace ? { workspace: true as const, workspaceVersion: 2 as const, terminalStream: true as const, fileTools: true as const, fileUploads: true as const, gitDiff: true as const, fileRevisions: true as const, backgroundSessions: true as const, forkSessions: true as const, sessionLaunchInfo: true as const } : {}),
         sessions: [] as Session[],
       };
@@ -617,6 +619,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
             }
             sendWire(socket, reply);
           })().catch(error => sendWire(socket, { ...reply, error: errorMessage(error).slice(0, 512) }));
+        } else if (message.type === "browser-preview") {
+          if (!previews || message.machineId !== options.machineId || socket !== upstream || stopping) throw new Error("Browser preview target mismatch");
+          previews.open(message);
         } else if (message.type === "machine-terminal-control") {
           if (message.machineId !== options.machineId || socket !== upstream) throw new Error("Terminal stream target mismatch");
           const send = (event: import("./protocol/machine-terminal-protocol.js").TerminalEvent) =>
@@ -656,6 +661,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
     socket.on("error", (error) => console.error(`[erga-daemon] upstream connection: ${error.message}`));
     socket.on("close", () => {
       stopChecks.close();
+      previews?.close();
       if (upstream !== socket) return;
       workspace?.disconnectTerminals();
       upstream = undefined;
@@ -738,3 +744,4 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
 import { MAX_COMMAND_BYTES } from "../extensions/copilot/image-input.mjs";
 import { SessionLauncher } from "./sessions/session-launcher.js";
 import type { InspectionRequest } from "./protocol/session-inspection-protocol.js";
+import { BrowserPreviewChannels } from "./workspace/browser-preview.js";

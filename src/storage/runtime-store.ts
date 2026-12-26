@@ -3,6 +3,7 @@ import { sessionSchema, sessionAnnotationsSchema, type Session, type Machine, ty
 import { isNativeAdapter } from "../sessions/session-visibility.js";
 import type { BrowserSession, StoreChange } from "./store.js";
 import type { ConnectionDelivery } from "../protocol/connection-delivery.js";
+import type { BridgePending } from "../protocol/teams-bridge.js";
 import { MAX_REALTIME_BYTES, type RealtimeSnapshot } from "./store-protocol.js";
 import { StorePersistence, PersistenceError, type PersistenceOptions } from "./store-persistence.js";
 import { favoriteKey, favoriteTargetSchema, projectKey, type FavoriteTarget } from "../protocol/favorites.js";
@@ -259,6 +260,9 @@ export class RuntimeStore {
   markUnconfirmed(ids: ReadonlySet<string>, reason: string) { return this.persistence.call("markUnconfirmed", [[...ids], reason]); }
   resultPage(after = "") { return this.persistence.call("resultPage", [after]); }
   connectionDelivery(id: string) { return this.persistence.call("connectionDelivery", [id]); }
+  pendingTeams() { return this.persistence.call("pendingTeams", []); }
+  enqueueTeams(input: BridgePending) { return this.persistence.call("enqueueTeams", [input]); }
+  finishTeams(id: string) { return this.persistence.call("finishTeams", [id]); }
   claimConnectionDelivery(fingerprint: string, receipt: ConnectionDelivery) { return this.persistence.call("claimConnectionDelivery", [fingerprint, receipt]); }
   settleConnectionDelivery(receipt: ConnectionDelivery) { return this.persistence.call("settleConnectionDelivery", [receipt]); }
   pendingPayloadBytes() { return this.persistence.pendingBytes + this.persistence.pendingCommandBytes(); }

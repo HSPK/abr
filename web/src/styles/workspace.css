@@ -250,8 +250,8 @@
 }
 #sidebar-trigger:not([hidden]) ~ .workspace-pages {
   & :is(.settings-header, .project-header, .machine-detail-heading, .connection-account-heading, .inbox-heading),
-  &:not(.with-issue-agent:not(.agent-maximized)) .session-page .operation-grid:not([data-session-panel="true"][data-panel-side="left"]) .conversation-heading,
-  &:not(.with-issue-agent:not(.agent-maximized)) .session-page :is([data-panel-side="left"], [data-single-panel="true"]) .session-tools-heading {
+  &:not(.with-issue-agent:not(.agent-maximized)) .session-page .operation-grid:not([data-session-panel="true"]:is([data-panel-side="left"], [data-panel-side="top"])) .conversation-heading,
+  &:not(.with-issue-agent:not(.agent-maximized)) .session-page :is([data-panel-side="left"], [data-panel-side="top"], [data-single-panel="true"]) .session-tools-heading {
     padding-left: calc(var(--sidebar-toggle-size) + var(--panel-header-toolbar-x) + var(--sidebar-toggle-gap));
   }
 }

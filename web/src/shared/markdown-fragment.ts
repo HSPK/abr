@@ -49,6 +49,12 @@ export function secureMarkdownLinks(fragment: DocumentFragment, localLink?: (hre
       if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) {
         anchor.replaceWith(document.createTextNode(anchor.textContent ?? "")); continue;
       }
+      const preview = href && /^http:\/\//i.test(href) && localLink?.(href);
+      if (preview) {
+        anchor.href = "#";
+        anchor.addEventListener("click", event => { event.preventDefault(); preview(); });
+        continue;
+      }
       anchor.href = url.href;
       anchor.target = "_blank";
       anchor.rel = "noopener noreferrer";

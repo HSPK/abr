@@ -33,10 +33,13 @@ const slots = (): Record<InspectionKind, Slot> => ({
   todos: slot(), schedules: slot(), tasks: slot(), quota: slot(), mcp: slot(), lsp: slot(), skills: slot(), context: slot(), models: slot(), messages: slot(), accounts: slot(),
 });
 export function inspectionForPanel(panel: SessionPanelKind): InspectionKind | "" {
-  return panel === "agents" ? "tasks" : panel === "memory" || panel === "files" ? "" : panel;
+  return panel === "agents" ? "tasks" : panel === "memory" || panel === "files" || panel === "browser" ? "" : panel;
 }
 export const [sessionToolsView, setTools] = createStore({
   binding: "", machineId: "", root: "", available: [] as InspectionKind[], online: false, width: 300, maxWidth: 720, singlePanel: false,
+  stacked: false, height: 320, minHeight: 160, maxHeight: 640,
+  browserLink: null as { binding: string; href: string } | null,
+  browserExpanded: false,
   narrowConversation: false, collapsedConversation: false,
   shellDetails: false, selectedAgent: null as AgentSelectionTarget | null,
   models: [] as readonly { id: string; name: string }[],
@@ -81,11 +84,26 @@ export class SessionToolsController {
       // setSession already synchronizes binding and capability changes.
       untrack(() => this.sync());
     });
-    createEffect(() => { view.sessionPanelWidth; view.sessionPanel; this.applyWidth(); });
+    onCleanup(() => this.clear());
     const grid = document.querySelector<HTMLElement>(".operation-grid");
-    const observer = new ResizeObserver(() => this.applyWidth());
-    if (grid) observer.observe(grid);
-    onCleanup(() => { observer.disconnect(); this.clear(); });
+    if (!grid) return;
+    const portrait = matchMedia("(orientation: portrait)");
+    const resize = () => {
+      const expanded = view.sessionPanel === "browser" && sessionToolsView.browserExpanded;
+      if (grid.clientWidth) this.applySize(grid, portrait.matches && !!view.sessionPanel && !expanded, expanded);
+    };
+    createEffect(() => {
+      view.sessionPanelWidth; view.sessionPanelHeight; view.sessionPanel; view.compact;
+      sessionToolsView.browserExpanded;
+      if (view.sessionPanel !== "browser") setTools("browserExpanded", false);
+      untrack(resize);
+    });
+    const observer = new ResizeObserver(resize);
+    observer.observe(grid);
+    observer.observe(layout.ui["interaction-slot"]);
+    observer.observe(layout.ui["composer-feedback"]);
+    portrait.addEventListener("change", resize);
+    onCleanup(() => { portrait.removeEventListener("change", resize); observer.disconnect(); });
   }
   restorePanels(entries: [string, SessionPanelSettings][]) {
     this.panels = new Map(entries);
@@ -96,7 +114,8 @@ export class SessionToolsController {
     const id = this.session?.id;
     if (!id) return;
     this.panels.delete(id);
-    this.panels.set(id, { panel: view.sessionPanel, lastPanel: this.lastPanel, width: view.sessionPanelWidth, side: view.sessionPanelSide });
+    this.panels.set(id, { panel: view.sessionPanel, lastPanel: this.lastPanel, width: view.sessionPanelWidth,
+      height: view.sessionPanelHeight ?? undefined, side: view.sessionPanelSide });
     if (this.panels.size > 100) this.panels.delete(this.panels.keys().next().value!);
   }
   setSession(session: Session | null, ready: boolean) {
@@ -110,13 +129,15 @@ export class SessionToolsController {
         if (data) this.snapshots.set(`${current.binding}\0${kind}`, { data, updatedAt });
       }
       this.resetSession();
+      setTools("browserExpanded", false);
+      setTools("browserLink", null);
       setView("usagePage", "summary");
       if (changed) {
         const saved = session && this.panels.get(session.id);
-        // Live inspection panels can follow selection, but Files belongs to its session.
-        const panel = saved?.panel ?? (session && view.sessionPanel !== "files" ? view.sessionPanel : "");
+        const panel = saved?.panel ?? (session && view.sessionPanel !== "files" && view.sessionPanel !== "browser" ? view.sessionPanel : "");
         this.lastPanel = saved?.lastPanel ?? (panel || "files");
-        setView({ sessionPanel: panel, sessionPanelWidth: saved?.width ?? null, sessionPanelSide: saved?.side ?? "right" });
+        setView({ sessionPanel: panel, sessionPanelWidth: saved?.width ?? null, sessionPanelHeight: saved?.height ?? null,
+          sessionPanelSide: saved?.side ?? "right" });
       }
     }
     this.session = session;
@@ -157,7 +178,7 @@ export class SessionToolsController {
     this.layout.changeViewport(() => { setView("sessionPanel", kind); this.layout.resizeComposer(); });
     this.rememberPanel();
     document.dispatchEvent(new Event("abr:layout"));
-    if (sessionToolsView.singlePanel || !kind) queueMicrotask(() => {
+    if (sessionToolsView.singlePanel || sessionToolsView.stacked || !kind) queueMicrotask(() => {
       const id = kind ? "session-tools-choice" : "message-panel-choice";
       document.getElementById(id)?.focus({ preventScroll: true });
     });
@@ -181,6 +202,12 @@ export class SessionToolsController {
     setSessionFileTarget({ binding: sessionToolsView.binding, target });
     this.setPanel("files");
   }
+  openBrowser(machineId: string, href: string) {
+    if (machineId !== sessionToolsView.machineId || !sessionToolsView.binding) return;
+    setTools("browserLink", null);
+    setTools("browserLink", { binding: sessionToolsView.binding, href });
+    this.setPanel("browser");
+  }
   setSide(side: "left" | "right") {
     this.layout.changeViewport(() => { setView("sessionPanelSide", side); this.layout.resizeComposer(); });
     this.rememberPanel();
@@ -193,18 +220,35 @@ export class SessionToolsController {
     setView("sessionPanelWidth", width === null ? null : Math.max(220, Math.min(sessionToolsView.maxWidth, Math.round(width))));
     this.rememberPanel();
   }
-  private applyWidth() {
-    const grid = document.querySelector<HTMLElement>(".operation-grid");
-    if (!grid?.clientWidth) return;
-    const available = grid.clientWidth, singlePanel = view.compact || available <= 620;
-    const filesSplit = !singlePanel && view.sessionPanel === "files";
+  resizeHeight(height: number | null) {
+    setView("sessionPanelHeight", height);
+    this.rememberPanel();
+  }
+  private applySize(grid: HTMLElement, stacked: boolean, expanded: boolean) {
+    if (stacked) {
+      const { ui } = this.layout;
+      const space = grid.clientHeight - ui["interaction-slot"].offsetHeight - ui["composer-feedback"].offsetHeight;
+      // Reserve the conversation header, a reading line and the composer as the keyboard opens.
+      const minHeight = Math.max(1, Math.min(160, Math.floor(space * .38)));
+      const maxHeight = Math.max(minHeight, space - 220);
+      const height = Math.max(minHeight, Math.min(maxHeight, view.sessionPanelHeight ?? Math.round(space * .45)));
+      if (sessionToolsView.stacked && sessionToolsView.height === height &&
+          sessionToolsView.minHeight === minHeight && sessionToolsView.maxHeight === maxHeight) return;
+      this.layout.changeViewport(() => {
+        setTools({ stacked, height, minHeight, maxHeight, singlePanel: false, narrowConversation: false, collapsedConversation: false });
+        this.layout.resizeComposer();
+      });
+      return;
+    }
+    const available = grid.clientWidth, singlePanel = expanded || view.compact || available <= 620;
+    const filesSplit = !singlePanel && (view.sessionPanel === "files" || view.sessionPanel === "browser");
     const style = filesSplit ? getComputedStyle(grid) : null;
     // Keep the two resize targets separate even when Files hides the conversation.
     const max = style ? available - (parseFloat(style.columnGap) || 0) - parseFloat(style.getPropertyValue("--resize-hitbox"))
       : Math.max(220, Math.min(720, singlePanel ? available : available - 360));
     const initial = singlePanel ? 320 : filesSplit ? Math.min(600, available - 360) : 300;
     const width = Math.max(220, Math.min(max, view.sessionPanelWidth ?? initial));
-    setTools({ width, maxWidth: max, singlePanel, narrowConversation: filesSplit && max - width < 320,
+    setTools({ stacked, width, maxWidth: max, singlePanel, narrowConversation: filesSplit && max - width < 320,
       collapsedConversation: filesSplit && width === max });
     const root = document.documentElement, value = `${width}px`;
     if (root.style.getPropertyValue("--session-tools-width") !== value) {

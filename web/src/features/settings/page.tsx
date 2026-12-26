@@ -14,6 +14,7 @@ import type { ApplicationActions } from "../../app/contracts.ts";
 import "./settings.css";
 import { UpdateRow } from "./update-row.tsx";
 import { HtmlPreviewSettings } from "./html-preview.tsx";
+import { PreviewDomainSettings } from "./preview-domain.tsx";
 import { AgentSettingsPanel, type AgentDraft } from "./agent-settings.tsx";
 import { agentNames, SettingsNavigation, type Destination } from "./navigation.tsx";
 
@@ -153,6 +154,7 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
               onChange={event => setConfirmSessionClose(event.currentTarget.checked)} />
           </label>
           <HtmlPreviewSettings />
+          <Show when={view.page === "settings"}><PreviewDomainSettings request={props.actions().previewSettings} /></Show>
         </SettingsSection>
 
         <Show when={view.page === "settings"}><LauncherSettings actions={props.actions()} active={active()} /></Show>

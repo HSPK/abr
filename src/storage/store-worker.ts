@@ -71,6 +71,9 @@ function execute(call: StoreCall, id: number): unknown {
     case "markUnconfirmed": db.markUnconfirmed(new Set(call.args[0]), call.args[1]); return;
     case "resultPage": return db.resultPage(...call.args);
     case "connectionDelivery": return db.connectionDelivery(...call.args);
+    case "pendingTeams": return db.pendingTeams();
+    case "enqueueTeams": return db.enqueueTeams(...call.args, gate);
+    case "finishTeams": return db.finishTeams(...call.args);
     case "claimConnectionDelivery": return db.claimConnectionDelivery(...call.args, gate);
     case "settleConnectionDelivery": return db.settleConnectionDelivery(...call.args);
     case "setAnnotations": return db.setAnnotations(...call.args);

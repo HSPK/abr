@@ -184,7 +184,7 @@ export class WorkspaceLayout {
   }
 
   composerLimits(inputHeight = this.composer.visibleInput.getBoundingClientRect().height) {
-    const height = this.ui.workspace.clientHeight;
+    const height = this.ui["conversation-column"].clientHeight || this.ui.workspace.clientHeight;
     const form = this.ui["message-form"];
     const style = getComputedStyle(form);
     const chrome = form.getBoundingClientRect().height - inputHeight

@@ -16,7 +16,7 @@ import type { UIElements } from "../shared/dom.ts";
 import { createRuntimeState, MAX_PENDING_COMMANDS, modelChangePending, draftKey, restoreDraft, type RuntimeState, type Page, type Selection } from "./runtime-state.ts";
 import { createRequest, RequestFailure, failureMessage } from "../shared/request.ts";
 import { isRecord as object } from "../shared/guards.ts";
-import { validSession, validMachine, inventoryAnnotations, createMachineRequest } from "./api.ts";
+import { validSession, validMachine, inventoryAnnotations, createMachineRequest, createBrowserRequests } from "./api.ts";
 import { createCommands } from "./commands.ts";
 import { createSessionActions } from "./session-actions.ts";
 import { activeDraft, ConversationDrafts, draftMetadata, updateDraftControls } from "../features/sessions/conversation-drafts.ts";
@@ -75,7 +75,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   const messageImages = new MessageImageReader(request);
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
   const layout = new WorkspaceLayout(ui);
-  const localLink = createLocalFileLinks(state, notify, selectSession, target => sessionTools.openFile(target));
+  const localLink = createLocalFileLinks(state, notify, selectSession, target => sessionTools.openFile(target), (id, href) => sessionTools.openBrowser(id, href));
   let pageState: PageState | undefined;
   const interactions = new InteractionController({ request, onError: error => {
     if (error instanceof RequestFailure && error.kind === "auth") disconnect(failureMessage(error));
@@ -791,7 +791,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     aliases, setSessionFilter, toggleSessionPin: () => mobile.matches ? setSidebar(false) : setSidebarCollapsed(!state.sidebarCollapsed), toggleFavorite: favorites.toggle, userNavigation: timeline.navigation, selectSession, markSessionRead, browseMachine, setMachineStatus, showSessions, contextFor, contextAction, showSelectedMenu,
     sessionAvailable: (id, generation) => state.authenticated && state.sessions.some(session => session.id === id && session.connected &&
       (generation === undefined || session.generation === generation)),
-    machineRequest, conversations, interrupt: target => sendCommand("interrupt", target),
+    machineRequest, ...createBrowserRequests(request), conversations, interrupt: target => sendCommand("interrupt", target),
     machineModelSource: id => { view.inventoryRevision; return machineModelSource(state, id); },
     machineModels: (source, cached, signal) => machineModels(request, source, cached, signal),
     ...createGlobalSearchActions({ state, timeline, request }),

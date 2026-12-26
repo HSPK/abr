@@ -353,7 +353,7 @@ test("offline compaction drops duplicate bodies while preserving metadata, login
   for (const result of results) {
     assert.ok(result.afterBytes < result.beforeBytes / 4);
     assert.deepEqual(result.retainedRows, { sessions: 1, machines: 1, commands: 2, browser_sessions: 1, session_annotations: 1, session_read_markers: 1, connection_deliveries: 1, favorites: 2, inventory_aliases: 1,
-      project_colors: 1, projects: 0, project_records: 7, message_pins: 1, permission_claims: 1, inbox: 1 });
+      project_colors: 1, projects: 0, project_records: 7, message_pins: 1, permission_claims: 1, inbox: 1, teams_pending: 0 });
     const path = join(home, result.database);
     assert.equal((await stat(path)).mode & 0o777, 0o600);
     const current = new BridgeStore(path, { history: false });

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://developer.microsoft.com/en-us/json-schemas/teams/v1.23/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.23",
+  "version": "1.0.0",
+  "id": "00000000-0000-4000-8000-000000000001",
+  "developer": {
+    "name": "Example Organization",
+    "websiteUrl": "https://example.com",
+    "privacyUrl": "https://example.com/privacy",
+    "termsOfUseUrl": "https://example.com/terms"
+  },
+  "name": { "short": "erga", "full": "erga Teams bridge" },
+  "description": {
+    "short": "Talk to an assigned erga session in a personal or group chat.",
+    "full": "Forward messages from configured Teams chats and approved senders to their assigned erga sessions. Replies are posted to the same chat by the bot."
+  },
+  "icons": { "color": "color.png", "outline": "outline.png" },
+  "accentColor": "#FFFFFF",
+  "bots": [
+    {
+      "botId": "00000000-0000-4000-8000-000000000002",
+      "scopes": ["personal", "groupChat"],
+      "isNotificationOnly": false,
+      "supportsFiles": false
+    }
+  ]
+}

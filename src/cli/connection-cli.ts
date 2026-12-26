@@ -3,9 +3,10 @@ import type { ErgaClient } from "../client.js";
 import { printFields, printJson } from "./cli-output.js";
 import { display } from "./resource-cli.js";
 import { selectSession } from "./session-cli.js";
+import { registerBridgeCommands } from "./teams-bridge-cli.js";
 
 interface ConnectionClientOptions { server?: string; tokenFile?: string }
-type ConnectionClient = Pick<ErgaClient, "teamsCheck" | "teamsSend" | "teamsStatus" | "teamsAccounts" | "teamsControl" | "sessions">;
+type ConnectionClient = Pick<ErgaClient, "teamsBridge" | "teamsCheck" | "teamsSend" | "teamsStatus" | "teamsAccounts" | "teamsControl" | "sessions">;
 type ClientFactory = (options: ConnectionClientOptions) => Promise<ConnectionClient>;
 
 export function registerConnectionCommands(program: CliCommand, clientFor: ClientFactory) {
@@ -13,6 +14,7 @@ export function registerConnectionCommands(program: CliCommand, clientFor: Clien
     .option("--server <url>", "Server origin")
     .option("--token-file <path>", "Access token file");
   const teams = connections.command("teams").description("Teams connection");
+  registerBridgeCommands(teams, clientFor);
   for (const operation of ["status", "accounts"] as const) {
     teams.command(operation).description(operation === "status" ? "Show Teams connection" : "List available Azure accounts")
       .option("--account <id>", "Exact account ID from accounts")

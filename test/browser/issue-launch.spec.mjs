@@ -185,6 +185,31 @@ test("assigning opens a floating agent without sending the issue or replacing ei
   await page.screenshot({ path: info.outputPath("issue-agent.png"), animations: "disabled" });
 });
 
+test("Files collapse and agent window close are distinct actions", async ({ page, request }, info) => {
+  await start(page, request, { assign: true });
+  const session = page.locator("#sessions-page");
+  await session.getByLabel("Maximize session window").click();
+  await session.locator("#message-panel-choice").click();
+  await page.getByRole("menuitem", { name: "Files", exact: true }).click();
+  const header = session.getByRole("group", { name: "Session panel header" });
+  const collapse = header.getByRole("button", { name: "Close session tools" });
+  await expect(collapse.locator(".icon-panel-right-close")).toBeVisible();
+  await expect(header.locator(".icon-close")).toHaveCount(1);
+  await expect(header.getByLabel("Close agent").locator(".icon-close")).toBeVisible();
+  await expect(header.getByLabel("Restore session window")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("files-window-controls.png"), fullPage: true });
+  await header.press("ArrowLeft");
+  await expect(collapse.locator(".icon-panel-left-close")).toBeVisible();
+  await expect(header.getByLabel("Close agent")).toHaveCount(0);
+  await header.press("ArrowRight");
+  await collapse.click();
+  await expect(header).toHaveCount(0);
+  await expect(session.locator("#message")).toHaveValue("Keep my other draft");
+  await session.getByLabel("Close agent").click();
+  await expect(session).toBeHidden();
+  await expect(page.locator("#issue-title")).toHaveValue(title);
+});
+
 for (const phone of [false, true]) test.describe(`issue ownership on ${phone ? "phone" : "desktop"}`, () => {
   test.use(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : {});
   test("adding and promoting a collaborator keeps both sessions and sends no extra prompts", async ({ page, request }, info) => {

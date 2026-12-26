@@ -9,6 +9,7 @@ import { websocketUrl } from "./shared/transport.js";
 import { inputSyntax, promptInput } from "./shared/session-input.js";
 import type { StoredCommand } from "./storage/store.js";
 import { teamsStatusSchema, teamsCheckSchema, teamsSendSchema, teamsAccountsSchema, teamsControlSchema, type TeamsCheck } from "./protocol/teams-protocol.js";
+import { bridgeRequest, bridgeResponse, type BridgeRequest } from "./protocol/teams-bridge.js";
 import { connectionDeliverySchema, type ConnectionDelivery } from "./protocol/connection-delivery.js";
 import { favoritesSchema, favoriteMutationSchema, type FavoriteTarget } from "./protocol/favorites.js";
 import { inventoryAliasesSchema } from "./protocol/inventory-aliases.js";
@@ -219,6 +220,16 @@ export class ErgaClient {
     return { ...reply.data, historyEpoch: reply.historyEpoch };
   }
 
+  async teamsBridge(input: BridgeRequest) {
+    const query = bridgeRequest.parse(input);
+    const result = await this.mutate("/api/teams/bridge", bridgeResponse, query);
+    if (result.action !== query.action || "receipt" in result && "id" in query &&
+        (result.receipt.id !== query.id || "revision" in query && result.receipt.connectionRevision !== query.revision ||
+          "routeId" in query && result.receipt.target !== query.routeId)) {
+      throw new Error("Teams bridge response mismatch; do not retry automatically.");
+    }
+    return result;
+  }
   async teamsStatus(accountId?: string) {
     return this.request(`/api/teams${accountId ? `?accountId=${encodeURIComponent(accountId)}` : ""}`, teamsStatusSchema);
   }

@@ -11,6 +11,8 @@ import { errorMessage, sessionKey, type Command, type CommandResult, type Sessio
 import { HistorySourceError, historyBinding, type HistoryRead } from "./history/history-source.js";
 import { BoundedHistoryReader, HistoryProxy } from "./history/history-rpc.js";
 import { WebAuth, WebAuthError } from "./http/web-auth.js";
+import { BrowserPreviews } from "./http/browser-previews.js";
+import { PreviewSettings } from "./http/preview-settings.js";
 import { BrowserSync } from "./http/browser-sync.js";
 import { SessionPush, type PushSender } from "./http/session-push.js";
 import { InteractionProxy, InspectionProxy, type InteractionRead, type InspectionRead } from "./sessions/session-read-rpc.js";
@@ -18,6 +20,8 @@ import { MachineWorkspaceProxy } from "./workspace/machine-workspace-rpc.js";
 import { MachineTerminalRelay } from "./workspace/machine-terminal-relay.js";
 import type { WorkspaceCall } from "./protocol/machine-workspace-protocol.js";
 import { TeamsConnections } from "./teams/teams-connections.js";
+import { readBridgeConfig } from "./teams/bridge-config.js";
+import { TeamsBridge } from "./teams/bridge-service.js";
 import type { TeamsTransport } from "./teams/teams-client.js";
 import { TeamsAccountReader, type TeamsAccountRead, type TeamsAccountSelection } from "./teams/teams-accounts.js";
 import { PersistenceError } from "./storage/store-persistence.js";
@@ -26,6 +30,7 @@ import { UpdateCoordinator } from "./updates/coordinator.js";
 import { RuntimeUpdate } from "./updates/runtime.js";
 
 export interface ServerOptions extends ServiceOptions {
+  preview?: { domain: string; origin: string };
   pushSender?: PushSender;
   checkUpdates?: boolean;
   loginTokenFile?: string;
@@ -43,6 +48,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
   const directory = options.storageHome ?? options.home;
   await mkdir(directory, { recursive: true, mode: 0o700 });
   await requirePrivate(directory, true);
+  const preview = await PreviewSettings.load(options.home, options.preview);
+  const bridgeConfig = await readBridgeConfig(options.home);
   const store = await RuntimeStore.open(join(directory, "server.sqlite"), options.persistence);
   const daemons = new Map<string, WebSocket>();
   const navigationDaemons = new WeakSet<WebSocket>();
@@ -70,6 +77,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
   const injectedHistory = options.historyRead ? new BoundedHistoryReader(options.historyRead, options.historyTimeoutMs) : undefined;
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_COMMAND_BYTES });
   const browserAuth = new WebAuth(options.token, store, loginToken);
+  const previews = new BrowserPreviews(preview, browserAuth, id => daemons.get(id), options.token);
   const machineTerminals = new MachineTerminalRelay(browserAuth, id => daemons.get(id), socket => terminalDaemons.has(socket));
   const browserWss = new WebSocketServer({ noServer: true, maxPayload: 36 * 1024,
     perMessageDeflate: {
@@ -93,14 +101,19 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
   store.onSessionCommitted = session => push.committed(session);
   const teamsAccounts = new TeamsAccountReader(options.teamsAccountRead);
   const teams = new TeamsConnections({ home: options.home, store, submit, historyRead, accounts: teamsAccounts, changed: () => browserSync.invalidateInventory(),
+    reservedSessions: new Set(bridgeConfig?.routes.map(route => route.sessionId)),
     ...(options.teamsTransport ? { transport: options.teamsTransport } : {}),
     ...(options.teamsIntervalMs === undefined ? {} : { intervalMs: options.teamsIntervalMs }) });
+  const bridge = bridgeConfig && new TeamsBridge(bridgeConfig, { store, submit, historyRead,
+    agencyBound: id => teams.statuses().some(status => status.sessionId === id) });
   const updates = new UpdateCoordinator(new RuntimeUpdate("server", options), () => {
-    if (teams.delivering) throw new Error("Wait for Teams delivery to finish.");
+    if (teams.delivering || bridge?.delivering) throw new Error("Wait for Teams delivery to finish.");
   });
   const server = createHttpService({
+    previews,
     updates, checkUpdates: Boolean(options.checkUpdates),
     token: options.token, webAuth: browserAuth, store, submit, historyRead, push, teams, teamsAccounts: () => teamsAccounts.read(),
+    ...(bridge ? { teamsBridge: bridge } : {}),
     interactionRead: options.interactionRead ?? interactionProxy.read, inspectionRead: options.inspectionRead ?? inspectionProxy.read,
     workspaceCall: options.workspaceCall ?? (async (machineId, query) => {
       const daemon = daemons.get(machineId);
@@ -201,6 +214,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
   }
 
   server.on("upgrade", (request, socket, head) => {
+    if (previews.upgrade(request, socket, head)) return;
     if (request.url === "/bridge/browser" || request.url === "/bridge/machine-terminal") {
       try {
         browserAuth.authenticate(request, { requireOrigin: true });
@@ -238,6 +252,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
             inspectionProxy.invalidate(previous);
             machineWorkspace.invalidate(previous);
             machineTerminals.invalidate(previous);
+            previews.invalidate(previous);
           }
           daemons.set(machineId, socket);
           if (message.stopCheck) {
@@ -270,6 +285,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
           else launchInfoDaemons.delete(socket);
           if (message.terminalStream) terminalDaemons.add(socket);
           else terminalDaemons.delete(socket);
+          if (message.browserPreview && message.workspace) previews.capable.add(socket);
+          else previews.capable.delete(socket);
           sessionsBySocket.set(socket, machineId);
           if (previous && previous !== socket) previous.close(1000, "Replaced by a new connection");
           store.registerMachine(machineId, message.hostname);
@@ -375,6 +392,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
       inspectionProxy.invalidate(socket);
       machineWorkspace.invalidate(socket);
       machineTerminals.invalidate(socket);
+      previews.invalidate(socket);
       const machineId = sessionsBySocket.get(socket);
       sessionsBySocket.delete(socket);
       if (machineId && daemons.get(machineId) === socket) {
@@ -397,9 +415,21 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
     await store.flush();
     await push.restore();
     await teams.restore();
+    if (bridge && bridgeConfig) {
+      const { bot, graph, routes } = bridgeConfig;
+      await bridge.start({
+        ...(bot ? { bot: (await import("./teams/bridge-bot.js")).createBridgeBot(bot, routes.filter(r => r.mode === "bot"),
+          (event, serviceUrl) => bridge.ingest(event, serviceUrl), id => bridge.remove(id)) } : {}),
+        ...(graph ? { graph: (await import("./teams/bridge-graph.js")).createBridgeGraph(graph, options.home,
+          routes.filter(r => r.tenant === graph.tenant && r.ownerOid === graph.ownerOid && r.kind === "groupChat"),
+          (id, messageId) => bridge.notify(id, messageId)) } : {}),
+      });
+    }
     await listen(server, options.host, options.port);
     if (options.checkUpdates) void updates.check();
   } catch (error) {
+    previews.close();
+    await bridge?.close();
     teamsAccounts.close();
     await teams.close();
     clearInterval(heartbeat);
@@ -421,7 +451,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
   return {
     server, store,
     async close() {
+      previews.close();
       updates.close();
+      await bridge?.close();
       teamsAccounts.close();
       await teams.close();
       machineWorkspace.invalidate();

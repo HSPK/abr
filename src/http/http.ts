@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { BrowserPreviews } from "./browser-previews.js";
 import { createHash, randomBytes } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { json as readJson } from "node:stream/consumers";
@@ -32,6 +33,8 @@ import { MAX_COMMAND_BYTES } from "../../extensions/copilot/image-input.mjs";
 import { MAX_HISTORY_IMAGE_TOTAL_BYTES } from "../../extensions/copilot/message-images.mjs";
 import { inspectionKindSchema, inspectionSnapshotSchema, matchesInspection, type InspectionQuery } from "../protocol/session-inspection-protocol.js";
 import { teamsControlSchema, teamsAccountsSchema, teamsCheckSchema, teamsSendSchema, teamsAccountIdSchema, connectionsSchema, type TeamsService, type TeamsAccounts } from "../protocol/teams-protocol.js";
+import { bridgeRequest, bridgeResponse } from "../protocol/teams-bridge.js";
+import type { TeamsBridge } from "../teams/bridge-service.js";
 import { connectionDeliverySchema } from "../protocol/connection-delivery.js";
 import { userOverviewResponseSchema, userWindowResponseSchema } from "../protocol/navigation-protocol.js";
 import { PersistenceError } from "../storage/store-persistence.js";
@@ -194,10 +197,12 @@ async function body(request: IncomingMessage, maximum = 256 * 1024): Promise<unk
 }
 
 export interface HttpOptions {
+  previews?: BrowserPreviews;
   push?: SessionPush;
   updates?: UpdateCoordinator;
   checkUpdates?: boolean;
   teams?: TeamsService;
+  teamsBridge?: Pick<TeamsBridge, "request">;
   teamsAccounts?: () => Promise<TeamsAccounts>;
   token: string;
   store: StoreAccess;
@@ -265,6 +270,7 @@ export function createHttpService(options: HttpOptions): Server {
   }
 
   async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    if (options.previews && !options.previews.consoleRequest(request)) return options.previews.handle(request, response);
     const url = new URL(request.url ?? "/", "http://localhost");
     if (request.method === "GET" && url.pathname === "/health") {
       json(response, 200, { status: "ok", service: options.name, version, persistence: options.store.persistenceStatus() }, redact);
@@ -286,7 +292,12 @@ export function createHttpService(options: HttpOptions): Server {
       }
       let content = cached?.raw ?? await readFile(file);
       const styleNonce = assetPath === "/" ? randomBytes(18).toString("base64") : undefined;
-      if (styleNonce) content = Buffer.from(content.toString("utf8").replace("</head>", `<meta name="abr-style-nonce" content="${styleNonce}"></head>`));
+      const preview = options.previews?.config;
+      const domain = styleNonce && preview && (!preview.origin || request.headers.host === new URL(preview.origin).host)
+        ? preview.resolve(request.headers.host).domain : "";
+      const frameOrigins = domain ? ` https://*.${domain}` : "";
+      if (styleNonce) content = Buffer.from(content.toString("utf8").replace("</head>",
+        `<meta name="abr-style-nonce" content="${styleNonce}"><meta name="erga-preview-domain" content="${domain}"></head>`));
       const policy = url.pathname === "/interactive-preview-surface"
         ? interactivePreviewPolicy(url, request.headers.host ?? "")
         : url.pathname === "/assets/archive-worker.js"
@@ -297,7 +308,7 @@ export function createHttpService(options: HttpOptions): Server {
         ? "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'"
         : url.pathname === "/file-preview-surface"
           ? "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-same-origin"
-          : `default-src 'self'; script-src 'self'; style-src 'self'${styleNonce ? ` 'nonce-${styleNonce}'` : ""}; img-src 'self' blob:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`;
+          : `default-src 'self'; script-src 'self'; style-src 'self'${styleNonce ? ` 'nonce-${styleNonce}'` : ""}; img-src 'self' blob:; connect-src 'self'; frame-src 'self'${frameOrigins}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`;
       const cacheable = url.pathname.startsWith("/assets/") || url.pathname.startsWith("/fonts/") || url.pathname === "/favicon.ico";
       const etag = cacheable ? cached?.etag : undefined;
       const compressible = asset.type.startsWith("text/") || asset.type === "image/svg+xml" || asset.type === "application/manifest+json";
@@ -332,12 +343,23 @@ export function createHttpService(options: HttpOptions): Server {
     if (webAuth && url.pathname === "/api/auth/logout" && request.method === "POST") {
       const clear = webAuth.clearCookie(request);
       const owner = await webAuth.revoke(request);
+      if (owner) options.previews?.invalidate(owner);
       if (owner) await options.push?.remove(owner).catch(() => {});
       response.setHeader("set-cookie", clear);
       json(response, 200, { authenticated: false }, redact);
       return;
     }
     const unsafe = request.method !== "GET" && request.method !== "HEAD" && request.method !== "OPTIONS";
+    if (webAuth && options.previews && url.pathname === "/api/browser/settings" && (request.method === "GET" || request.method === "PUT")) {
+      webAuth.authenticate(request, { requireOrigin: unsafe });
+      if (request.method === "PUT") await options.previews.configure(request, await body(request, 1024));
+      return json(response, 200, options.previews.config.resolve(request.headers.host), redact);
+    }
+    if (webAuth && url.pathname === "/api/browser" && request.method === "POST") {
+      const { sessionHash } = webAuth.authenticate(request, { requireOrigin: true });
+      if (!options.previews) throw new HttpError(409, "Browser previews are unavailable.");
+      return json(response, 200, options.previews.issue(request, sessionHash, await body(request, 1024)), redact);
+    }
     if (options.push && url.pathname === "/api/notifications/agent" && request.method === "POST") {
       if (!authorized(request, options.token)) throw new HttpError(401, "Server authorization required.");
       const parsed = agentNotification.safeParse(await body(request, 16384));
@@ -497,6 +519,12 @@ export function createHttpService(options: HttpOptions): Server {
       await options.store.setFavorite(target, starred);
       json(response, 200, { favorites: options.store.favorites() }, redact);
       return;
+    }
+    if (url.pathname === "/api/teams/bridge" && request.method === "POST") {
+      if (!options.teamsBridge) throw new HttpError(404, "Teams bridge is not configured");
+      const query = bridgeRequest.safeParse(await body(request, 64 * 1024));
+      if (!query.success) throw new HttpError(400, "Invalid Teams bridge request");
+      return json(response, 200, bridgeResponse.parse(await options.teamsBridge.request(query.data)), redact);
     }
     const teamsAccount = () => {
       const value = url.searchParams.get("accountId");

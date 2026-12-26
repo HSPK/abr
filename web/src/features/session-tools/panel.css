@@ -37,6 +37,18 @@
   .session-panel-choice:hover .ui-icon { color: var(--text); }
 }
 .session-tools-actions { display: flex; align-items: center; flex: 0 0 auto; gap: 4px; }
+.session-tools-collapse:not(:last-child) {
+  margin-inline-end: 6px;
+  &::after {
+    content: "";
+    position: absolute;
+    inset-inline-end: -5px;
+    width: 1px;
+    height: var(--chrome-icon-size);
+    background: var(--line);
+    pointer-events: none;
+  }
+}
 #session-tools-searchbar .sidebar-toolbar { height: 40px; min-height: 40px; padding: 4px 8px; border-radius: 0; }
 #session-tools-searchbar .search-field input { min-height: 30px; height: 30px; }
 #session-tools-searchbar .sidebar-toolbar .search-field > svg { top: 50%; transform: translateY(-50%); }
@@ -69,6 +81,27 @@
 }
 .session-tools-panel > .pane-resize { left: -1px; right: auto; width: var(--resize-hitbox); transform: translateX(-50%); z-index: 20; }
 [data-panel-side="left"] > .session-tools-panel > .pane-resize { left: auto; right: -1px; transform: translateX(50%); }
+.operation-grid[data-panel-side="top"] {
+  flex-direction: column;
+  & > .session-tools-panel {
+    order: -1;
+    z-index: 3;
+    width: 100%;
+    height: auto;
+    border-bottom: 1px solid var(--chrome-line);
+  }
+  & .session-tools-heading { touch-action: auto; }
+  & .session-panel-choice { min-height: var(--panel-header-action-size); }
+  & > .session-tools-panel > .pane-resize {
+    inset: auto 8px -1px;
+    width: auto;
+    height: var(--resize-hitbox);
+    cursor: row-resize;
+    transform: translateY(50%);
+    &::after { transform: rotate(90deg); }
+    &:not(:hover, :focus-visible, [data-resizing])::after { background: var(--scroll-thumb); }
+  }
+}
 .session-files { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .file-find-host, .file-find-host > div { display: contents; }
 .session-files-body { position: relative; display: flex; flex: 1; min-height: 0; min-width: 0; }

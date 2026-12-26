@@ -33,6 +33,9 @@ export interface ResultWriteOutcome {
   error?: { status: 503; message: string };
 }
 export interface StoreCalls {
+  pendingTeams: { args: []; result: ReturnType<BridgeStore["pendingTeams"]> };
+  enqueueTeams: { args: [pending: Parameters<BridgeStore["enqueueTeams"]>[0]]; result: ReturnType<BridgeStore["enqueueTeams"]> };
+  finishTeams: { args: [id: string]; result: void };
   addInbox: { args: Parameters<BridgeStore["addInbox"]>; result: boolean };
   inbox: { args: Parameters<BridgeStore["inbox"]>; result: ReturnType<BridgeStore["inbox"]> };
   changeInbox: { args: Parameters<BridgeStore["changeInbox"]>; result: boolean };
@@ -76,6 +79,6 @@ type MaybePromise<T> = T | Promise<T>;
 export type StoreAccess = Pick<BridgeStore, "getSession" | "sessions" | "sessionName" | "annotations" | "readMarkers" | "machines" | "hasMachine" | "hasProject" |
   "onChange" | "notifyHistoryChanged" | "pendingPayloadBytes" | "validBrowserSession" | "persistenceStatus" | "favorites" | "aliases" | "projectColors" | "messagePins"> & {
   [K in "addInbox" | "inbox" | "changeInbox" | "getProject" | "syncProject" | "patchProject" | "readProject" | "setProject" | "linkIssueSession" | "command" | "commandReceipt" | "addCommand" | "setResult" | "connectionDelivery" | "claimConnectionDelivery" |
-    "settleConnectionDelivery" | "setAnnotations" | "saveBrowserSession" | "revokeBrowserSession" | "setFavorite" | "setAlias" | "setReadMarker" | "setProjectColor" | "setMessagePin"]:
+    "settleConnectionDelivery" | "pendingTeams" | "enqueueTeams" | "finishTeams" | "setAnnotations" | "saveBrowserSession" | "revokeBrowserSession" | "setFavorite" | "setAlias" | "setReadMarker" | "setProjectColor" | "setMessagePin"]:
     (...args: StoreCalls[K]["args"]) => MaybePromise<StoreCalls[K]["result"]>;
 };

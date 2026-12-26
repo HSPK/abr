@@ -263,7 +263,7 @@ test("session tools cancel active resizing on close and single-panel transitions
   await page.mouse.down();
   await page.mouse.move(reopened.x - 70, reopened.y + reopened.height / 2);
   await expect.poll(async () => (await panel.boundingBox()).width).toBeGreaterThan(initial.width + 60);
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 780, height: 390 });
   await page.mouse.up();
   await expect(handle).toBeHidden();
   await expect(page.locator("html")).not.toHaveClass(/pane-resizing/);
@@ -435,8 +435,8 @@ test("the session title highlight leaves room above and below without shrinking 
   }
 });
 
-for (const width of [390, 320]) test(`tools share the message panel and keep the composer usable at ${width}px`, async ({ page, request }, info) => {
-  await page.setViewportSize({ width, height: 900 });
+for (const width of [390, 320, 1024]) test(`portrait tools stack above live messages and keep the composer usable at ${width}px`, async ({ page, request }, info) => {
+  await page.setViewportSize({ width, height: width === 1024 ? 1366 : 900 });
   await login(page, request);
   await page.locator("#message").fill("Keep my shared-panel draft");
   await page.locator("#input-mode").click();
@@ -444,12 +444,18 @@ for (const width of [390, 320]) test(`tools share the message panel and keep the
   await expect(page.getByRole("button", { name: "Choose session panel", exact: true })).toBeInViewport();
   await open(page, "Agents");
   await expect(page.locator("#session-tools-panel")).toContainText("Reviewer payments");
-  const gap = await page.locator("#message-form").evaluate(element => parseFloat(getComputedStyle(element).getPropertyValue("--composer-inset")));
-  expect(await page.locator("#session-tools-panel").boundingBox()).toEqual({ ...history, height: history.height - gap });
+  const tools = await page.locator("#session-tools-panel").boundingBox();
+  const messages = await page.locator(".history-panel").boundingBox();
+  expect(tools.y).toBe(history.y);
+  expect(tools.width).toBe(history.width);
+  expect(tools.y + tools.height).toBeCloseTo(messages.y, 0);
+  expect(messages.height).toBeGreaterThan(150);
+  expect(messages.y + messages.height).toBeCloseTo(composer.y, 0);
   expect(await page.locator("#message-form").boundingBox()).toEqual(composer);
-  await expect(page.locator(".history-panel")).toBeHidden();
   await expect(page.locator("#session-tools-choice")).toBeFocused();
-  await expect(page.getByRole("button", { name: "Close session tools", exact: true })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Close session tools", exact: true })).toBeVisible();
+  await control(request, "events", { prefix: "Portrait live update" });
+  await expect(page.locator("#events").getByText("Portrait live update 0")).toBeInViewport();
   await expect(page.locator(".session-tools-backdrop")).toHaveCount(0);
   await expect(page.locator("#message")).toBeEditable();
   await expect(page.locator("#message")).toHaveValue("Keep my shared-panel draft");
@@ -472,8 +478,66 @@ for (const width of [390, 320]) test(`tools share the message panel and keep the
   await page.screenshot({ path: info.outputPath("quota-mobile.png"), animations: "disabled" });
 });
 
-test("mobile panel switches retain the reading anchor and pause hidden history requests", async ({ page, request }, info) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+test.describe("portrait divider", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  test("touch resizing preserves the draft, reading anchor and independent landscape width", async ({ page, request }, info) => {
+    await login(page, request, { smoothHistory: 100 });
+    const events = page.locator("#events"), panel = page.locator("#session-tools-panel");
+    const grip = page.getByRole("separator", { name: "Resize session tools" });
+    await expect(events).toContainText("Response 0099");
+    await page.locator("#message").fill("Portrait draft");
+    await events.evaluate(el => { el.scrollTop -= 1200; });
+    await expect(page.locator(".scroll-to-bottom")).toBeVisible();
+    const anchor = await events.evaluate(el => {
+      const top = el.getBoundingClientRect().top;
+      const row = [...el.querySelectorAll(".event[data-entry-key]")].find(node => node.getBoundingClientRect().bottom > top + 20);
+      return { key: row.dataset.entryKey, offset: row.getBoundingClientRect().top - top };
+    });
+    await open(page, "Plan");
+    await expect(grip).toHaveAttribute("aria-orientation", "horizontal");
+    const height = async () => (await panel.boundingBox()).height;
+    const initial = await height(), box = await grip.boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    expect(y).toBeCloseTo((await panel.boundingBox()).y + initial, 0);
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      for (const [type, dy] of [["touchStart", 0], ["touchMove", 32], ["touchMove", 64], ["touchEnd", 64]]) {
+        await cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: y + dy }] });
+      }
+    } finally { await cdp.detach(); }
+    await expect.poll(height).toBeCloseTo(initial + 64, 0);
+    await expect.poll(() => events.evaluate((el, saved) => {
+      const row = [...el.querySelectorAll(".event[data-entry-key]")].find(node => node.dataset.entryKey === saved.key);
+      return row ? Math.abs(row.getBoundingClientRect().top - el.getBoundingClientRect().top - saved.offset) : Infinity;
+    }, anchor)).toBeLessThan(2);
+    await page.screenshot({ path: info.outputPath("portrait-split.png"), fullPage: true });
+    await grip.press("End");
+    await expect(events).toBeInViewport();
+    await grip.press("Home");
+    await expect(panel.locator(".session-tools-heading")).toBeInViewport();
+    await grip.press("Enter");
+    await expect.poll(height).toBe(initial);
+    await grip.press("Shift+ArrowDown");
+    await expect.poll(height).toBe(initial + 50);
+    await open(page, "Files");
+    await expect.poll(height).toBe(initial + 50);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await expect(grip).toHaveAttribute("aria-orientation", "vertical");
+    await grip.press("Home");
+    await expect(grip).toHaveAttribute("aria-valuenow", "220");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(height).toBe(initial + 50);
+    await page.reload();
+    await expect(grip).toHaveAttribute("aria-orientation", "horizontal");
+    await expect.poll(height).toBe(initial + 50);
+    await page.getByLabel("Close session tools").tap();
+    await expect(panel).toBeHidden();
+    await expect(page.locator("#message")).toHaveValue("Portrait draft");
+  });
+});
+
+test("compact landscape panel switches retain the reading anchor and pause hidden history requests", async ({ page, request }, info) => {
+  await page.setViewportSize({ width: 780, height: 390 });
   await login(page, request, { smoothHistory: 100 });
   await expect(page.locator("#events")).toContainText("Response 0099");
   const events = page.locator("#events");

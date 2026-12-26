@@ -4,7 +4,7 @@ import { AccountReadError, type TeamsAccountReader } from "./teams-accounts.js";
 import { TeamsStateFile } from "./teams-state.js";
 import type { TeamsControl, TeamsSend, TeamsService, TeamsStatus } from "../protocol/teams-protocol.js";
 
-type Options = ConstructorParameters<typeof TeamsConnector>[0] & { accounts: TeamsAccountReader };
+type Options = ConstructorParameters<typeof TeamsConnector>[0] & { accounts: TeamsAccountReader; reservedSessions?: Set<string> };
 
 export class TeamsConnections implements TeamsService {
   private readonly accounts = new Map<string, TeamsConnector>();
@@ -60,6 +60,9 @@ export class TeamsConnections implements TeamsService {
   }
   async control(input: TeamsControl): Promise<TeamsStatus> {
     if (this.closed) throw new HttpError(409, "Teams connections are shutting down");
+    if (input.action === "connect" && this.options.reservedSessions?.has(input.sessionId)) {
+      throw new HttpError(409, "This session is dedicated to a Teams bridge route.");
+    }
     const fingerprint = JSON.stringify(input);
     for (const [accountId, previous] of this.previous) {
       if (previous.id !== input.id) continue;

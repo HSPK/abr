@@ -1,5 +1,6 @@
 import type { ContextAction, ContextTarget } from "./context-types.ts";
 import type { AgentMode } from "../../../src/protocol.ts";
+import type { PreviewSettingsUpdate } from "../../../src/protocol/browser-preview.ts";
 import type { PendingInteraction, InteractionResponse } from "../../../src/protocol/interaction-protocol.ts";
 import type { UserNavigationActions } from "../features/timeline/navigation-model.ts";
 import type { WorkspaceQuery, WorkspaceReply } from "../../../src/protocol/machine-workspace-protocol.ts";
@@ -40,6 +41,8 @@ export interface ApplicationActions {
   selectSession(id: string): void;
   markSessionRead(target: { id: string; generation: string }, automatic?: boolean): void;
   browseMachine(id: string): void;
+  browserRequest(body: { machineId: string; host: string; port: number } | { close: string }): Promise<unknown>;
+  previewSettings(body?: PreviewSettingsUpdate): Promise<unknown>;
   setMachineStatus(status: string | undefined): void;
   machineRequest(id: string, query: WorkspaceQuery & { issueId?: number | undefined }, signal?: AbortSignal): Promise<WorkspaceReply>;
   machineModelSource(id: string): ReturnType<typeof machineModelSource>;

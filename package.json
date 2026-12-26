@@ -1,6 +1,6 @@
 {
   "name": "erga-cli",
-  "version": "0.1.27",
+  "version": "0.1.28",
   "license": "MIT",
   "description": "A self-hosted workspace for your projects and AI agents. Track issues, follow live sessions and review changes across machines.",
   "homepage": "https://hspk.github.io/erga/",
@@ -17,6 +17,8 @@
     "extensions/claude/hooks/*",
     "docs/claude-code.md",
     "docs/codex.md",
+    "docs/teams-bridge.md",
+    "docs/teams-manifest.json",
     "dist/web",
     "extensions/copilot/*.mjs",
     "extensions/copilot/version.json",
@@ -53,13 +55,16 @@
     "monitor": "node scripts/monitor.mjs"
   },
   "dependencies": {
+    "@azure/msal-node": "^7.2.5",
     "@fontsource/ibm-plex-mono": "^5.2.0",
     "@fontsource/ibm-plex-sans": "^5.2.0",
+    "@microsoft/teams.apps": "^2.3.1",
     "@xterm/addon-serialize": "^0.14.0",
     "@xterm/headless": "^6.0.0",
     "commander": "^14.0.0",
     "node-pty": "^1.1.0",
     "stream-json": "^3.6.0",
+    "tldts": "^7.6.10",
     "web-push": "^4.0.0",
     "ws": "^8.18.0",
     "zod": "^4.0.0"

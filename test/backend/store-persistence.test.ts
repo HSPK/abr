@@ -442,6 +442,10 @@ test("atomic claims, late-claim cancellation and paged replay keep command histo
   const store = await RuntimeStore.open(path, { writeGate: gate.buffer });
   t.after(async () => { release(gate); await store.closeAsync(); await rm(home, { recursive: true, force: true }); });
   store.putSession(target); await store.flush();
+  const pending = { id: randomUUID(), routeId: "team", messageId: "activity-1", binding: "a".repeat(64), expires: Date.now() + 60000,
+    event: { routeId: "team", messageId: "activity-1", senderOid: randomUUID(), text: "Inbound Teams payload", occurredAt: new Date().toISOString() } };
+  assert.deepEqual(await store.enqueueTeams(pending), pending);
+  assert.deepEqual(await store.enqueueTeams({ ...pending, expires: pending.expires + 5000 }), pending);
   const queued = commandResult(command, "queued");
   const claims = await Promise.all([store.claimCommand(command, queued), store.claimCommand(command, queued)]);
   assert.equal(claims.filter(claim => claim.created).length, 1);
@@ -461,11 +465,12 @@ test("atomic claims, late-claim cancellation and paged replay keep command histo
   await store.closeAsync();
   const disk = new BridgeStore(path, { history: false });
   try {
+    assert.deepEqual(disk.pendingTeams(), [pending]);
     const snapshot = disk.realtimeSnapshot();
     assert.deepEqual(Object.keys(snapshot).sort(), [
-      "aliases", "annotations", "browserSessions", "favorites", "machines", "pendingBytes", "projectColors", "readMarkers", "sessions",
+      "aliases", "annotations", "browserSessions", "favorites", "machines", "messagePins", "pendingBytes", "projectColors", "readMarkers", "sessions",
     ]);
-    assert.doesNotMatch(JSON.stringify(snapshot), /Not cached|commandId|fingerprint/);
+    assert.doesNotMatch(JSON.stringify(snapshot), /Not cached|Inbound Teams payload|commandId|fingerprint/);
   } finally { disk.close(); }
 });
 

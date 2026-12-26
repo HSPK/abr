@@ -11,18 +11,20 @@ import { PaneResize } from "../../components/pane-resize.tsx";
 import { view } from "../../app/state.ts";
 import { SidebarToggle } from "../../app/navigation.tsx";
 import type { ApplicationActions } from "../../app/contracts.ts";
-import { sessionToolsView, inspectionForPanel } from "./controller.ts";
+import { sessionToolsView, setTools, inspectionForPanel } from "./controller.ts";
 import { formatDuration } from "../../shared/format.ts";
 import { AgentsPanel } from "./agents-panel.tsx";
 import { TaskDetails, type BackgroundTask } from "./task-details.tsx";
 import { SessionFiles } from "./files.tsx";
+import { LocalBrowser } from "../browser/local-browser.tsx";
 import { subagentSnapshot } from "./subagent-store.ts";
 import { TodoGraphList, TodoStatusIcon } from "./todos.tsx";
 import "./panel.css";
 import { stabilizeMenuPointer } from "../../shared/menu-pointer.ts";
 import { startPanelDrag } from "../../shared/panel-drag.ts";
 
-const panels = [{ id: "", label: "Messages", icon: "messages" }, { id: "files", label: "Files", icon: "folder" }, { id: "todos", label: "Plan", icon: "check" }, { id: "schedules", label: "Scheduled", icon: "clock" },
+const panels = [{ id: "", label: "Messages", icon: "messages" }, { id: "files", label: "Files", icon: "folder" },
+  { id: "browser", label: "Browser", icon: "preview" }, { id: "todos", label: "Plan", icon: "check" }, { id: "schedules", label: "Scheduled", icon: "clock" },
   { id: "tasks", label: "Background", icon: "terminal" }, { id: "agents", label: "Agents", icon: "agents" },
   { id: "mcp", label: "MCP", icon: "plug" }, { id: "lsp", label: "LSP", icon: "code" },
   { id: "memory", label: "Memory", icon: "memory" }, { id: "skills", label: "Skills", icon: "skills" }] as const;
@@ -45,8 +47,14 @@ export function SessionPanelHeading(props: {
   trailing?: JSX.Element;
 }) {
   const conversation = props.kind === "conversation";
-  const title = <Dynamic component={conversation ? "h1" : "h2"} class="session-panel-title" title={props.path} aria-label={props.label}
-    ref={element => { if (!conversation) textHint(element); }}>{props.children}</Dynamic>;
+  const browser = () => !conversation && view.sessionPanel === "browser";
+  const title = <Dynamic component={conversation ? "h1" : "h2"} class="session-panel-title" classList={{ "browser-panel-title": browser() }}
+    title={props.path} aria-label={browser() ? "Browser" : props.label}
+    ref={element => { if (!conversation) textHint(element); }}>
+    <Show when={browser()} fallback={props.children}>
+      <Icon name="preview" /><span class="browser-panel-name">{props.children}</span>
+    </Show>
+  </Dynamic>;
   return <div class="session-panel-identity" classList={{ "conversation-identity": conversation }}>
     {conversation ? <HeaderTrail class="conversation-trail">{props.leading}{title}</HeaderTrail> : title}
     <Show when={props.showPicker !== false}>
@@ -68,10 +76,10 @@ function SessionPanelChoice(props: { actions: () => ApplicationActions; id: stri
       document.getElementById(view.sessionPanel ? "session-tools-choice" : "message-panel-choice")?.focus({ preventScroll: true });
     }}>
       <For each={panels.filter(panel => panel.id
-        ? panel.id === "files"
+        ? panel.id === "files" || panel.id === "browser"
           || (panel.id === "agents" && (sessionToolsView.available.includes("tasks") || hasObservedAgents() || view.sessionPanel === "agents"))
           || sessionToolsView.available.some(kind => kind === inspectionForPanel(panel.id))
-        : sessionToolsView.singlePanel)}>{panel =>
+        : sessionToolsView.singlePanel || sessionToolsView.stacked)}>{panel =>
         <DropdownMenu.Item class="context-item" onSelect={() => {
           props.actions().closeComposerPanel();
           props.actions().sessionTools.setPanel(panel.id);
@@ -89,9 +97,18 @@ function progress(status: string) {
   return "pending";
 }
 export function SessionToolsPanel(props: { actions: () => ApplicationActions; children?: JSX.Element }) {
+  let browserTabs!: HTMLDivElement;
+  const stacked = () => sessionToolsView.stacked;
+  const fullWidth = () => sessionToolsView.singlePanel || stacked();
+  const workspace = () => view.sessionPanel === "browser" || view.sessionPanel === "files";
+  const [browserBinding, setBrowserBinding] = createSignal("");
+  createEffect(() => {
+    if (!view.signedIn || browserBinding() !== sessionToolsView.binding) setBrowserBinding("");
+    if (view.signedIn && view.sessionPanel === "browser") setBrowserBinding(sessionToolsView.binding);
+  });
   const [dragging, setDragging] = createSignal(false);
   let cancelDrag: (() => void) | undefined;
-  createEffect(on(() => [view.page, view.sessionPanel, sessionToolsView.binding, sessionToolsView.singlePanel] as const, () => {
+  createEffect(on(() => [view.page, view.sessionPanel, sessionToolsView.binding, fullWidth()] as const, () => {
     cancelDrag?.(); cancelDrag = undefined;
   }));
   onCleanup(() => cancelDrag?.());
@@ -104,7 +121,7 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions; ch
   const refreshing = () => Boolean(slot()?.loading || (agentDetailOpen() && props.actions().sessionTools.subagentHistory.state().loading));
   const panelLoading = () => {
     if (agentDetailOpen()) return props.actions().sessionTools.subagentHistory.state().loading;
-    if (view.sessionPanel === "memory" || view.sessionPanel === "files" || !sessionToolsView.online || !available()) return false;
+    if (view.sessionPanel === "memory" || workspace() || !sessionToolsView.online || !available()) return false;
     const current = slot();
     if (!current) return false;
     if (current.refreshing) return true;
@@ -112,7 +129,7 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions; ch
     return !current.data && current.loading;
   };
   const status = () => {
-    if (view.sessionPanel === "memory" || view.sessionPanel === "files") return "";
+    if (view.sessionPanel === "memory" || workspace()) return "";
     if (view.sessionPanel === "agents" && hasObservedAgents()) return "";
     return !sessionToolsView.online ? "Offline" : !available() ? "Unavailable" : slot()?.error || "";
   };
@@ -172,8 +189,9 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions; ch
     const search = query().trim().toLowerCase();
     return stableRows.filter(row => !search || `${row.title} ${row.status} ${row.description ?? ""}`.toLowerCase().includes(search));
   });
-  return <Show when={view.sessionPanel}>
-    <InventorySidebar id="session-tools-panel" class="session-tools-panel" aria-label={panelTitle()} tabIndex={-1} data-dragging={dragging() || undefined}
+  return <Show when={view.sessionPanel || browserBinding()}>
+    <InventorySidebar id="session-tools-panel" hidden={!view.sessionPanel} class="session-tools-panel" aria-label={panelTitle()} tabIndex={-1} data-dragging={dragging() || undefined}
+      style={{ "flex-basis": stacked() ? `${sessionToolsView.height}px` : undefined }}
       loading={panelLoading()} loadingLabel={`Loading ${panelTitle()}`}
       onKeyDown={event => { if (!event.defaultPrevented && event.key === "Escape") {
         if (!searchOpen() && !agentDetailOpen()) return;
@@ -189,10 +207,10 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions; ch
           });
         }
       } }}>
-      <header class="panel-header session-tools-heading" role="group" aria-label="Session panel header" tabIndex={sessionToolsView.singlePanel ? undefined : 0}
-        aria-description="Drag the header left or right, or focus it and use the arrow keys to position this panel."
+      <header class="panel-header session-tools-heading" role="group" aria-label="Session panel header" tabIndex={fullWidth() ? undefined : 0}
+        aria-description={fullWidth() ? undefined : "Drag the header left or right, or focus it and use the arrow keys to position this panel."}
         onPointerDown={event => {
-          if (sessionToolsView.singlePanel || !(event.target instanceof Element)
+          if (fullWidth() || !(event.target instanceof Element)
             || event.target.closest("button,a,input,textarea,select,[contenteditable]")) return;
           const panel = event.currentTarget.closest<HTMLElement>("#session-tools-panel");
           if (!panel) return;
@@ -202,30 +220,41 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions; ch
           });
         }}
         onKeyDown={event => {
-          if (event.target !== event.currentTarget || sessionToolsView.singlePanel
+          if (event.target !== event.currentTarget || fullWidth()
             || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
           event.preventDefault(); props.actions().sessionTools.setSide(event.key === "ArrowLeft" ? "left" : "right");
         }}>
         <SidebarToggle id="session-tools-nav-toggle" actions={props.actions}
-          hidden={!view.compact || !sessionToolsView.singlePanel || view.page !== "sessions"} />
-        <SessionPanelHeading actions={props.actions} kind="tools">{panelTitle()}</SessionPanelHeading>
+          hidden={!view.compact || !fullWidth() || view.page !== "sessions"} />
+        <SessionPanelHeading actions={props.actions} kind="tools" trailing={
+          <div class="browser-tab-host" ref={browserTabs} hidden={view.sessionPanel !== "browser"} />
+        }>{panelTitle()}</SessionPanelHeading>
         <div class="session-tools-actions">
-          <Show when={view.compact && sessionToolsView.singlePanel && (!view.connection.connected || view.connection.degraded)}>
+          <Show when={view.compact && fullWidth() && (!view.connection.connected || view.connection.degraded)}>
             <button type="button" class={`connection-dot header-connection-dot${view.connection.reconnecting ? " reconnecting" : ""}${view.connection.degraded ? " degraded" : ""}`}
               aria-description="Reconnect to the server"
               title={view.connection.degraded ? view.connection.reason : view.connection.label}
               aria-label={view.connection.degraded ? view.connection.reason : view.connection.label}><span class="connection-light" aria-hidden="true" /></button>
           </Show>
-          <Button id="session-tools-search-toggle" class="button icon-button" aria-label="Search session tools" hidden={view.sessionPanel === "files" || view.sessionPanel === "memory" || agentDetailOpen()}
+          <Button id="session-tools-search-toggle" class="button icon-button" aria-label="Search session tools" hidden={workspace() || view.sessionPanel === "memory" || agentDetailOpen()}
             aria-expanded={searchOpen()} aria-controls="session-tools-searchbar" data-active={searchOpen()} disabled={view.sessionPanel === "memory"} onClick={toggleSearch}><Icon name="search" /></Button>
-          <Button class="button icon-button" aria-label="Refresh session tools" hidden={view.sessionPanel === "files"}
+          <Button class="button icon-button" aria-label="Refresh session tools" hidden={workspace()}
             disabled={refreshing() || (!agentDetailOpen() && (!available() || !sessionToolsView.online))}
             aria-busy={refreshing()}
             onClick={() => {
               if (agentDetailOpen()) props.actions().sessionTools.subagentHistory.retry();
               if (available() && sessionToolsView.online) props.actions().sessionTools.refresh();
             }}><Icon name="refresh" /></Button>
-          <Button class="button icon-button" aria-label="Close session tools" hidden={sessionToolsView.singlePanel} onClick={() => props.actions().sessionTools.setPanel("")}><Icon name="close" /></Button>
+          <Show when={view.sessionPanel === "browser" && (stacked() || sessionToolsView.browserExpanded)}>
+            <Button class="button icon-button" aria-label={sessionToolsView.browserExpanded ? "Restore split view" : "Expand browser"}
+              onClick={() => setTools("browserExpanded", value => !value)}>
+              <Icon name={sessionToolsView.browserExpanded ? "shrink" : "expand"} />
+            </Button>
+          </Show>
+          <Button class="button icon-button session-tools-collapse" aria-label="Close session tools" hidden={sessionToolsView.singlePanel}
+            onClick={() => props.actions().sessionTools.setPanel("")}>
+            <Icon name={stacked() ? "panel-top-close" : view.sessionPanelSide === "left" ? "panel-left-close" : "panel-right-close"} />
+          </Button>
           {props.children}
         </div>
       </header>
@@ -238,10 +267,14 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions; ch
       <Show when={view.sessionPanel === "files" && sessionToolsView.binding} keyed>{binding =>
         <SessionFiles actions={props.actions} binding={binding} />
       }</Show>
+      <Show when={browserBinding()} keyed>{binding =>
+        <LocalBrowser tabHost={browserTabs} machineId={sessionToolsView.machineId} request={props.actions().browserRequest} hidden={view.sessionPanel !== "browser"}
+          link={sessionToolsView.browserLink?.binding === binding ? sessionToolsView.browserLink : null} />
+      }</Show>
       <Show when={view.sessionPanel === "agents"}>
         <AgentsPanel query={query()} actions={props.actions} />
       </Show>
-      <div class="registry-scroll session-tools-list" hidden={view.sessionPanel === "files" || view.sessionPanel === "agents"}>
+      <div class="registry-scroll session-tools-list" hidden={workspace() || view.sessionPanel === "agents"}>
         <Show when={available()} fallback={<EmptyState message={view.sessionPanel === "memory"
           ? "This Copilot SDK does not expose memory entries yet."
           : "This session does not expose this panel. Update the CLI or reload the updated erga extension."} />}>
@@ -266,9 +299,15 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions; ch
           </Show>
         </Show>
       </div>
-      <PaneResize label="Resize session tools" controls="session-tools-panel conversation-column" direction={view.sessionPanelSide === "left" ? "right" : "left"}
-        width={sessionToolsView.width} min={220} max={sessionToolsView.maxWidth} preferred={view.sessionPanelWidth}
-        disabled={sessionToolsView.singlePanel} change={value => props.actions().sessionTools.resize(value)} />
+      <Show when={stacked()} fallback={
+        <PaneResize label="Resize session tools" controls="session-tools-panel conversation-column" direction={view.sessionPanelSide === "left" ? "right" : "left"}
+          width={sessionToolsView.width} min={220} max={sessionToolsView.maxWidth} preferred={view.sessionPanelWidth}
+          disabled={sessionToolsView.singlePanel} change={value => props.actions().sessionTools.resize(value)} />
+      }>
+        <PaneResize label="Resize session tools" controls="session-tools-panel conversation-column" direction="down"
+          width={sessionToolsView.height} min={sessionToolsView.minHeight} max={sessionToolsView.maxHeight} preferred={view.sessionPanelHeight}
+          change={value => props.actions().sessionTools.resizeHeight(value)} />
+      </Show>
     </InventorySidebar>
   </Show>;
 }
